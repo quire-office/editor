@@ -438,11 +438,13 @@ await lamp('檢查 S3｜換檔殘留上一檔表格狀態', async () => {
     imagePickMode: true,
     fileInput: { accept: 'image/png,image/jpeg' },
     resetImagePickMode: QWordUI.prototype.resetImagePickMode,
-    // loadFile 現行管線依賴合成態收尾（U6 watchdog／內聯回顯／統一中斷出口）；
-    // fake 必借真原型，否則方法缺失讓 loadFile 中途拋例外、假紅成產品缺陷。
+    // loadFile 換檔時經統一出口清組字態（HIGH-4 修復）。掛 _abortComposition
+    // 不夠——它內部再調 _disarmCompositionWatchdog／_hideComposition，mock 需掛
+    // **傳遞閉包**（三式全借真原型），否則 TypeError 被 loadFile 的 catch 吞掉
+    // → 下游 resetImagePickMode 跳不過（真紅實錄；方法缺失屬假紅非產品缺陷）。
+    _abortComposition: QWordUI.prototype._abortComposition,
     _disarmCompositionWatchdog: QWordUI.prototype._disarmCompositionWatchdog,
     _hideComposition: QWordUI.prototype._hideComposition,
-    _abortComposition: QWordUI.prototype._abortComposition,
     renderDocument: async () => {},
     syncEngineStats: () => {},
     showErrorModal: () => {}

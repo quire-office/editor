@@ -474,19 +474,20 @@ export class QWordUI {
     // window 層兜底（all-fixes 審查 MEDIUM）：只在 viewportEl 擋 dragover/drop，
     // 檔案拖到 Ribbon／標尺／狀態列放手時瀏覽器執行預設導頁＝直接離開編輯器
     // （未儲存工作整盤丟）。viewport 視覺回饋仍歸 viewportEl，這裡只掐預設。
-    window.addEventListener('dragover', (e) => e.preventDefault(), sig);
-    window.addEventListener('drop', (e) => e.preventDefault(), sig);
+    const pipelineSig = { signal: this._ac.signal };
+    window.addEventListener('dragover', (e) => e.preventDefault(), pipelineSig);
+    window.addEventListener('drop', (e) => e.preventDefault(), pipelineSig);
 
     if (this.viewportEl) {
       this.viewportEl.addEventListener('dragover', (e) => {
         e.preventDefault();
         this.viewportEl.classList.add('drag-over');
-      }, sig);
+      }, pipelineSig);
       this.viewportEl.addEventListener('dragleave', (e) => {
         if (!this.viewportEl.contains(e.relatedTarget)) {
           this.viewportEl.classList.remove('drag-over');
         }
-      }, sig);
+      }, pipelineSig);
       this.viewportEl.addEventListener('drop', async (e) => {
         e.preventDefault();
         this.viewportEl.classList.remove('drag-over');
@@ -553,7 +554,7 @@ export class QWordUI {
         if (this.inputSink) {
           this.inputSink.focus({ preventScroll: true });
         }
-      }, sig);
+      }, pipelineSig);
 
       // C1 修復本體：相容 mousedown 的預設行為（命中測試後把焦點收回 body）
       // 才是撤銷焦點的元兇，pointerdown 上的 preventDefault 擋不住它，
