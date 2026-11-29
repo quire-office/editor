@@ -554,7 +554,7 @@ export class QWordUI {
         if (this.inputSink) {
           this.inputSink.focus({ preventScroll: true });
         }
-      }, pipelineSig);
+      }, { signal: this._ac.signal });
 
       // C1 修復本體：相容 mousedown 的預設行為（命中測試後把焦點收回 body）
       // 才是撤銷焦點的元兇，pointerdown 上的 preventDefault 擋不住它，
