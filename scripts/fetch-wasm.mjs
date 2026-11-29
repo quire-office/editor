@@ -14,7 +14,7 @@
 // 用法：node scripts/fetch-wasm.mjs [--strict]（npm run fetch:wasm；亦由 prestart 自動呼叫）
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,12 +42,20 @@ const die = (msg) => {
   process.exit(1);
 };
 
-// [X-HIGH-07b] CI 嚴禁設定 QUIRE_ENGINE_PKG
-if (IS_CI && process.env.QUIRE_ENGINE_PKG) {
-  die('CI 環境嚴禁設定 QUIRE_ENGINE_PKG，拒絕啟用本機降級。');
+// [X-HIGH-07b] CI 嚴禁設定 QUIRE_ENGINE_PKG；--strict 同口徑（審查 MEDIUM：
+// --strict 的語意就是「不得靜默降級」，不應信任可被 unset 的 CI 環境變數）
+if ((IS_CI || STRICT) && process.env.QUIRE_ENGINE_PKG) {
+  die('CI／--strict 環境嚴禁設定 QUIRE_ENGINE_PKG，拒絕啟用本機降級。');
 }
 
 const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+
+// [審查 MEDIUM] version 必須是純 semver：它會被插進 CI 的 `git clone --branch
+// v${VER}` 與 release URL 模板。字串內含換行／`../`／空白雖被引號與 https+host
+// 白名單兜住，仍讓跨倉取數面吃進未驗證輸入——在白名單外的格式直接拒。
+if (typeof manifest.version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$/.test(manifest.version)) {
+  die(`engine.assets.json 的 version 非合規 semver（拒絕進 clone 分支名／下載 URL）：${JSON.stringify(manifest.version)}`);
+}
 
 // [X-HIGH-07a] 驗證 target_dir 不得逃逸 ROOT
 const rawTargetDir = manifest.target_dir ?? 'vendor/pkg/';
@@ -57,6 +65,16 @@ if (typeof rawTargetDir !== 'string' || !rawTargetDir.trim()) {
 const targetDir = resolve(ROOT, rawTargetDir);
 if (!targetDir.startsWith(ROOT + sep)) {
   die(`target_dir 越界（拒絕路徑遍歷）：${rawTargetDir} → ${targetDir}`);
+}
+// 詞法 resolve 擋不住 symlink：vendor/pkg -> /tmp/outside 時 startsWith 照過。
+// 目錄若已存在，用 realpath 實徑再核一次（尚未建立時稍後 mkdir 後再核）。
+mkdirSync(targetDir, { recursive: true });
+{
+  const realRoot = realpathSync(ROOT);
+  const realTarget = realpathSync(targetDir);
+  if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
+    die(`target_dir 經 symlink 解析後越界（拒絕 symlink 逃逸）：${targetDir} → ${realTarget}`);
+  }
 }
 
 if (!manifest.assets?.length) die(`${MANIFEST_PATH} 內 assets 為空，無法取得任何資產`);
@@ -99,6 +117,10 @@ function writeMissingGuide(reason) {
   note('已產生 vendor/pkg/MISSING-ASSETS.md（佔位說明）');
 }
 
+function sha256Buf(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
 function sha256File(path) {
   const h = createHash('sha256');
   h.update(readFileSync(path));
@@ -106,7 +128,10 @@ function sha256File(path) {
 }
 
 function verifyCopy(srcPath, entry, sourceLabel) {
-  const actual = sha256File(srcPath);
+  // TOCTOU 消除（審查 LOW）：驗後再 copyFileSync 讀第二次——兩次讀之間源檔
+  // 可被改。改為讀一次進緩衝區、哈希與寫入都用這份快照（同 tryFetchRelease 口徑）。
+  const buf = readFileSync(srcPath);
+  const actual = sha256Buf(buf);
   if (actual !== entry.sha256) {
     die(
       `sha256 驗證不相符（${sourceLabel}）。檔案：${entry.file}\n` +
@@ -114,11 +139,10 @@ function verifyCopy(srcPath, entry, sourceLabel) {
         `  若引擎已更新，請以新產物重算 sha256 並更新 engine.assets.json，勿直接跳過驗證。`
     );
   }
-  mkdirSync(targetDir, { recursive: true });
   const dest = resolveAssetDest(entry.file);
   const tmp = resolve(targetDir, `.${entry.file}.tmp.${process.pid}`);
   try {
-    copyFileSync(srcPath, tmp);
+    writeFileSync(tmp, buf);
     renameSync(tmp, dest);
   } catch (err) {
     rmSync(tmp, { force: true });

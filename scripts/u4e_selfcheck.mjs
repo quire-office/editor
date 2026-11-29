@@ -438,10 +438,11 @@ await lamp('檢查 S3｜換檔殘留上一檔表格狀態', async () => {
     imagePickMode: true,
     fileInput: { accept: 'image/png,image/jpeg' },
     resetImagePickMode: QWordUI.prototype.resetImagePickMode,
-    // loadFile 現行管線依賴合成態收尾兩式（U6 watchdog／內聯回顯）；
+    // loadFile 現行管線依賴合成態收尾（U6 watchdog／內聯回顯／統一中斷出口）；
     // fake 必借真原型，否則方法缺失讓 loadFile 中途拋例外、假紅成產品缺陷。
     _disarmCompositionWatchdog: QWordUI.prototype._disarmCompositionWatchdog,
     _hideComposition: QWordUI.prototype._hideComposition,
+    _abortComposition: QWordUI.prototype._abortComposition,
     renderDocument: async () => {},
     syncEngineStats: () => {},
     showErrorModal: () => {}

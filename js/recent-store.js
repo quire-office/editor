@@ -125,12 +125,27 @@ function openDb() {
                 bytes: rawBytes,
               });
             }
+            // 搬一筆立刻刪舊store一筆（all-fixes 審查 MEDIUM-1）：等游標跑完才
+            // deleteObjectStore 會讓配額需求暫時翻倍——v1 原有 80MB 而剩餘配額
+            // 不足 160MB 時 blobStore.put 觸 QuotaExceededError → 整個升級交易
+            // 回滾 v1 → 之後每次 openDb（含 clearAll）重跑同一遷移必敗＝永久鎖死。
+            // 同交易內的 cursor.delete() 交易回滾時一併回滾，舊資料安全性不損。
+            cursor.delete();
           }
           cursor.continue();
         };
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // all-fixes 審查 MEDIUM-1 後半：別分頁持有舊版本時，本頁的升級請求會卡在
+      // blocked（Promise 永遠不 resolve → 起始頁永掛「讀取中…」）；持有中的連線
+      // 遇到別頁升級則要主動 close 讓路。兩邊都補出口。
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    req.onblocked = () =>
+      reject(new Error('本地最近清單升級被其他分頁阻塞，請關閉其他開著的編輯器分頁後重試'));
     req.onerror = () => reject(req.error || new Error('IndexedDB 開啟失敗'));
   });
 }

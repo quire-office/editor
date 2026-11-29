@@ -6,6 +6,7 @@ import {
   putPending,
   MAX_STORE_FILE_BYTES,
 } from './recent-store.js';
+import { normalizeFileName } from '../vendor/renderer.js';
 
 const MAX_FILE_BYTES = MAX_STORE_FILE_BYTES || 50 * 1024 * 1024;
 // S1：起點頁依副檔名路由——試算表走 sheet.html，其餘文件走 word.html。
@@ -95,7 +96,10 @@ function createDocIcon() {
 
 function validateFile(file) {
   if (!file) return false;
-  if (!ALLOWED_EXT_RE.test(file.name || '')) {
+  // 先正規化再驗副檔名（all-fixes 審查 MEDIUM）：行動端檔案 App 常在 CJK 檔名
+  // 尾端附加零寬／雙向／BOM 字元，正則對 raw name 直測會把合法 .odt 硬擋在門外
+  // （同 renderer.js normalizeFileName 處理過的 11-09 行動端缺陷，不得回退）。
+  if (!ALLOWED_EXT_RE.test(normalizeFileName(file.name || ''))) {
     showError('僅支援 .docx／.odt／.xlsx／.csv 格式的檔案。');
     return false;
   }

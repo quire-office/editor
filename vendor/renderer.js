@@ -413,27 +413,40 @@ export async function renderDisplayListToCanvas(dl, canvas, displayWidthPx = DEF
       const bold = flags & 1 ? "bold " : "";
       const px = t.size_pt * scale;
 
+      // U5-n 單一尺鐵律（tests/u5_n_font_ruler_probe.mjs R1）：引擎排版與
+      // caretRect 一律用內嵌字型 "Quire Noto Sans TC" 的 advance，墨跡堆疊
+      // 第一順位必須同字串，否則文件宣告系統字型（Calibri／PMingLiU…）時
+      // 墨跡用系統字寬、caret 用內嵌字寬 → 越打飄越遠（用戶實錄 11-26）。
+      // 文件宣告的 family 只能退居內嵌字型缺字時的 fallback，不得置前。
       const rawFamily = typeof t.family === "string" ? t.family.replace(/["'`;\r\n\\]/g, "").trim() : "";
       const fontStack = rawFamily
-        ? `"${rawFamily}", "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`
+        ? `"Quire Noto Sans TC", "Noto Sans TC", "${rawFamily}", "Microsoft JhengHei", "PingFang TC", sans-serif`
         : `"Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
       ctx.font = `${italic}${bold}${px}px ${fontStack}`;
       const colorCss = argbToCss(t.color_argb ?? 0xff000000);
       ctx.fillStyle = colorCss;
 
       const x = t.x * scale;
+      const yTop = t.y * scale;
       const baselineY = (t.y + t.size_pt) * scale;
       const isVertical = (flags & FLAG_DIR_VERTICAL_MASK) !== 0;
 
+      // 直排旋轉錨點必須逐式對齊真值源 shells/native/src/render_svg.rs（審查
+      // MEDIUM：本檔原以 (x, y+size) 為旋轉中心，SVG 端用的是（VERT270：
+      // (x+size_pt, y) 逆時針；VERT：(x, y) 順時針）——中心不同會把整欄推出
+      // 版面框（VERT 多下推 1em、VERT270 的 ascender 落到 x 左側框外）。
+      // EAVERT（64）不旋轉：SVG 端 E2b 明訂「逐字直排不發任何自報屬性、由引擎
+      // 逐字座標推進」，故本檔落入水平 fillText 分支是**正確**行為（agy 建議
+      // 補旋轉與真值源相左，不收）。
       if (flags & FLAG_DIR_VERT270) {
         ctx.save();
-        ctx.translate(x, baselineY);
+        ctx.translate((t.x + t.size_pt) * scale, yTop);
         ctx.rotate(-Math.PI / 2);
         ctx.fillText(t.text, 0, 0);
         ctx.restore();
       } else if (flags & FLAG_DIR_VERT) {
         ctx.save();
-        ctx.translate(x, baselineY);
+        ctx.translate(x, yTop);
         ctx.rotate(Math.PI / 2);
         ctx.fillText(t.text, 0, 0);
         ctx.restore();

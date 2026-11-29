@@ -945,10 +945,14 @@ export class EngineAdapter {
       } else {
         nextEngine = new WasmEngine(bytes);
       }
-      if (this.engine && typeof this.engine.free === 'function') {
-        this.engine.free();
-      }
+      // 先換 handle 再釋放舊實例：舊順序（先 free 後指派）若 free() 對壞 handle
+      // 拋錯，this.engine 會永遠停在已死 handle、且 nextEngine 從未被指派也未
+      // 釋放＝wasm 記憶體洩漏。先換讓新實例立即可用，舊實例獨立 try 釋放。
+      const prevEngine = this.engine;
       this.engine = nextEngine;
+      if (prevEngine && typeof prevEngine.free === 'function') {
+        try { prevEngine.free(); } catch { /* 舊 handle 已死：無可釋放，忽略 */ }
+      }
       this.isReadOnly = val.kind === 'odt';
       this.fileName = fileName;
       this.caret = { para: 0, cp: 0 };
@@ -1009,16 +1013,27 @@ export class EngineAdapter {
 
   /**
    * 段落純文字
+   * HIGH-2 守衛：WasmOdtView（唯讀預覽）不匯出 paragraph_text——缺方法時回空字串
+   * 而非拋 TypeError（開 .odt 曾必炸 renderCaret/syncEngineStats 全鏈路）。
    */
   paragraphText(para) {
-    return this.engine ? this.engine.paragraph_text(para) || '' : '';
+    if (!this.engine || typeof this.engine.paragraph_text !== 'function') return '';
+    return this.engine.paragraph_text(para) || '';
   }
 
   /**
-   * 統計總字數（正文字元碼點總和）
+   * 統計總字數（正文字元碼點總和）。
+   * HIGH-2：ODT 唯讀檢視無 paragraph_text，但有 total_text_len()——改走該出口，
+   * 字數統計在 ODT 預覽態仍誠實（不是謊報 0）。
    */
   getWordCount() {
     if (!this.engine) return 0;
+    if (typeof this.engine.paragraph_text !== 'function') {
+      if (typeof this.engine.total_text_len === 'function') {
+        try { return this.engine.total_text_len() || 0; } catch { return 0; }
+      }
+      return 0;
+    }
     const count = this.engine.paragraph_count();
     let total = 0;
     for (let i = 0; i < count; i++) {
@@ -1030,17 +1045,19 @@ export class EngineAdapter {
 
   /**
    * 游標座標反查 (點擊 page, x_pt, y_pt -> CaretPos)
+   * HIGH-2：ODT 無 hit-test 出口 → null（點擊不崩、游標不動，與唯讀語意一致）。
    */
   caretAt(page, xPt, yPt) {
-    if (!this.engine) return null;
+    if (!this.engine || typeof this.engine.caret_at_json !== 'function') return null;
     return safeEngineJson(this.engine.caret_at_json(page, xPt, yPt), 'caret_at_json');
   }
 
   /**
    * 游標幾何矩形反查 (para, cp -> CaretRect)
+   * HIGH-2：ODT 無 caret 幾何出口 → null（renderCaret 本就把 null 當「畫不了」跳過）。
    */
   caretRect(para, cp) {
-    if (!this.engine) return null;
+    if (!this.engine || typeof this.engine.caret_rect_json !== 'function') return null;
     return safeEngineJson(this.engine.caret_rect_json(para, cp), 'caret_rect_json');
   }
 
@@ -1470,7 +1487,7 @@ export class EngineAdapter {
    * 目前正文根表張數（引擎 canonical 投影，只讀）。回 null＝引擎未載入。
    */
   tableCount() {
-    if (!this.engine) return null;
+    if (!this.engine || typeof this.engine.table_count !== 'function') return null;
     const n = this.engine.table_count();
     return Number.isInteger(n) && n >= 0 ? n : null;
   }
@@ -1481,7 +1498,7 @@ export class EngineAdapter {
    * @returns {Array<Object>|null}
    */
   tableSummaries() {
-    if (!this.engine) return null;
+    if (!this.engine || typeof this.engine.tables_summary_json !== 'function') return null;
     const parsed = safeEngineJson(this.engine.tables_summary_json(), 'tables_summary_json');
     if (!parsed) return null;
     return Array.isArray(parsed) ? parsed : null;
@@ -1517,7 +1534,7 @@ export class EngineAdapter {
    *          該段在表（含巢狀表）格內回結構；表外正文段或反查不可得回 null（null 不是錯誤）
    */
   locateTableCell(para) {
-    if (!this.engine) return null;
+    if (!this.engine || typeof this.engine.table_locator_json !== 'function') return null;
     const target = para !== undefined && para !== null ? Number(para) : (this.caret ? this.caret.para : null);
     if (!Number.isInteger(target) || target < 0) return null;
     const raw = this.engine.table_locator_json(target);
@@ -1883,17 +1900,33 @@ export class EngineAdapter {
   insertInlineImage(bytes, mimeType, options = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法插入圖片');
     if (this.isReadOnly) return this._readOnlyError();
-    if (!bytes || bytes.length === 0) {
+    if (!bytes) {
       return { ok: false, rejectedByShell: true, error: '圖片位元組為空' };
     }
-    const byteLen = bytes.byteLength ?? bytes.length;
+    // ArrayBuffer 沒有 .length——舊寫法 `bytes.length === 0` 對 0 位元組
+    // ArrayBuffer 得 undefined，空檔檢查被繞過（U4d L4 同族邊界）。統一轉視覺。
+    const view = bytes instanceof Uint8Array ? bytes
+      : (bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null);
+    if (!view) {
+      return { ok: false, rejectedByShell: true, error: '圖片位元組需為 Uint8Array／ArrayBuffer' };
+    }
+    if (view.byteLength === 0) {
+      return { ok: false, rejectedByShell: true, error: '圖片位元組為空' };
+    }
+    const byteLen = view.byteLength;
     if (byteLen > MAX_IMAGE_BYTES) {
       return { ok: false, rejectedByShell: true, error: `圖片大小超過上限（${MAX_IMAGE_BYTES} bytes），收到 ${byteLen} bytes` };
     }
-    const mime = String(mimeType || '').trim().toLowerCase();
-    const SUPPORTED = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/svg+xml'];
+    // 白名單必須與 vendor/renderer.js ALLOWED_IMAGE_MIMES 逐字對齊（all-fixes
+    // 審查 MEDIUM-2）：renderer 封 SVG（XSS）與 image/jpg（非正規 MIME）。舊表
+    // 收 svg/jpg → 引擎寫入成功回 ok:true，渲染時 decodeImageItem 回 null →
+    // 「插入成功」但畫面永遠缺圖，違反誠實紅線。jpg 在入口正規化成 jpeg。
+    let mime = String(mimeType || '').trim().toLowerCase();
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    const SUPPORTED = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
     if (!SUPPORTED.includes(mime)) {
-      return { ok: false, rejectedByShell: true, error: `引擎只支援 ${SUPPORTED.join('／')}，收到 ${mimeType || '未宣告 MIME'}` };
+      const why = mime === 'image/svg+xml' ? '（基於安全政策不支援 SVG——向量檔可載入腳本）' : '';
+      return { ok: false, rejectedByShell: true, error: `引擎只支援 ${SUPPORTED.join('／')}${why}，收到 ${mimeType || '未宣告 MIME'}` };
     }
     let para;
     let cp;

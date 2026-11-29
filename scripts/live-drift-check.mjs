@@ -30,6 +30,9 @@ if (!BASE.startsWith('https://')) {
 const RUNTIME_FILES = [
   'index.html', 'word.html',
   'css/style.css',
+  // all-fixes：起始頁 inline script 已抽成 js/home.js（產線漏傳它＝起始頁全死），
+  // 漂移檢查不列它就會在缺檔時假報 SYNCED。
+  'js/home.js',
   'js/qword-ui.js', 'js/qword-core.js', 'js/engine-adapter.js', 'js/recent-store.js',
   'vendor/renderer.js',
 ];

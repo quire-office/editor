@@ -341,7 +341,7 @@ export class QWordUI {
     if (this.zoomPercentEl) {
       this.zoomPercentEl.addEventListener('click', () => {
         this.dispatchCommand('zoom:100', {}, 'live');
-      });
+      }, sig);
     }
 
     // 5. 檢視頁核取方塊與 Modal 關閉（取代 word.html 的 7 個行內處理器）
@@ -349,19 +349,19 @@ export class QWordUI {
     if (checkboxRuler) {
       checkboxRuler.addEventListener('change', () => {
         this.dispatchCommand('ruler:toggle', {}, 'live');
-      });
+      }, sig);
     }
     const checkboxGridlines = document.getElementById('checkbox-gridlines');
     if (checkboxGridlines) {
       checkboxGridlines.addEventListener('change', () => {
         this.dispatchCommand('gridlines:toggle', {}, 'live');
-      });
+      }, sig);
     }
     const checkboxNavpane = document.getElementById('checkbox-navpane');
     if (checkboxNavpane) {
       checkboxNavpane.addEventListener('change', () => {
         this.dispatchCommand('navpane:toggle', {}, 'live');
-      });
+      }, sig);
     }
 
     document.querySelectorAll('[data-modal-close]').forEach(btn => {
@@ -369,7 +369,7 @@ export class QWordUI {
         const targetId = btn.getAttribute('data-modal-close');
         const modal = targetId ? document.getElementById(targetId) : btn.closest('.qword-modal-backdrop');
         if (modal) modal.classList.remove('open');
-      });
+      }, sig);
     });
 
     ['modal-help', 'modal-error'].forEach(id => {
@@ -377,7 +377,7 @@ export class QWordUI {
       if (backdrop) {
         backdrop.addEventListener('click', (e) => {
           if (e.target === backdrop) backdrop.classList.remove('open');
-        });
+        }, sig);
       }
     });
 
@@ -471,16 +471,22 @@ export class QWordUI {
       });
     }
 
+    // window 層兜底（all-fixes 審查 MEDIUM）：只在 viewportEl 擋 dragover/drop，
+    // 檔案拖到 Ribbon／標尺／狀態列放手時瀏覽器執行預設導頁＝直接離開編輯器
+    // （未儲存工作整盤丟）。viewport 視覺回饋仍歸 viewportEl，這裡只掐預設。
+    window.addEventListener('dragover', (e) => e.preventDefault(), sig);
+    window.addEventListener('drop', (e) => e.preventDefault(), sig);
+
     if (this.viewportEl) {
       this.viewportEl.addEventListener('dragover', (e) => {
         e.preventDefault();
         this.viewportEl.classList.add('drag-over');
-      });
+      }, sig);
       this.viewportEl.addEventListener('dragleave', (e) => {
         if (!this.viewportEl.contains(e.relatedTarget)) {
           this.viewportEl.classList.remove('drag-over');
         }
-      });
+      }, sig);
       this.viewportEl.addEventListener('drop', async (e) => {
         e.preventDefault();
         this.viewportEl.classList.remove('drag-over');
@@ -547,7 +553,7 @@ export class QWordUI {
         if (this.inputSink) {
           this.inputSink.focus({ preventScroll: true });
         }
-      });
+      }, sig);
 
       // C1 修復本體：相容 mousedown 的預設行為（命中測試後把焦點收回 body）
       // 才是撤銷焦點的元兇，pointerdown 上的 preventDefault 擋不住它，
@@ -937,9 +943,8 @@ export class QWordUI {
       this._compositionWatchdog = null;
       if (!this._composing) return;
       // 誠實收尾：旗標清了，回顯與快照也要清，否則殘留虛構的「合成中」下劃線。
-      this._composing = false;
-      this._compositionStartCaret = null;
-      this._hideComposition();
+      // HIGH-4：watchdog 觸發＝compositionend 遺失，sink 殘留拼音同樣必須清。
+      this._abortComposition();
       console.warn('[QWordUI] U6 合成窗 watchdog：8 秒無合成事件，自動解除合成態（防永久卡死）');
     }, 8000);
   }
@@ -949,6 +954,23 @@ export class QWordUI {
       clearTimeout(this._compositionWatchdog);
       this._compositionWatchdog = null;
     }
+  }
+
+  /**
+   * 組字中斷的統一出口（all-fixes 審查 HIGH-4）：undo／redo／換檔／watchdog
+   * 中途解除合成態時，除了旗標與回顯，**必須同步清空 inputSink.value**。
+   * 漏清的後果（實走坐實兩條路徑）：A) 中斷後瀏覽器仍補派 compositionend
+   * （data 空）→ sink 殘留拼音通過 `sinkVal !== lastPinyin` 防呆寫進新檔／剛還原的檔；
+   * B) 中斷後使用者打下一鍵 → input 事件讀到 `拼音＋新字` 整串注入正文。
+   * 注意：**不得**把清 sink 放進 _hideComposition——正常 compositionend 路徑要先讀
+   * sinkVal 做空 data 防呆（老 Safari 尾巴）才有清空順序可言（修法5 不得回退）。
+   */
+  _abortComposition() {
+    this._composing = false;
+    this._compositionStartCaret = null;
+    this._disarmCompositionWatchdog();
+    this._hideComposition();
+    if (this.inputSink) this.inputSink.value = '';
   }
 
   /**
@@ -1032,10 +1054,7 @@ export class QWordUI {
       // 巢狀拒絕旗標同理不得跨檔殘留；拖放 drop 路徑同走本函數，一站收口。
       this.activeTableSlot = null;
       this._nestedCaretBlocked = false;
-      this._composing = false;
-      this._compositionStartCaret = null;
-      this._disarmCompositionWatchdog();
-      this._hideComposition();
+      this._abortComposition();
       this.resetImagePickMode();
       await this.renderDocument({ passive: true });
       this.syncEngineStats();
@@ -1672,10 +1691,7 @@ export class QWordUI {
 
   async handleUndo() {
     if (!this.adapter.engine) return;
-    this._composing = false;
-    this._compositionStartCaret = null;
-    this._disarmCompositionWatchdog();
-    this._hideComposition();
+    this._abortComposition();
     const res = this.adapter.undo();
     if (res.ok && res.undone) {
       await this.refreshPages();
@@ -1687,10 +1703,7 @@ export class QWordUI {
 
   async handleRedo() {
     if (!this.adapter.engine) return;
-    this._composing = false;
-    this._compositionStartCaret = null;
-    this._disarmCompositionWatchdog();
-    this._hideComposition();
+    this._abortComposition();
     const res = this.adapter.redo();
     if (res.ok && res.redone) {
       await this.refreshPages();
@@ -1964,7 +1977,9 @@ export class QWordUI {
       return;
     }
     this.imagePickMode = true;
-    this.fileInput.accept = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml';
+    // accept 清單與 engine-adapter SUPPORTED／renderer 白名單同口徑：SVG 不列
+    // （插入會在 adapter 誠實拒絕，選檔器也不該引導用戶選它）。
+    this.fileInput.accept = 'image/png,image/jpeg,image/gif,image/webp';
     this.fileInput.click();
   }
 
@@ -2092,7 +2107,11 @@ export class QWordUI {
     const isDirty = Boolean(this.adapter.isDirty);
     const saveStatusEl = document.getElementById('status-save') || this.statusSettledEl;
     if (saveStatusEl) {
-      saveStatusEl.textContent = isDirty ? '● 未儲存變更' : '● 已儲存至本機';
+      // 誠實紅線（all-fixes HIGH-2 後半）：ODT 唯讀預覽下所有編輯出口都回
+      // {ok:false}，此時顯示「已儲存至本機」是謊言——改顯唯讀態。
+      saveStatusEl.textContent = this.adapter.isReadOnly
+        ? '● 唯讀預覽（ODT）— 不可編輯與存檔'
+        : (isDirty ? '● 未儲存變更' : '● 已儲存至本機');
     }
     const titleText = `${isDirty ? '● ' : ''}${fileName} - Quire 文書編輯器`;
     if (this.qatTitleEl) {
