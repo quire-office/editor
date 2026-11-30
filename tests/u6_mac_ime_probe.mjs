@@ -126,6 +126,12 @@ const pageErrors = [];
 cdp.ws.addEventListener('message', (m) => {
   const d = JSON.parse(m.data);
   if (d.method === 'Runtime.exceptionThrown') pageErrors.push(String(d.params?.exceptionDetails?.exception?.description || d.params?.exceptionDetails?.text || '').slice(0, 160));
+  // 真產品行為自适配（非放縱缺陷）：離頁未儲存提醒（beforeunload）是正確功能——
+  // 探針以 Page.navigate 程式化換頁必須自動 accept，否則 DPR 第二輪 boot（前輪
+  // 已真打字致 isDirty）永久卡在原生確認框，Page.navigate 25s 逾時＝環境假紅。
+  if (d.method === 'Page.javascriptDialogOpening') {
+    cdp.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+  }
 });
 
 async function boot(dpr) {
