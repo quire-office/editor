@@ -379,7 +379,7 @@
         <div class="qword-group" data-group="clipboard">
           <div class="qword-group-body">
             <div class="qword-split-btn">
-              <button type="button" class="qword-btn qword-btn-large qword-split-main" data-command="clipboard:paste" data-requirement="live" aria-label="貼上 (Ctrl+V)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-large qword-split-main" data-command="clipboard:paste" data-requirement="live" aria-label="貼上 (Ctrl+V)" title="貼上 (Ctrl+V)：讀瀏覽器 Clipboard API，逐字元走引擎 type_at 落進游標處">
                 <svg class="qword-icon"><use href="#icon-paste"></use></svg>
                 <span class="qword-btn-label">貼上</span>
               </button>
@@ -388,11 +388,11 @@
               </button>
             </div>
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:cut" data-requirement="live" aria-label="剪下 (Ctrl+X)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:cut" data-requirement="live" aria-label="剪下 (Ctrl+X)" title="剪下選取內容 (Ctrl+X)：先取文寫剪貼簿，再走引擎 DeleteRange 刪除選取區">
                 <svg class="qword-icon"><use href="#icon-cut"></use></svg>
                 <span>剪下</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:copy" data-requirement="live" aria-label="複製 (Ctrl+C)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:copy" data-requirement="live" aria-label="複製 (Ctrl+C)" title="複製選取內容至系統剪貼簿 (Ctrl+C)：取文走引擎 paragraph_text／選取區，寫剪貼簿走瀏覽器 Clipboard API">
                 <svg class="qword-icon"><use href="#icon-copy"></use></svg>
                 <span>複製</span>
               </button>
@@ -552,10 +552,10 @@
                 </button>
                 <!-- 行距下拉 -->
                 <div class="qword-split-btn">
-                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-main" data-command="paragraph:line-spacing" data-requirement="live" aria-label="行距與段落間距" title="需要引擎 K29a 支援（開發中）">
+                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-main" data-command="paragraph:line-spacing" data-requirement="live" aria-label="行距與段落間距" title="行距與段落間距：引擎 M2.2 SetParagraphStyle 的 line_spacing（已上線生效）">
                     <svg class="qword-icon"><use href="#icon-line-spacing"></use></svg>
                   </button>
-                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="live" aria-label="行距清單" title="需要引擎 K29a 支援（開發中）">
+                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="live" aria-label="行距清單" title="行距清單：展開 1.0–3.0 倍選單，選定後走同一条 M2.2 寫回路徑">
                     <svg class="qword-icon" style="width:8px;height:8px;"><use href="#icon-chevron-down"></use></svg>
                   </button>
                 </div>
@@ -650,15 +650,15 @@
         <div class="qword-group" data-group="editing">
           <div class="qword-group-body">
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:find" data-requirement="live" aria-label="尋找 (Ctrl+F)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:find" data-requirement="live" aria-label="尋找 (Ctrl+F)" title="尋找 (Ctrl+F)：逐段比對引擎 paragraph_text，命中列表可直接跳到該段游標">
                 <svg class="qword-icon"><use href="#icon-find"></use></svg>
                 <span>尋找</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:replace" data-requirement="live" aria-label="取代 (Ctrl+H)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:replace" data-requirement="live" aria-label="取代 (Ctrl+H)" title="取代 (Ctrl+H)：先走尋找取範圍，再以 DeleteRange＋type_at 寫回取代文字（單筆與全部）">
                 <svg class="qword-icon"><use href="#icon-replace"></use></svg>
                 <span>取代</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:select" data-requirement="live" aria-label="選取 (全選/物件)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:select" data-requirement="live" aria-label="選取 (全選/物件)" title="全選 (Ctrl+A)：引擎 select_all 取全文選取區，供複製／取代／刪除沿用">
                 <svg class="qword-icon"><use href="#icon-select"></use></svg>
                 <span>選取</span>
               </button>
@@ -683,7 +683,7 @@
               <svg class="qword-icon"><use href="#icon-blank-page"></use></svg>
               <span class="qword-btn-label">空白頁</span>
             </button>
-            <button type="button" class="qword-btn qword-btn-large" data-command="insert:page-break" data-requirement="live" aria-label="分頁符號 (Ctrl+Enter)" title="需要引擎 K29b 支援（開發中）">
+            <button type="button" class="qword-btn qword-btn-large" data-command="insert:page-break" data-requirement="live" aria-label="分頁符號 (Ctrl+Enter)" title="分頁符號 (Ctrl+Enter)：引擎 M6.2 InsertBreak kind=Page，收斂後頁數如實增加">
               <svg class="qword-icon"><use href="#icon-page-break"></use></svg>
               <span class="qword-btn-label">分頁符號</span>
             </button>
@@ -1132,12 +1132,12 @@
         <!-- 註腳群組 -->
         <div class="qword-group" data-group="footnotes">
           <div class="qword-group-body">
-            <button type="button" class="qword-btn qword-btn-large" data-command="references:insert-footnote" data-requirement="live" aria-label="插入註腳 (Alt+Ctrl+F)" title="插入註腳（引擎已支援，M6.4 InsertNote）：插入點選取與註腳面板屬外殼接線中">
+            <button type="button" class="qword-btn qword-btn-large" data-command="references:insert-footnote" data-requirement="live" aria-label="插入註腳 (Alt+Ctrl+F)" title="插入註腳：引擎 M6.4 InsertNote——檔內已有 word/footnotes.xml 時直接落地；無該 part 的檔引擎誠實拒絕（狀態列點名原因），自建 part 尚未實作">
               <svg class="qword-icon"><use href="#icon-footnotes"></use></svg>
               <span class="qword-btn-label">插入註腳</span>
             </button>
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="references:insert-endnote" data-requirement="live" aria-label="插入章節附註 (Alt+Ctrl+D)" title="插入尾註（引擎已支援，M6.4 InsertNote）：插入點選取與尾註面板屬外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="references:insert-endnote" data-requirement="live" aria-label="插入章節附註 (Alt+Ctrl+D)" title="插入尾註：引擎 M6.4 InsertNote——檔內已有 word/endnotes.xml 時直接落地；無該 part 的檔引擎誠實拒絕（狀態列點名原因），自建 part 尚未實作">
                 <svg class="qword-icon"><use href="#icon-footnotes"></use></svg>
                 <span>插入附註</span>
               </button>
