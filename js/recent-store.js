@@ -144,8 +144,19 @@ function openDb() {
       db.onversionchange = () => db.close();
       resolve(db);
     };
-    req.onblocked = () =>
+    req.onblocked = () => {
+      // 遲到的 onsuccess 若只 resolve（Promise 已 reject，resolve 是 no-op），
+      // 這條連線就永久不閉——洩漏的舊版本連線會讓之後每次升級請求永久 blocked
+      // ＝起始頁永久鎖死，比原本的卡住更糟。補一個只負責關連線的 success。
+      req.onsuccess = () => {
+        try {
+          req.result.close();
+        } catch {
+          // ignore：已在錯誤路徑上，關不掉也無從補救
+        }
+      };
       reject(new Error('本地最近清單升級被其他分頁阻塞，請關閉其他開著的編輯器分頁後重試'));
+    };
     req.onerror = () => reject(req.error || new Error('IndexedDB 開啟失敗'));
   });
 }

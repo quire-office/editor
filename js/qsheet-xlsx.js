@@ -8,7 +8,10 @@
  * - 匯出：輸出標準 ECMA-376 .xlsx（含公式與快取值、基本樣式、欄寬、合併格）或 UTF-8 BOM .csv。
  */
 
-import { cellKey, formatA1, parseCellRef, shiftFormulaRefs, valToDisplay } from './qsheet-formula.js';
+// cache-skew 紅線（scripts/cache-skew-check.mjs）：同站 JS 一律命名空間匯入＋
+// 解構，混合快取下缺符號只降級不整頁死（11-30 生產事故實錄，詳見 js/home.js 頭註）。
+import * as formulaMod from './qsheet-formula.js';
+const { cellKey, formatA1, parseCellRef, shiftFormulaRefs, valToDisplay } = formulaMod;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8');

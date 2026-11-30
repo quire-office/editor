@@ -8,10 +8,38 @@
  * - 與 js/recent-store.js 整合（takePending / recordOpen）
  */
 
-import { QSheetCore, createEmptySheet, createSampleWorkbook } from './qsheet-core.js';
-import { colToLetters, parseCellRef } from './qsheet-formula.js';
-import { exportCsvText, exportXlsxBytes, importCsvText, importXlsxBytes } from './qsheet-xlsx.js';
-import { recordOpen, takePending } from './recent-store.js';
+// cache-skew 紅線（scripts/cache-skew-check.mjs）：同站 JS 一律命名空間匯入＋
+// 解構，混合快取下缺符號只降級不整頁死（11-30 生產事故實錄，詳見 js/home.js 頭註）。
+import * as sheetCoreMod from './qsheet-core.js';
+import * as formulaMod from './qsheet-formula.js';
+import * as xlsxMod from './qsheet-xlsx.js';
+import * as recentStore from './recent-store.js';
+const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
+const { colToLetters, parseCellRef } = formulaMod;
+const { exportCsvText, exportXlsxBytes, importCsvText, importXlsxBytes } = xlsxMod;
+const { recordOpen, takePending } = recentStore;
+
+// cache-skew 降級守門：混合快取殘留時上面解構到的可能是舊版模組（符號 undefined），
+// 直接 new 會在求值期拋 TypeError → 本模組一行都不執行 → 頁面只剩假死骨架
+// （11-30 事故用戶實錄：骨架在、按鈕全死，且 F5 救不回來）。先渲染人話錯誤，
+// 再中斷啟動，讓用戶知道該做什麼，而不是對著無反應的畫面猜。
+(function guardCacheSkew() {
+  const missing = ['QSheetCore', 'colToLetters', 'exportXlsxBytes'].filter(
+    (k) => ({ QSheetCore, colToLetters, exportXlsxBytes })[k] === undefined,
+  );
+  if (!missing.length) return;
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText =
+    'position:fixed;inset:auto 16px 16px;z-index:99999;max-width:680px;margin:0 auto;' +
+    'padding:14px 16px;border-radius:10px;background:#2b1d1d;color:#ffe9e9;' +
+    'border:1px solid #a24b4b;font:13px/1.6 system-ui,sans-serif';
+  box.innerHTML =
+    '<strong>試算表未能啟動</strong><p style="margin:6px 0 0">瀏覽器留著上一版快取' +
+    '（缺少：' + missing.join('、') + '）。請重新整理頁面（或按 Ctrl+Shift+R）取回最新版本。</p>';
+  document.body.appendChild(box);
+  throw new Error('[qsheet-ui] 混合快取殘留，缺少：' + missing.join(', '));
+})();
 
 const core = new QSheetCore();
 const gridWrap = document.getElementById('qs-grid-wrap');

@@ -12,6 +12,7 @@
     "sprite": "python3 scripts/gen_icon_sprite.py --apply",
     "selfcheck": "node scripts/wordui_u1_selfcheck.mjs && node scripts/u2_selfcheck.mjs && node scripts/u3_selfcheck.mjs && node scripts/u4_selfcheck.mjs && node scripts/u4b_selfcheck.mjs && node scripts/u4d_selfcheck.mjs && node scripts/u4e_selfcheck.mjs",
     "drift": "node scripts/live-drift-check.mjs",
+    "cache-skew": "node scripts/cache-skew-check.mjs",
     "selfcheck:sheet": "node scripts/qsheet_s1_selfcheck.mjs"
   }
 }

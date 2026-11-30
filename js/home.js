@@ -1,12 +1,49 @@
-import {
+/**
+ * 快取錯配（cache skew）紅線：本檔**禁止**對同站 JS 用靜態具名匯入。
+ *
+ * 事故實錄（11-30）：產線 HTML 快取 max-age=600、JS max-age=14400，一天內推
+ * 多次部署就會出現「新 HTML＋舊 JS」窗口。ES module 的具名匯入在**連結期**
+ * 驗證，舊版依賴缺少該匯出時整個入口模組直接 SyntaxError、一行都不執行——
+ * 於是 HTML 骨架與 CSS 正常、但所有按鈕與監聽全死（用戶實錄：「骨架看得到
+ * 但全部按鈕點了沒反應」），且一般 F5 也救不回來（HTML 同屬快取）。
+ * 命名空間匯入只要求模組本身存在，缺符號退回 `undefined`，頁面照常啟動、
+ * 只有真正用到該符號的功能降級，同時由 bootGuard 顯示可讀警示。
+ */
+import * as store from './recent-store.js';
+import * as rendererMod from '../vendor/renderer.js';
+
+const {
   listRecent,
   removeRecent,
   clearAll,
   getRecent,
   putPending,
   MAX_STORE_FILE_BYTES,
-} from './recent-store.js';
-import { normalizeFileName } from '../vendor/renderer.js';
+} = store;
+const normalizeFileName =
+  rendererMod.normalizeFileName || ((n) => String(n || ''));
+
+/** 偵測到舊版依賴（混合快取殘留）時顯示可讀警示，不靜默降級。 */
+function bootGuard() {
+  const missing = ['listRecent', 'removeRecent', 'clearAll', 'getRecent', 'putPending']
+    .filter((k) => typeof store[k] !== 'function');
+  if (!missing.length) return;
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText =
+    'margin:12px 0;padding:12px 14px;border-radius:10px;background:#2b1d1d;' +
+    'color:#ffe9e9;border:1px solid #a24b4b;font:13px/1.6 system-ui,sans-serif';
+  const t = document.createElement('strong');
+  t.textContent = '瀏覽器留著上一版快取，本地檔案庫暫時不可用';
+  const p = document.createElement('p');
+  p.style.cssText = 'margin:6px 0 0';
+  p.textContent =
+    '缺少的模組成員：' + missing.join('、') +
+    '。請重新整理頁面（或按 Ctrl+Shift+R）取回最新版本；你的本機檔案不會遺失。';
+  box.appendChild(t);
+  box.appendChild(p);
+  document.body.insertBefore(box, document.body.firstChild);
+}
 
 const MAX_FILE_BYTES = MAX_STORE_FILE_BYTES || 50 * 1024 * 1024;
 // S1：起點頁依副檔名路由——試算表走 sheet.html，其餘文件走 word.html。
@@ -54,6 +91,14 @@ function formatStoreError(err, fallback) {
       /IndexedDB/i.test(err.message || ''))
   ) {
     return '此瀏覽器無法使用本機儲存空間（可能處於無痕／私密瀏覽模式），無法暫存或讀取檔案。';
+  }
+  // 舊分頁持有舊版 DB 連線時，升級請求會被阻塞（VersionError／blocked）：
+  // 這是可自癒狀態，指引要正確，不可誤報「不支援本地儲存」。
+  if (
+    err &&
+    (err.name === 'VersionError' || /阻塞|blocked/i.test(err.message || ''))
+  ) {
+    return '本地檔案庫正被其他編輯器分頁佔用（版本升級等待中）。請關閉其他開著的 Quire 分頁後重新整理本頁。';
   }
   return fallback;
 }
@@ -263,4 +308,5 @@ drop.addEventListener('drop', async (e) => {
   await openFileInEditor(f);
 });
 
+bootGuard();
 render();

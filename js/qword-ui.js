@@ -12,8 +12,12 @@
  * - QAT 標題與狀態列即時資訊同步（頁數、字數、定案狀態）
  */
 
-import { QWordCore, TABS, DEPENDENCY_MAP } from './qword-core.js';
-import { EngineAdapter, getDefaultSampleBytes, UNDERLINE_KINDS } from './engine-adapter.js';
+// cache-skew 紅線（scripts/cache-skew-check.mjs）：同站 JS 一律命名空間匯入＋
+// 解構，混合快取下缺符號只降級不整頁死（11-30 生產事故實錄，詳見 js/home.js 頭註）。
+import * as coreMod from './qword-core.js';
+import * as adapterMod from './engine-adapter.js';
+const { QWordCore, TABS, DEPENDENCY_MAP } = coreMod;
+const { EngineAdapter, getDefaultSampleBytes, UNDERLINE_KINDS } = adapterMod;
 // C4 起始頁：本機最近清單（IndexedDB）。僅在瀏覽器環境載入；Node 自檢環境
 // （無 indexedDB）import 安全——模組內所有操作都在被呼叫時才碰 indexedDB。
 import * as recentStore from './recent-store.js';
@@ -2543,6 +2547,27 @@ export class QWordUI {
 // 瀏覽器載入後自動啟動
 if (typeof window !== 'undefined') {
   window.addEventListener('DOMContentLoaded', () => {
+    // cache-skew 降級守門：混合快取殘留時上面解構到的可能是舊版模組（符號
+    // undefined）。靜態具名匯入已禁用（scripts/cache-skew-check.mjs），故連結
+    // 期不會再崩；這裡兜住「求值期 new undefined」這條路，顯示人話錯誤而非
+    // 留一頁假死骨架（11-30 事故用戶實錄：骨架在、按鈕全死）。
+    const missing = ['QWordCore', 'EngineAdapter'].filter(
+      (k) => ({ QWordCore, EngineAdapter })[k] === undefined,
+    );
+    if (missing.length) {
+      const box = document.createElement('div');
+      box.setAttribute('role', 'alert');
+      box.style.cssText =
+        'position:fixed;inset:auto 16px 16px;z-index:99999;max-width:680px;margin:0 auto;' +
+        'padding:14px 16px;border-radius:10px;background:#2b1d1d;color:#ffe9e9;' +
+        'border:1px solid #a24b4b;font:13px/1.6 system-ui,sans-serif';
+      box.innerHTML =
+        '<strong>編輯器未能啟動</strong><p style="margin:6px 0 0">瀏覽器留著上一版快取' +
+        '（缺少：' + missing.join('、') + '）。請重新整理頁面（或按 Ctrl+Shift+R）取回最新版本。</p>';
+      document.body.appendChild(box);
+      console.error('[qword-ui] 混合快取殘留，缺少：', missing.join(', '));
+      return;
+    }
     const ui = new QWordUI();
     // C4 格式路由入口協定：word.html 由起始頁以兩種形態叫起——
     //   ?sample=1 → 直接開內建示範檔；

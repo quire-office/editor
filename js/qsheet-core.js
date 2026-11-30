@@ -8,13 +8,16 @@
  * - 統一指令匯流排 onCommand(cmdId, payload, requirement) 與 commandLog
  */
 
-import {
+// cache-skew 紅線（scripts/cache-skew-check.mjs）：同站 JS 一律命名空間匯入＋
+// 解構，混合快取下缺符號只降級不整頁死（11-30 生產事故實錄，詳見 js/home.js 頭註）。
+import * as formulaMod from './qsheet-formula.js';
+const {
   SheetEvaluator,
   cellKey,
   formatA1,
   shiftFormulaRefs,
   valToDisplay,
-} from './qsheet-formula.js';
+} = formulaMod;
 
 const MAX_HISTORY = 100;
 

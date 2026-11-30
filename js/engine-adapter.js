@@ -22,12 +22,13 @@ export const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
  * 瀏覽器路徑由 wasm-bindgen 膠水層以 import.meta.url 相對定位（vendor/pkg/），
  * 部署時該目錄即站點靜態目錄；無產物時 init() 必然失敗並由上層顯示補救指示。
  */
-import {
+import * as rendererMod from '../vendor/renderer.js';
+const {
   DEFAULT_DISPLAY_WIDTH_PX,
   renderDisplayListToCanvas,
   validateDocumentFile,
   sniffContainerKind
-} from '../vendor/renderer.js';
+} = rendererMod;
 
 /**
  * 預設示範文件 Base64 (fixtures/sample.docx, 1309 bytes)
