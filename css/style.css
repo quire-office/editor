@@ -1246,3 +1246,158 @@ body, html {
   border-color: #0078d7;
 }
 
+
+
+/* ==========================================================================
+   Microsoft 365 網頁版亮色系現代化與手機響應式增強
+   ========================================================================== */
+.qword-app {
+  width: 100%;
+  height: 100%;
+  background: #f5f5f5;
+}
+
+.qword-qat {
+  height: 44px;
+  min-height: 44px;
+  background: #ffffff;
+  border-bottom: 1px solid #e6e6e6;
+  padding: 0 12px;
+}
+
+.qword-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  color: #185abd;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.qword-brand-link:hover { background: #ebf3fc; }
+
+.qword-qat-btn {
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+
+.qword-ribbon {
+  background: #f5f5f5;
+  border-bottom: 1px solid #e6e6e6;
+  box-shadow: none;
+  padding-bottom: 6px;
+}
+
+.qword-ribbon-tabs {
+  background: #f5f5f5;
+  border-bottom: none;
+  padding: 4px 12px 2px;
+  height: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.qword-ribbon-tabs::-webkit-scrollbar { display: none; }
+
+.qword-tab-btn {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  padding: 5px 12px;
+  margin-bottom: 0;
+  color: #616161;
+  white-space: nowrap;
+}
+.qword-tab-btn.active {
+  background: transparent;
+  border-bottom: 2px solid #185abd;
+  color: #185abd;
+}
+
+.qword-ribbon-panels {
+  margin: 2px 10px 0;
+  background: #ffffff;
+  border: 1px solid #e6e6e6;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.qword-desk,
+.qword-workspace {
+  background: #f5f5f5;
+}
+
+.qword-statusbar {
+  background: #fafafa;
+  border-top: 1px solid #e6e6e6;
+  color: #616161;
+}
+
+@media (max-width: 768px) {
+  .qword-qat {
+    height: 42px;
+    min-height: 42px;
+    padding: 0 8px;
+    overflow-x: auto;
+  }
+  .qword-brand-name,
+  .qword-qat-mode-badge {
+    display: none;
+  }
+  .qword-qat-title {
+    margin-left: 4px;
+    font-size: 12px;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qword-qat::-webkit-scrollbar,
+  .qword-ribbon-panels::-webkit-scrollbar {
+    display: none;
+  }
+  .qword-qat,
+  .qword-ribbon-panels {
+    scrollbar-width: none;
+  }
+  .qword-ribbon-panels {
+    margin: 2px 6px 0;
+    min-height: 86px;
+    height: 86px;
+  }
+  .qword-ruler-container,
+  .qword-ruler {
+    display: none !important;
+  }
+  .qword-statusbar {
+    padding: 0 10px;
+    font-size: 11px;
+    height: 26px;
+    min-height: 26px;
+    overflow: hidden;
+  }
+  .qword-status-left,
+  .qword-status-right {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .qword-status-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .qword-status-left [data-command="status:language"],
+  .qword-status-left [data-command="status:collab"],
+  .qword-status-right .qword-btn-row,
+  .qword-zoom-slider,
+  .qword-status-right [data-command="view:zoom:fit"] {
+    display: none !important;
+  }
+}
