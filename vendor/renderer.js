@@ -47,26 +47,38 @@ export function normalizeFileName(fileName) {
   return raw.replace(new RegExp(`^[${strip}]+|[${strip}]+$`, "g"), "").toLowerCase();
 }
 
+const SNIFF_WINDOW_BYTES = 64 * 1024;
+const SNIFF_NEEDLE_DOCX = new TextEncoder().encode("word/document.xml");
+const SNIFF_NEEDLE_ODT = new TextEncoder().encode("application/vnd.oasis.opendocument.text");
+
+function containsNeedle(buf, needle) {
+  outer: for (let i = 0; i + needle.length <= buf.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (buf[i + j] !== needle[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
 /**
  * 掃 ZIP 中央目錄的明文 entry 名稱辨識容器種類（副檔名不可信時的退回路徑）。
  * ODT 一定有 `mimetype` 條目且內容為 ODF MIME；DOCX 一定有 `word/document.xml`。
- * 兩者皆明文存於 entry 名稱，故 bytes 直接掃即可，不必解 ZIP。
+ * 兩者皆明文存於 entry 名稱，故僅掃前 64 KB 與尾 64 KB 即可，不必解 ZIP。
  * @param {Uint8Array} bytes
  * @returns {"docx"|"odt"|null}
  */
 export function sniffContainerKind(bytes) {
   if (!bytes || bytes.byteLength < 4) return null;
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) return null; // 非 ZIP 不猜
-  const needle = (s) => {
-    const n = new TextEncoder().encode(s);
-    outer: for (let i = 0; i + n.length <= bytes.length; i++) {
-      for (let j = 0; j < n.length; j++) if (bytes[i + j] !== n[j]) continue outer;
-      return true;
-    }
-    return false;
-  };
-  if (needle("word/document.xml")) return "docx";
-  if (needle("application/vnd.oasis.opendocument.text")) return "odt";
+  const len = bytes.length;
+  const slices =
+    len <= SNIFF_WINDOW_BYTES * 2
+      ? [bytes]
+      : [bytes.subarray(0, SNIFF_WINDOW_BYTES), bytes.subarray(len - SNIFF_WINDOW_BYTES)];
+  const has = (needle) => slices.some((s) => containsNeedle(s, needle));
+  if (has(SNIFF_NEEDLE_DOCX)) return "docx";
+  if (has(SNIFF_NEEDLE_ODT)) return "odt";
   return null;
 }
 
@@ -130,8 +142,40 @@ export function validateDocumentFile(fileName, bytes) {
   return { valid: true, kind };
 }
 
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+const MAX_IMAGE_B64_LEN = 24 * 1024 * 1024;
+const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
+const IMAGE_CACHE_MAX = 32;
+/** @type {Map<string, HTMLImageElement>} */
+const imageDecodeCache = new Map();
+
+function getCachedImage(key) {
+  if (!imageDecodeCache.has(key)) return null;
+  const val = imageDecodeCache.get(key);
+  imageDecodeCache.delete(key);
+  imageDecodeCache.set(key, val);
+  return val;
+}
+
+function setCachedImage(key, el) {
+  if (imageDecodeCache.has(key)) {
+    imageDecodeCache.delete(key);
+  } else if (imageDecodeCache.size >= IMAGE_CACHE_MAX) {
+    const oldestKey = imageDecodeCache.keys().next().value;
+    if (oldestKey !== undefined) imageDecodeCache.delete(oldestKey);
+  }
+  imageDecodeCache.set(key, el);
+}
+
 /**
  * 解碼單一 Image 項目的 base64 像素為可繪元素。
+ * 僅允許點陣圖 MIME 白名單（png/jpeg/gif/webp，禁止 image/svg+xml），
+ * 並檢查 base64 字元與長度上限，搭配有界 LRU 快取（最多 32 筆）避免重繪重複解碼。
  * 失敗回傳 null（呼叫端跳過該項，絕不拋錯擋掉整頁渲染）；3 秒逾時同樣回 null——
  * 解碼卡死屬解譯器／瀏覽器極端例外，寧可缺圖不可白頁。
  * @param {{mime?: string, data_b64?: string}} img
@@ -139,18 +183,33 @@ export function validateDocumentFile(fileName, bytes) {
  */
 function decodeImageItem(img) {
   return new Promise((resolve) => {
-    const b64 = img && img.data_b64;
-    if (!b64) {
+    const b64 = img && typeof img.data_b64 === "string" ? img.data_b64 : "";
+    if (!b64 || b64.length > MAX_IMAGE_B64_LEN || !BASE64_RE.test(b64)) {
       resolve(null);
       return;
     }
-    const mime = img.mime || "image/png";
+    const mime = typeof img.mime === "string" ? img.mime.trim().toLowerCase() : "image/png";
+    if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+      resolve(null);
+      return;
+    }
+    const cacheKey = `${mime}:${b64}`;
+    const cached = getCachedImage(cacheKey);
+    if (cached) {
+      resolve(cached);
+      return;
+    }
+    if (typeof Image === "undefined") {
+      resolve(null);
+      return;
+    }
     const el = new Image();
     let done = false;
     const finish = (v) => {
       if (!done) {
         done = true;
         clearTimeout(timer);
+        if (v) setCachedImage(cacheKey, v);
         resolve(v);
       }
     };
@@ -184,6 +243,14 @@ const ULINE_GEOM = {
 const UNDERLINE_SINGLE_GEOM = { offsets: [0.12], width: 0.07, dash: null };
 /** 修前單線保底：字級再小也不細於 1px（零位移相容）。 */
 const UNDERLINE_MIN_PX = 1;
+
+// 直書／旋轉文字旗標（DrawItem::Text.flags）
+const FLAG_DIR_VERT270 = 16;
+const FLAG_DIR_VERT = 32;
+const FLAG_DIR_EAVERT = 64;
+const FLAG_DIR_VERTICAL_MASK = FLAG_DIR_VERT270 | FLAG_DIR_VERT | FLAG_DIR_EAVERT;
+
+const MAX_BACKING_PIXELS = 16_000_000;
 
 /**
  * BUGGY 回塞鎖（k21/g1/E-2/E-2b 同款 env 慣例；隨貨
@@ -229,8 +296,8 @@ export function resolveUnderlineGeom(kind) {
   return UNDERLINE_SINGLE_GEOM; // Raw(_)/未宣告字面：降級單線，禁擲例外
 }
 
-// 渲染代次記號：分頁快速連點時，舊一輪的異步解碼完成後不得再繪到新內容上。
-let renderToken = 0;
+// 渲染代次記號（以 canvas 為鍵）：多頁平行繪製互不取消，同一 canvas 連點重繪時舊輪作廢。
+const canvasTokens = new WeakMap();
 
 /**
  * 繪製單頁顯示列表至 HTML5 Canvas
@@ -257,9 +324,10 @@ export async function renderDisplayListToCanvas(dl, canvas, displayWidthPx = DEF
   const heightPt = dl.height_pt || 842;
   const scale = displayWidthPx / widthPt;
 
-  // 本輪代次：在任何 await 之前先搶代次號——更快發起的渲染輪會把計數推高，
-  // 舊輪解碼完成時發現自己不是最新輪即作廢，不會把舊頁畫到新頁上。
-  const myToken = ++renderToken;
+  // 本輪代次（以 canvas 為鍵）：在任何 await 之前先搶代次號——同一張 canvas 更快發起
+  // 的渲染輪會把計數推高，舊輪解碼完成時發現自己不是最新輪即作廢；不同頁 canvas 互不干擾。
+  const myToken = (canvasTokens.get(canvas) || 0) + 1;
+  canvasTokens.set(canvas, myToken);
 
   const items = Array.isArray(dl.items) ? dl.items : [];
 
@@ -268,28 +336,34 @@ export async function renderDisplayListToCanvas(dl, canvas, displayWidthPx = DEF
     items.map((item) => (item && item.Image ? decodeImageItem(item.Image) : Promise.resolve(null))),
   );
 
-  // 解碼期間已被更快的一輪渲染取代：作廢本輪，連清畫布都不做（新輪自會重繪）。
-  if (renderToken !== myToken) return null;
+  // 解碼期間已被同一 canvas 更快的一輪渲染取代：作廢本輪，連清畫布都不做（新輪自會重繪）。
+  if (canvasTokens.get(canvas) !== myToken) return null;
   canvas.__quireRenderToken = myToken;
 
-  // DPR 高清化（用戶 11-26 實錄「開啟的檔案編輯畫面有點模糊」）：舊行為
-  // backing store 固定 794px，手機 DPR=3 時一個 backing 畫素要攤到三個物理
-  // 畫素＝三分之一解析度被拉伸顯示（桌面 DPR=1 看不出來，探針全綠放過）。
+  // DPR 高清化（用戶 11-26 實錄「開啟的檔案編輯畫面有點模糊」）：上限 dpr=3 且
+  // backing store 像素總數不超過 16_000_000，避免超大頁或高倍率裝置爆記憶體。
   // CSS 版面尺寸維持 displayWidthPx（佈局與 DOM 疊層座標系不變），backing
   // 乘 DPR，ctx 整體 setTransform 讓下方全部繪製碼照 CSS 單位零改動。
-  const dpr = Math.max(1, (typeof devicePixelRatio === "number" && devicePixelRatio) || 1);
-  canvas.style.width = `${Math.round(widthPt * scale)}px`;
-  canvas.style.height = `${Math.round(heightPt * scale)}px`;
-  canvas.width = Math.round(widthPt * scale * dpr);
-  canvas.height = Math.round(heightPt * scale * dpr);
+  const logicalW = widthPt * scale;
+  const logicalH = heightPt * scale;
+  let dpr = Math.min(3, Math.max(1, (typeof devicePixelRatio === "number" && devicePixelRatio) || 1));
+  const estPixels = logicalW * dpr * logicalH * dpr;
+  if (estPixels > MAX_BACKING_PIXELS && logicalW > 0 && logicalH > 0) {
+    dpr = Math.min(dpr, Math.sqrt(MAX_BACKING_PIXELS / (logicalW * logicalH)));
+  }
+  canvas.style.width = `${Math.round(logicalW)}px`;
+  canvas.style.height = `${Math.round(logicalH)}px`;
+  canvas.width = Math.max(1, Math.round(logicalW * dpr));
+  canvas.height = Math.max(1, Math.round(logicalH * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // 填白色紙張背景
+  // 填白色紙張背景（使用邏輯座標尺寸，配合 setTransform(dpr, ...) 不超繪）
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, logicalW, logicalH);
 
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
+    if (!item) continue;
     // 0) 內嵌圖片（K4c-image）：data_b64 已是引擎處理後像素（含 duotone），照繪。
     if (item.Image) {
       const el = decoded[i];
@@ -318,8 +392,8 @@ export async function renderDisplayListToCanvas(dl, canvas, displayWidthPx = DEF
           .trim()
           .split(/[\s,]+/)
           .map((v) => Number(v) * scale)
-          .filter((v) => Number.isFinite(v) && v > 0);
-        ctx.setLineDash(segs);
+          .filter((v) => Number.isFinite(v) && v >= 0);
+        ctx.setLineDash(segs.length === 0 || segs.every((v) => v === 0) ? [] : segs);
       } else {
         ctx.setLineDash([]);
       }
@@ -339,51 +413,73 @@ export async function renderDisplayListToCanvas(dl, canvas, displayWidthPx = DEF
       const bold = flags & 1 ? "bold " : "";
       const px = t.size_pt * scale;
 
-      ctx.font = `${italic}${bold}${px}px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
+      const rawFamily = typeof t.family === "string" ? t.family.replace(/["'`;\r\n\\]/g, "").trim() : "";
+      const fontStack = rawFamily
+        ? `"${rawFamily}", "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`
+        : `"Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
+      ctx.font = `${italic}${bold}${px}px ${fontStack}`;
       const colorCss = argbToCss(t.color_argb ?? 0xff000000);
       ctx.fillStyle = colorCss;
 
       const x = t.x * scale;
       const baselineY = (t.y + t.size_pt) * scale;
-      ctx.fillText(t.text, x, baselineY);
+      const isVertical = (flags & FLAG_DIR_VERTICAL_MASK) !== 0;
+
+      if (flags & FLAG_DIR_VERT270) {
+        ctx.save();
+        ctx.translate(x, baselineY);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      } else if (flags & FLAG_DIR_VERT) {
+        ctx.save();
+        ctx.translate(x, baselineY);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.fillText(t.text, x, baselineY);
+      }
 
       // Canvas2D 無原生底線與刪除線：由 flags／underline 欄計算手動劃線
-      // FLAG_UNDERLINE = 4, FLAG_STRIKE = 8
+      // FLAG_UNDERLINE = 4, FLAG_STRIKE = 8；直書／旋轉文字旗標啟用時抑止水平底線與刪除線。
       // U4g：底線形態消費 DrawItem::Text.underline（E-2 發射的形態欄；serde
       // 線契約 'off'|'single'|'double'|'thick'|'dotted'|'dashed'／{raw:...}）。
       // Some(Off) 一律不畫（能熄滅樣式層宣告）；Raw(_)/未宣告字面降級單線、
       // 禁拋錯（口徑同引擎 render-trait 欄位註解；細則見 resolveUnderlineGeom）。
-      const ulGeom = flags & 4 ? resolveUnderlineGeom(t.underline) : null;
-      if (ulGeom || (flags & 8)) {
-        const w = ctx.measureText(t.text).width;
-        ctx.save();
-        ctx.strokeStyle = colorCss;
-        ctx.setLineDash([]);
-        if (ulGeom) {
-          const penPx = Math.max(UNDERLINE_MIN_PX, px * ulGeom.width);
-          ctx.lineWidth = penPx;
-          if (ulGeom.dash) {
-            // dash 尺隨筆寬縮放（與 SVG 發射層 d*sw 同倍率口徑）。
-            ctx.setLineDash(ulGeom.dash.map((v) => v * penPx));
+      if (!isVertical) {
+        const ulGeom = flags & 4 ? resolveUnderlineGeom(t.underline) : null;
+        if (ulGeom || (flags & 8)) {
+          const w = ctx.measureText(t.text).width;
+          ctx.save();
+          ctx.strokeStyle = colorCss;
+          ctx.setLineDash([]);
+          if (ulGeom) {
+            const penPx = Math.max(UNDERLINE_MIN_PX, px * ulGeom.width);
+            ctx.lineWidth = penPx;
+            if (ulGeom.dash) {
+              // dash 尺隨筆寬縮放（與 SVG 發射層 d*sw 同倍率口徑）。
+              ctx.setLineDash(ulGeom.dash.map((v) => v * penPx));
+            }
+            for (const off of ulGeom.offsets) {
+              const uy = baselineY + px * off;
+              ctx.beginPath();
+              ctx.moveTo(x, uy);
+              ctx.lineTo(x + w, uy);
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
           }
-          for (const off of ulGeom.offsets) {
-            const uy = baselineY + px * off;
+          if (flags & 8) {
+            ctx.lineWidth = Math.max(UNDERLINE_MIN_PX, px * 0.07);
+            const sy = baselineY - px * 0.3;
             ctx.beginPath();
-            ctx.moveTo(x, uy);
-            ctx.lineTo(x + w, uy);
+            ctx.moveTo(x, sy);
+            ctx.lineTo(x + w, sy);
             ctx.stroke();
           }
-          ctx.setLineDash([]);
+          ctx.restore();
         }
-        if (flags & 8) {
-          ctx.lineWidth = Math.max(UNDERLINE_MIN_PX, px * 0.07);
-          const sy = baselineY - px * 0.3;
-          ctx.beginPath();
-          ctx.moveTo(x, sy);
-          ctx.lineTo(x + w, sy);
-          ctx.stroke();
-        }
-        ctx.restore();
       }
     }
   }

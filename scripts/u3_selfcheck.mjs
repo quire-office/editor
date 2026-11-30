@@ -76,7 +76,7 @@ const requiredFiles = [
   { path: UI_JS_PATH, desc: 'UI 綁定層 (js/qword-ui.js)' },
   { path: RENDERER_JS_PATH, desc: 'Vendor 繪製器 (vendor/renderer.js)' },
   { path: HTML_PATH, desc: '外殼頁面 (word.html)' },
-  { path: CSS_PATH, desc: '樣式表 (shells/web/editor/css/style.css)' }
+  { path: CSS_PATH, desc: '樣式表 (css/style.css)' }
 ];
 
 for (const file of requiredFiles) {

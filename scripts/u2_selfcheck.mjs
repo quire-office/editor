@@ -175,7 +175,7 @@ assert(tableOp.InsertTable.col_widths_pt === null, 'InsertTable col_widths_pt �
 const tableOpTail = buildInsertTableMutation(null, 2, 2, [120.5, 90.0]);
 assert(tableOpTail.InsertTable.after_para === null, 'InsertTable after_para=null 表 body 尾段後插入');
 assert(Array.isArray(tableOpTail.InsertTable.col_widths_pt) && tableOpTail.InsertTable.col_widths_pt[0] === 120.5, 'InsertTable col_widths_pt 填裝正確');
-console.log('  ✓ M4.1 InsertTable Mutation JSON 符合引擎 serde 契約（五欄逐欄對應 mutation.rs:292）');
+console.log('  ✓ M4.1 InsertTable Mutation JSON 符合引擎 serde 契約（五欄逐欄對應 mutation.rs）');
 
 // 誠實紅線鎖：insert:table 掛 live 的前提＝引擎 Mutation 真的被外殼呼叫。
 // 任何一側退回首輪（只 dispatch 事件 / 藏按鈕）都必須讓本鎖變紅。

@@ -49,6 +49,9 @@ export class QWordUI {
     this._compositionStartCaret = null;
     this._compositionWatchdog = null;
     this.compositionEl = null;
+    this._ac = new AbortController();
+    this._dragRafId = null;
+    this._reanchorRafId = null;
 
     // 將核心、外殼與引擎適配器掛載至 window 供探針與外部腳本呼叫
     window.QWordCore = this.core;
@@ -57,7 +60,10 @@ export class QWordUI {
       core: this.core,
       adapter: this.adapter,
       onCommand: (cmdId, payload = {}) => {
-        const btn = document.querySelector(`[data-command="${cmdId}"]`);
+        const safeCmd = typeof CSS !== 'undefined' && CSS.escape
+          ? CSS.escape(String(cmdId))
+          : String(cmdId).replace(/"/g, '\\"');
+        const btn = document.querySelector(`[data-command="${safeCmd}"]`);
         const req = btn ? btn.getAttribute('data-requirement') : null;
         return this.dispatchCommand(cmdId, payload, req);
       },
@@ -85,12 +91,48 @@ export class QWordUI {
   dispatchCommand(cmdId, payload = {}, req = null) {
     const res = this.core.onCommand(cmdId, payload, req);
     window.__qwordLog = this.core.commandLog;
+    const logPayload = (payload && typeof payload === 'object')
+      ? Object.fromEntries(Object.entries(payload).map(([k, v]) => {
+          if (v instanceof Uint8Array || ArrayBuffer.isView(v)) {
+            return [k, `[${v.constructor?.name || 'Binary'}(${v.byteLength} bytes)]`];
+          }
+          if (v instanceof ArrayBuffer) {
+            return [k, `[ArrayBuffer(${v.byteLength} bytes)]`];
+          }
+          return [k, v];
+        }))
+      : payload;
     console.log(`[QWordShell] 指令: ${cmdId}`, {
       requirement: res.requirement,
       handled: res.handled,
-      payload
+      payload: logPayload
     });
     return res;
+  }
+
+  destroy() {
+    this._ac.abort();
+    this._disarmCompositionWatchdog();
+    if (this._dragRafId) {
+      cancelAnimationFrame(this._dragRafId);
+      this._dragRafId = null;
+    }
+    if (this._reanchorRafId) {
+      cancelAnimationFrame(this._reanchorRafId);
+      this._reanchorRafId = null;
+    }
+    if (this._formatHintTimer) {
+      clearTimeout(this._formatHintTimer);
+      this._formatHintTimer = null;
+    }
+    this._hideComposition();
+    if (this.tooltipEl) {
+      this.tooltipEl.remove();
+      this.tooltipEl = null;
+    }
+    if (this.adapter && typeof this.adapter.dispose === 'function') {
+      this.adapter.dispose();
+    }
   }
 
   initDOM() {
@@ -197,10 +239,32 @@ export class QWordUI {
         this.handleCoreRejected('表格／儲存格屬性變更被拒', data);
       } else if (type === 'image:inline-rejected') {
         this.handleCoreRejected('圖片插入被拒', data);
+      } else if (type === 'symbol:insert') {
+        if (data && data.char) {
+          this.handleType({ text: data.char });
+        }
       } else if (type === 'page:change') {
+        if (this.statusPageEl && data) {
+          this.statusPageEl.textContent = `第 ${data.currentPage} 頁，共 ${data.pageCount} 頁`;
+        }
         this.scrollToPage(data.currentPage - 1);
+      } else if (type === 'zoom:change') {
+        this._scheduleReanchorInputSink();
+      } else if (type === 'command' && data) {
+        if (data.cmdId === 'help:open') {
+          const helpModal = document.getElementById('modal-help');
+          if (helpModal) helpModal.classList.add('open');
+        } else if (data.cmdId === 'help:close') {
+          const helpModal = document.getElementById('modal-help');
+          if (helpModal) helpModal.classList.remove('open');
+        } else if (data.cmdId === 'error:close') {
+          const errModal = document.getElementById('modal-error');
+          if (errModal) errModal.classList.remove('open');
+        }
       }
     });
+
+    const sig = { signal: this._ac.signal };
 
     // 1. 全域指令按鈕委派
     document.addEventListener('click', (e) => {
@@ -220,15 +284,10 @@ export class QWordUI {
       // 帶 data-popover-target 的鈕（cell:shading 等）在 initPopovers 已
       // stopPropagation，不會走到這裡雙重下單（insert:table 同款先例）。
       this.dispatchCommand(cmdId, this._tableCommandPayload(cmdId), req);
-    });
+    }, sig);
 
-    // 2. Ribbon 標籤切換與鍵盤導航
+    // 2. Ribbon 標籤鍵盤導航（點擊由全域 button[data-command] 委派單次處理，避免雙重派發）
     this.tabButtons.forEach((btn, index) => {
-      btn.addEventListener('click', () => {
-        const targetTab = btn.getAttribute('data-tab-target');
-        this.dispatchCommand(`tab:switch:${targetTab}`, {}, 'live');
-      });
-
       btn.addEventListener('keydown', (e) => {
         let nextIndex = null;
         if (e.key === 'ArrowRight') {
@@ -262,35 +321,21 @@ export class QWordUI {
       if (!label && !req) return;
 
       this.showTooltip(target, label, req, shortcut);
-    });
+    }, sig);
 
     document.addEventListener('mouseout', (e) => {
       const target = e.target.closest('button, [data-tooltip], [data-requirement]');
       if (target) {
         this.hideTooltip();
       }
-    });
+    }, sig);
 
-    // 4. 縮放控制項事件
+    // 4. 縮放控制項事件（zoom:in / zoom:out / zoom:fit-width 與 view:mode:* 皆為
+    //    button[data-command]，由全域委派單次處理，移除重複直綁以修 ±20% 跳變）
     if (this.zoomSlider) {
       this.zoomSlider.addEventListener('input', (e) => {
         this.dispatchCommand(`zoom:set:${e.target.value}`, {}, 'live');
       });
-    }
-
-    const zoomInBtn = document.querySelector('[data-command="zoom:in"]');
-    if (zoomInBtn) {
-      zoomInBtn.addEventListener('click', () => this.dispatchCommand('zoom:in', {}, 'live'));
-    }
-
-    const zoomOutBtn = document.querySelector('[data-command="zoom:out"]');
-    if (zoomOutBtn) {
-      zoomOutBtn.addEventListener('click', () => this.dispatchCommand('zoom:out', {}, 'live'));
-    }
-
-    const zoomFitBtn = document.querySelector('[data-command="zoom:fit-width"]');
-    if (zoomFitBtn) {
-      zoomFitBtn.addEventListener('click', () => this.dispatchCommand('zoom:fit-width', {}, 'live'));
     }
 
     if (this.zoomPercentEl) {
@@ -299,13 +344,58 @@ export class QWordUI {
       });
     }
 
-    // 5. 檢視模式切換
-    document.querySelectorAll('[data-view-mode-btn]').forEach(btn => {
+    // 5. 檢視頁核取方塊與 Modal 關閉（取代 word.html 的 7 個行內處理器）
+    const checkboxRuler = document.getElementById('checkbox-ruler');
+    if (checkboxRuler) {
+      checkboxRuler.addEventListener('change', () => {
+        this.dispatchCommand('ruler:toggle', {}, 'live');
+      });
+    }
+    const checkboxGridlines = document.getElementById('checkbox-gridlines');
+    if (checkboxGridlines) {
+      checkboxGridlines.addEventListener('change', () => {
+        this.dispatchCommand('gridlines:toggle', {}, 'live');
+      });
+    }
+    const checkboxNavpane = document.getElementById('checkbox-navpane');
+    if (checkboxNavpane) {
+      checkboxNavpane.addEventListener('change', () => {
+        this.dispatchCommand('navpane:toggle', {}, 'live');
+      });
+    }
+
+    document.querySelectorAll('[data-modal-close]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const mode = btn.getAttribute('data-view-mode-btn');
-        this.dispatchCommand(`view:mode:${mode}`, {}, 'live');
+        const targetId = btn.getAttribute('data-modal-close');
+        const modal = targetId ? document.getElementById(targetId) : btn.closest('.qword-modal-backdrop');
+        if (modal) modal.classList.remove('open');
       });
     });
+
+    ['modal-help', 'modal-error'].forEach(id => {
+      const backdrop = document.getElementById(id);
+      if (backdrop) {
+        backdrop.addEventListener('click', (e) => {
+          if (e.target === backdrop) backdrop.classList.remove('open');
+        });
+      }
+    });
+
+    // 離頁前未儲存變更提醒
+    window.addEventListener('beforeunload', (e) => {
+      if (this.adapter && this.adapter.isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    }, sig);
+
+    // 工作區捲動時以 rAF 重錨 inputSink
+    const workspaceEl = document.querySelector('.qword-workspace');
+    if (workspaceEl) {
+      workspaceEl.addEventListener('scroll', () => {
+        this._scheduleReanchorInputSink();
+      }, { passive: true, signal: this._ac.signal });
+    }
 
     // 6. 標尺拖曳處理
     this.initRulerDrag();
@@ -354,6 +444,16 @@ export class QWordUI {
           this.resetImagePickMode();
           return;
         }
+        const MAX_FILE_BYTES = 64 * 1024 * 1024;
+        if (!(file.size > 0 && file.size <= MAX_FILE_BYTES)) {
+          this.resetImagePickMode();
+          this.fileInput.value = '';
+          const msg = file.size <= 0
+            ? '檔案內容為空（0 位元組），請選擇有效的檔案。'
+            : '檔案大小超過 64 MB 上限，無法載入。';
+          this.showErrorModal('開啟檔案失敗', msg);
+          return;
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         // U4 契約第 4 條：insert:picture 走同一個 #qword-file-input。區分方式
         // 是「本次是由圖片鈕觸發的選取」（imagePickMode），此時把位元組交給
@@ -386,6 +486,14 @@ export class QWordUI {
         this.viewportEl.classList.remove('drag-over');
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
         if (!file) return;
+        const MAX_FILE_BYTES = 64 * 1024 * 1024;
+        if (!(file.size > 0 && file.size <= MAX_FILE_BYTES)) {
+          const msg = file.size <= 0
+            ? '檔案內容為空（0 位元組），請選擇有效的檔案。'
+            : '檔案大小超過 64 MB 上限，無法載入。';
+          this.showErrorModal('開啟檔案失敗', msg);
+          return;
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         await this.loadFile(bytes, file.name);
       });
@@ -399,6 +507,7 @@ export class QWordUI {
       let startPos = null;
 
       this.pageContainer.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
         const realPage = e.target.closest('.qword-real-page');
         if (!realPage || !this.adapter.engine) return;
         // C1 修復（真點擊無法打字根因，實測事件軌跡坐實）：真實滑鼠輸入下
@@ -416,6 +525,7 @@ export class QWordUI {
         if (!canvas) return;
 
         const rect = canvas.getBoundingClientRect();
+        if (!rect.width) return;
         const dl = this.adapter.getPageDisplayList(pageIndex);
         const widthPt = (dl && dl.width_pt) || 595;
         const scale = rect.width / widthPt;
@@ -432,9 +542,10 @@ export class QWordUI {
           this.adapter.selection = null;
           this.renderCaret();
           this.renderSelection();
+          this.syncEngineStats();
         }
         if (this.inputSink) {
-          this.inputSink.focus();
+          this.inputSink.focus({ preventScroll: true });
         }
       });
 
@@ -467,6 +578,7 @@ export class QWordUI {
         const pageIndex = parseInt(best.el.getAttribute('data-page-index'), 10);
         const dl = this.adapter.getPageDisplayList(pageIndex);
         const widthPt = (dl && dl.width_pt) || 595;
+        if (!best.rect.width) return null;
         const scale = best.rect.width / widthPt;
         // 鉗進頁框（越界座標換算成 pt 後引擎會 None；先鉗再問就有「最近字元」）
         const cx = Math.min(Math.max(clientX, best.rect.left), best.rect.right - 1);
@@ -486,8 +598,16 @@ export class QWordUI {
       };
       const onDragScroll = () => { dragRects = null; };
       // 捲動（含拖到邊緣自動捲動）→ 框位過期標髒。capture 收任何滾動容器。
-      window.addEventListener('scroll', onDragScroll, true);
-      window.addEventListener('wheel', onDragScroll, { capture: true, passive: true });
+      window.addEventListener('scroll', onDragScroll, { capture: true, signal: this._ac.signal });
+      window.addEventListener('wheel', onDragScroll, { capture: true, passive: true, signal: this._ac.signal });
+      const scheduleDragSelectionRender = () => {
+        if (this._dragRafId) return;
+        this._dragRafId = requestAnimationFrame(() => {
+          this._dragRafId = null;
+          this.renderCaret();
+          this.renderSelection();
+        });
+      };
       window.addEventListener('pointermove', (e) => {
         if (!isPointerDown || !startPos || !this.adapter.engine) return;
         if (!dragRects) dragRects = collectPageRects();
@@ -502,21 +622,25 @@ export class QWordUI {
               end: curPos
             };
             this.adapter.caret = curPos;
-            this.renderCaret();
-            this.renderSelection();
+            scheduleDragSelectionRender();
           } else if (this.adapter.selection) {
             // 拖回起點：選區歸零（Word 同口徑——收回原點高亮即消失）
             this.adapter.selection = null;
             this.adapter.caret = curPos;
-            this.renderCaret();
-            this.renderSelection();
+            scheduleDragSelectionRender();
           }
         }
-      });
+      }, { signal: this._ac.signal });
 
       const onPointerEnd = () => {
         if (isPointerDown) {
           isPointerDown = false;
+          startPos = null;
+          dragRects = null;
+          if (this._dragRafId) {
+            cancelAnimationFrame(this._dragRafId);
+            this._dragRafId = null;
+          }
           if (this.adapter.selection) {
             const s = this.adapter.selection.start;
             const ed = this.adapter.selection.end;
@@ -524,18 +648,25 @@ export class QWordUI {
               this.adapter.selection = null;
             }
           }
+          this.renderCaret();
           this.renderSelection();
+          this.syncEngineStats();
         }
       };
 
-      window.addEventListener('pointerup', onPointerEnd);
-      window.addEventListener('pointercancel', onPointerEnd);
+      window.addEventListener('pointerup', onPointerEnd, { signal: this._ac.signal });
+      window.addEventListener('pointercancel', onPointerEnd, { signal: this._ac.signal });
     }
 
     // 全域鍵盤快捷鍵與輸入處理
     document.addEventListener('keydown', (e) => {
-      // 若聚焦於其他對話框內部的 input/textarea 則放行
-      if (e.target && e.target !== this.inputSink && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+      // 若聚焦於其他對話框內部的 input/textarea/select/contentEditable 則放行
+      if (e.target && e.target !== this.inputSink && (
+        e.target.tagName === 'INPUT' ||
+        e.target.tagName === 'TEXTAREA' ||
+        e.target.tagName === 'SELECT' ||
+        e.target.isContentEditable
+      )) {
         return;
       }
 
@@ -553,6 +684,14 @@ export class QWordUI {
       if (this._composing && !u6BypassEnter && !u6BypassBack) return;
       // 二道防線：事件自帶的合成態（Chrome 可靠、Safari 歷史漏報，故只作補強不作主防）。
       if (!this._composing && !u6BypassEnter && !u6BypassBack && (e.isComposing || e.keyCode === 229)) return;
+
+      // Escape 關閉彈出面板與對話框（僅在非合成態）
+      if (e.key === 'Escape') {
+        this.closeAllPopovers();
+        document.getElementById('modal-help')?.classList.remove('open');
+        document.getElementById('modal-error')?.classList.remove('open');
+        return;
+      }
 
       // Ctrl+S / Cmd+S 存檔
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -600,32 +739,38 @@ export class QWordUI {
         return;
       }
 
-      // Ctrl+L 靠左對齊
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'l' || e.key === 'L')) {
-        e.preventDefault();
-        this.dispatchCommand('paragraph:align-left');
-        return;
-      }
+      const inEditor = document.activeElement === this.inputSink ||
+        Boolean(this.pageContainer && document.activeElement && this.pageContainer.contains(document.activeElement)) ||
+        Boolean(this.viewportEl && document.activeElement && this.viewportEl.contains(document.activeElement));
 
-      // Ctrl+E 置中對齊
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
-        e.preventDefault();
-        this.dispatchCommand('paragraph:align-center');
-        return;
-      }
+      if (inEditor) {
+        // Ctrl+L 靠左對齊
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'l' || e.key === 'L')) {
+          e.preventDefault();
+          this.dispatchCommand('paragraph:align-left');
+          return;
+        }
 
-      // Ctrl+R 靠右對齊
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R')) {
-        e.preventDefault();
-        this.dispatchCommand('paragraph:align-right');
-        return;
-      }
+        // Ctrl+E 置中對齊
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
+          e.preventDefault();
+          this.dispatchCommand('paragraph:align-center');
+          return;
+        }
 
-      // Ctrl+J 左右對齊
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
-        e.preventDefault();
-        this.dispatchCommand('paragraph:align-justify');
-        return;
+        // Ctrl+R 靠右對齊
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'r' || e.key === 'R')) {
+          e.preventDefault();
+          this.dispatchCommand('paragraph:align-right');
+          return;
+        }
+
+        // Ctrl+J 左右對齊
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
+          e.preventDefault();
+          this.dispatchCommand('paragraph:align-justify');
+          return;
+        }
       }
 
       if (!this.adapter.engine) return;
@@ -665,6 +810,7 @@ export class QWordUI {
           this.adapter.selection = null;
           this.renderCaret();
           this.renderSelection();
+          this.syncEngineStats();
         }
         return;
       }
@@ -680,11 +826,12 @@ export class QWordUI {
             this.adapter.selection = null;
             this.renderCaret();
             this.renderSelection();
+            this.syncEngineStats();
           }
         }
         return;
       }
-    });
+    }, { signal: this._ac.signal });
 
     if (this.inputSink) {
       // U5-m（手機 IME）：真機中文鍵盤事件序（CDP 實錄）＝compositionstart →
@@ -725,20 +872,28 @@ export class QWordUI {
         this._disarmCompositionWatchdog();
         const snapshot = this._compositionStartCaret;
         this._compositionStartCaret = null;
+        const lastPinyin = this._compositionPinyin;
         this._hideComposition();
         const text = (e && e.data) || '';
         const sinkVal = this.inputSink.value;
         this.inputSink.value = '';
         // 修法5（空 data 防呆，不得回退）：macOS 有些路徑 e.data 空但 sink.value 已含
-        // 定稿串（老 Safari 尾巴）；兩者都空才是真 no-op。
-        const commit = text || (sinkVal && sinkVal !== this._compositionPinyin ? sinkVal : '');
+        // 定稿串（老 Safari 尾巴）；兩者都空或與取消前拼音相同才是真 no-op。
+        const commit = text || (sinkVal && sinkVal !== lastPinyin ? sinkVal : '');
         if (!commit || !this.adapter.engine) return;
-        // 修法4：入文前把 caret 還原到快照點（合成期若被外部移動，以快照為準）。
+        // 修法4：入文前把 caret 還原到快照點（合成期若被外部移動，以快照為準），
+        // 並依目前段落數與段長鉗制邊界，防 undo/刪段後越界。
         // U6_IME_BUGGY=5 → 退回「用當下 caret 入文」（修前行為，探針 L5 必紅）。
         if (!this._u6Buggy(5) && snapshot && this.adapter.caret &&
             (snapshot.para !== this.adapter.caret.para || snapshot.cp !== this.adapter.caret.cp)) {
-          this.adapter.caret = { ...snapshot };
-          this.adapter.selection = null;
+          const paraCount = this.adapter.paragraphCount();
+          if (paraCount > 0) {
+            const clampedPara = Math.max(0, Math.min(snapshot.para, paraCount - 1));
+            const maxCp = Array.from(this.adapter.paragraphText(clampedPara) || '').length;
+            const clampedCp = Math.max(0, Math.min(snapshot.cp, maxCp));
+            this.adapter.caret = { para: clampedPara, cp: clampedCp };
+            this.adapter.selection = null;
+          }
         }
         this.handleType({ text: commit });
       });
@@ -877,8 +1032,12 @@ export class QWordUI {
       // 巢狀拒絕旗標同理不得跨檔殘留；拖放 drop 路徑同走本函數，一站收口。
       this.activeTableSlot = null;
       this._nestedCaretBlocked = false;
+      this._composing = false;
+      this._compositionStartCaret = null;
+      this._disarmCompositionWatchdog();
+      this._hideComposition();
       this.resetImagePickMode();
-      await this.renderDocument();
+      await this.renderDocument({ passive: true });
       this.syncEngineStats();
       console.log(`[QWordUI] 成功載入文件: ${fileName}`);
       // C4 起始頁：使用者開過的檔案記進本機最近清單（IndexedDB，零上傳）。
@@ -905,7 +1064,7 @@ export class QWordUI {
     await this.loadFile(bytes, 'sample.docx');
   }
 
-  async renderDocument() {
+  async renderDocument(opts = {}) {
     if (!this.adapter.engine) return;
 
     // 隱藏靜態 mock 頁
@@ -941,7 +1100,7 @@ export class QWordUI {
       await this.adapter.renderPage(i, canvas, 794);
     }
 
-    this.renderCaret();
+    this.renderCaret(opts);
   }
 
   /**
@@ -987,7 +1146,7 @@ export class QWordUI {
     }
   }
 
-  renderCaret() {
+  renderCaret(opts = {}) {
     if (!this.adapter.engine || !this.adapter.caret) return;
     const { para, cp } = this.adapter.caret;
     const rectJson = this.adapter.caretRect(para, cp);
@@ -1035,7 +1194,11 @@ export class QWordUI {
       // .qword-caret 自己的 rect（viewport CSS px），**不另立第二套 pt→px 換算**
       // （嚴禁第二把尺；zoom transform 與捲動由瀏覽器算好的 rect 直接 inherit）。
       this._anchorInputSink(caretEl);
-      this.inputSink.focus();
+      const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse)').matches;
+      if (!(opts.passive && isCoarsePointer)) {
+        this.inputSink.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -1057,6 +1220,17 @@ export class QWordUI {
     if (!Number.isFinite(r.left) || !Number.isFinite(r.top)) return;
     this.inputSink.style.left = `${Math.round(r.left)}px`;
     this.inputSink.style.top = `${Math.round(r.top)}px`;
+  }
+
+  _scheduleReanchorInputSink() {
+    if (this._reanchorRafId || typeof requestAnimationFrame !== 'function') return;
+    this._reanchorRafId = requestAnimationFrame(() => {
+      this._reanchorRafId = null;
+      if (!this.pageContainer) return;
+      const activeCaret = Array.from(this.pageContainer.querySelectorAll('.qword-caret'))
+        .find(c => c.style.display !== 'none');
+      if (activeCaret) this._anchorInputSink(activeCaret);
+    });
   }
 
   renderSelection() {
@@ -1429,10 +1603,14 @@ export class QWordUI {
   handleSelectionExtend(key) {
     const a = this.adapter;
     if (!a.engine || !a.caret) return;
-    const sel = a.normalizedSelection();
     let anchor, focus;
-    if (sel) { anchor = sel.start; focus = { ...sel.end }; }
-    else { anchor = { ...a.caret }; focus = { ...a.caret }; }
+    if (a.selection && a.selection.start && a.selection.end) {
+      anchor = { ...a.selection.start };
+      focus = { ...a.selection.end };
+    } else {
+      anchor = { ...a.caret };
+      focus = { ...a.caret };
+    }
 
     const paraLen = (p) => Array.from(a.paragraphText(p) || '').length;
     const pc = a.paragraphCount();
@@ -1445,6 +1623,10 @@ export class QWordUI {
     } else if (key === 'ArrowRight') {
       if (focus.cp < paraLen(focus.para)) focus.cp++;
       else if (focus.para + 1 < pc) { focus.para++; focus.cp = 0; }
+    } else if (key === 'Home') {
+      focus.cp = 0;
+    } else if (key === 'End') {
+      focus.cp = paraLen(focus.para);
     } else {
       // 上下鍵：以幾何找鄰段（跨頁由 caretAt 反查處理，僅限同文件內）。
       const cur = a.caretRect(focus.para, focus.cp);
@@ -1485,10 +1667,15 @@ export class QWordUI {
     a.caret = { ...focus };
     this.renderCaret();
     this.renderSelection();
+    this.syncEngineStats();
   }
 
   async handleUndo() {
     if (!this.adapter.engine) return;
+    this._composing = false;
+    this._compositionStartCaret = null;
+    this._disarmCompositionWatchdog();
+    this._hideComposition();
     const res = this.adapter.undo();
     if (res.ok && res.undone) {
       await this.refreshPages();
@@ -1500,6 +1687,10 @@ export class QWordUI {
 
   async handleRedo() {
     if (!this.adapter.engine) return;
+    this._composing = false;
+    this._compositionStartCaret = null;
+    this._disarmCompositionWatchdog();
+    this._hideComposition();
     const res = this.adapter.redo();
     if (res.ok && res.redone) {
       await this.refreshPages();
@@ -1857,8 +2048,23 @@ export class QWordUI {
       this.showErrorModal('尚未開啟文件', '目前尚未載入任何 DOCX 文件，無法進行存檔操作。');
       return;
     }
-    const bytes = this.adapter.save();
-    console.log(`[QWordUI] 已成功存檔並下載 (${bytes.length} 位元組)`);
+    try {
+      const res = this.adapter.save();
+      if (res && res.ok === false) {
+        const msg = String(res.error || '存檔時發生未知錯誤');
+        this.showErrorModal('存檔失敗', msg);
+        this.showFormatHint(`存檔失敗：${msg}`);
+        return;
+      }
+      const byteLen = res && typeof res.length === 'number' ? res.length : (res?.bytes?.length ?? 0);
+      console.log(`[QWordUI] 已成功存檔並下載 (${byteLen} 位元組)`);
+      this.syncEngineStats();
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err || '存檔失敗');
+      console.error('[QWordUI] 存檔失敗:', err);
+      this.showErrorModal('存檔失敗', '無法儲存目前文件，請稍後再試。', msg);
+      this.showFormatHint(`存檔失敗：${msg}`);
+    }
   }
 
   syncEngineStats() {
@@ -1883,11 +2089,17 @@ export class QWordUI {
     if (this.statusWordEl) {
       this.statusWordEl.textContent = `${wordCount} 個字`;
     }
-    if (this.statusSettledEl) {
-      this.statusSettledEl.textContent = isSettled ? '● 已完成排版 (定案)' : '○ 背景排版中...';
+    const isDirty = Boolean(this.adapter.isDirty);
+    const saveStatusEl = document.getElementById('status-save') || this.statusSettledEl;
+    if (saveStatusEl) {
+      saveStatusEl.textContent = isDirty ? '● 未儲存變更' : '● 已儲存至本機';
     }
+    const titleText = `${isDirty ? '● ' : ''}${fileName} - Quire 文書編輯器`;
     if (this.qatTitleEl) {
-      this.qatTitleEl.textContent = `${fileName} - Quire 文書編輯器`;
+      this.qatTitleEl.textContent = titleText;
+    }
+    if (typeof document !== 'undefined') {
+      document.title = titleText;
     }
 
     // 同步字型樣式按鈕 active 狀態與控制項數值
@@ -1927,33 +2139,48 @@ export class QWordUI {
   }
 
   showTooltip(target, label, req, shortcut) {
-    let html = `<strong>${label || ''}</strong>`;
+    if (!this.tooltipEl) return;
+    this.tooltipEl.textContent = '';
+
+    const strong = document.createElement('strong');
+    strong.textContent = label || '';
+    this.tooltipEl.appendChild(strong);
+
     if (shortcut) {
-      html += ` <span style="opacity:0.7">(${shortcut})</span>`;
+      this.tooltipEl.appendChild(document.createTextNode(' '));
+      const scSpan = document.createElement('span');
+      scSpan.className = 'qword-tooltip-shortcut';
+      scSpan.textContent = `(${shortcut})`;
+      this.tooltipEl.appendChild(scSpan);
     }
 
     if (req && req.startsWith('pending:')) {
       const cardId = req.replace('pending:', '');
       const depInfo = DEPENDENCY_MAP[req] || { name: cardId, desc: '開發中' };
+      const reqSpan = document.createElement('span');
+      reqSpan.className = 'qword-tooltip-req qword-tooltip-pending';
       if (req === 'pending:shell') {
         // 誠實措辭：引擎側 Mutation 欄位已真實存在，缺口是瀏覽器外殼接線，
         // 不可再對使用者宣稱「需要編輯 API（開發中）」。
-        html += `<span class="qword-tooltip-req">⚠️ 編輯 API 已支援，外殼接線中（${depInfo.name}）</span>`;
+        reqSpan.textContent = `⚠️ 編輯 API 已支援，外殼接線中（${depInfo.name}）`;
       } else if (req === 'pending:ext') {
         // 誠實措辭：引擎 Mutation 面無缺口，缺口是詞庫／翻譯服務等外部資源。
-        html += `<span class="qword-tooltip-req">⚠️ 需外部資源（${depInfo.name}）</span>`;
+        reqSpan.textContent = `⚠️ 需外部資源（${depInfo.name}）`;
       } else if (cardId.startsWith('engine-')) {
         // 誠實措辭（U4b）：缺口在引擎欄位／解析／發射層，非外殼可修，也不宣稱
         // 「開發中」（無已排定切片）——具體缺口點名在鈕 title 與依賴卡片。
-        html += `<span class="qword-tooltip-req">⚠️ 引擎缺口，待切片（${depInfo.name}）</span>`;
+        reqSpan.textContent = `⚠️ 引擎缺口，待切片（${depInfo.name}）`;
       } else {
-        html += `<span class="qword-tooltip-req">⚠️ 需要編輯 API（開發中: ${depInfo.name}）</span>`;
+        reqSpan.textContent = `⚠️ 需要編輯 API（開發中: ${depInfo.name}）`;
       }
+      this.tooltipEl.appendChild(reqSpan);
     } else if (req === 'live') {
-      html += `<span style="display:block;font-size:9px;color:#85e085;margin-top:2px;">● 此鈕即時生效（本檔內真實執行）</span>`;
+      const liveSpan = document.createElement('span');
+      liveSpan.className = 'qword-tooltip-live';
+      liveSpan.textContent = '● 此鈕即時生效（本檔內真實執行）';
+      this.tooltipEl.appendChild(liveSpan);
     }
 
-    this.tooltipEl.innerHTML = html;
     this.tooltipEl.classList.add('visible');
 
     const rect = target.getBoundingClientRect();
@@ -2022,13 +2249,19 @@ export class QWordUI {
     if (vruler) {
       vruler.style.display = state.rulerVisible ? 'flex' : 'none';
     }
+    const cbRuler = document.getElementById('checkbox-ruler');
+    if (cbRuler) cbRuler.checked = Boolean(state.rulerVisible);
+    const cbGrid = document.getElementById('checkbox-gridlines');
+    if (cbGrid) cbGrid.checked = Boolean(state.gridlinesVisible);
+    const cbNav = document.getElementById('checkbox-navpane');
+    if (cbNav) cbNav.checked = Boolean(state.navPaneVisible);
   }
 
   renderRulerTicks() {
     const ticksContainer = document.querySelector('.qword-ruler-ticks');
     if (!ticksContainer) return;
 
-    ticksContainer.innerHTML = '';
+    ticksContainer.textContent = '';
     // A4 頁寬為 21cm，兩邊留白各約 2.5cm，中間編輯區為 16cm
     const totalCm = 16;
     for (let cm = 0; cm <= totalCm; cm++) {
@@ -2089,10 +2322,14 @@ export class QWordUI {
           this.core.setIndent(markerType, cm);
         };
 
-        const onPointerUp = (upEvt) => {
-          marker.releasePointerCapture(upEvt.pointerId);
+        const cleanup = (endEvt) => {
+          if (endEvt && endEvt.pointerId !== undefined && marker.hasPointerCapture && marker.hasPointerCapture(endEvt.pointerId)) {
+            try { marker.releasePointerCapture(endEvt.pointerId); } catch {}
+          }
           marker.removeEventListener('pointermove', onPointerMove);
-          marker.removeEventListener('pointerup', onPointerUp);
+          marker.removeEventListener('pointerup', cleanup);
+          marker.removeEventListener('pointercancel', cleanup);
+          marker.removeEventListener('lostpointercapture', cleanup);
           if (this.guidelineEl) {
             this.guidelineEl.style.display = 'none';
           }
@@ -2100,7 +2337,9 @@ export class QWordUI {
         };
 
         marker.addEventListener('pointermove', onPointerMove);
-        marker.addEventListener('pointerup', onPointerUp);
+        marker.addEventListener('pointerup', cleanup);
+        marker.addEventListener('pointercancel', cleanup);
+        marker.addEventListener('lostpointercapture', cleanup);
       });
     });
   }
@@ -2114,6 +2353,16 @@ export class QWordUI {
         const popover = document.getElementById(targetId);
         if (!popover) return;
 
+        if (popover.classList.contains('qword-modal-backdrop')) {
+          this.closeAllPopovers();
+          popover.classList.add('open');
+          const cmdId = trigger.getAttribute('data-command');
+          if (cmdId) {
+            const req = trigger.getAttribute('data-requirement') || 'live';
+            this.dispatchCommand(cmdId, {}, req);
+          }
+          return;
+        }
         if (popover.classList.contains('open')) {
           this.closeAllPopovers();
         } else {
@@ -2127,7 +2376,7 @@ export class QWordUI {
     const tableGrid = document.querySelector('.qword-table-grid');
     const tableTitle = document.querySelector('.qword-table-picker-title');
     if (tableGrid) {
-      tableGrid.innerHTML = '';
+      tableGrid.textContent = '';
       for (let r = 1; r <= 5; r++) {
         for (let c = 1; c <= 8; c++) {
           const cell = document.createElement('div');
@@ -2166,7 +2415,7 @@ export class QWordUI {
         '§', '¶', '©', '®', '™', '±', '×', '÷',
         '≠', '≤', '≥', '∞', '√', '∑', '∫', '★'
       ];
-      symbolGrid.innerHTML = '';
+      symbolGrid.textContent = '';
       symbols.forEach(char => {
         const item = document.createElement('button');
         item.type = 'button';
@@ -2192,7 +2441,7 @@ export class QWordUI {
         '#a5a5a5', '#262626', '#494429', '#17365d', '#366092', '#953734', '#76933c', '#5f497a', '#31859b', '#e36c09',
         '#7f7f7f', '#0c0c0c', '#1d1b10', '#0f243e', '#244061', '#632423', '#4f6128', '#3f3151', '#205867', '#974806'
       ];
-      palette.innerHTML = '';
+      palette.textContent = '';
       colors.forEach(col => {
         const swatch = document.createElement('div');
         swatch.className = 'qword-color-swatch';
@@ -2235,7 +2484,7 @@ export class QWordUI {
         single: '單條底線', double: '雙條底線', thick: '粗條底線',
         dotted: '點狀底線', dashed: '虛線底線', off: '無底線'
       };
-      underlineMenu.innerHTML = '';
+      underlineMenu.textContent = '';
       for (const kind of UNDERLINE_KINDS) {
         const item = document.createElement('button');
         item.type = 'button';
@@ -2284,9 +2533,12 @@ if (typeof window !== 'undefined') {
     if (params.get('sample') === '1') {
       ui.loadDefaultSample();
     } else {
-      recentStore.takePending().then((rec) => {
+      const pendingToken = params.get('pending') || undefined;
+      recentStore.takePending(pendingToken).then((rec) => {
         if (rec && rec.bytes) ui.loadFile(rec.bytes, rec.name || 'document.docx');
-      }).catch(() => {});
+      }).catch((err) => {
+        console.warn('[QWordUI] 讀取 pending 文件失敗:', err);
+      });
     }
   });
 }

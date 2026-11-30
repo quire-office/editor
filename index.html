@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'self';">
 <title>Quire 編輯器 — 文件庫</title>
 <style>
   /* 零 CDN、零外链；與編輯器外殼同源設計語彙（無 emoji，功能性圖示）。 */
@@ -40,6 +41,9 @@
              padding: 4px 8px; border-radius: 6px; }
   .row .rm:hover { color: var(--accent); background: #f6e9e7; }
   .empty { color: var(--muted); font-size: 13px; padding: 8px 2px; }
+  .error-banner { margin-top: 14px; padding: 10px 14px; border-radius: 8px;
+                  border: 1px solid #e5b7b1; background: #fbf3f1; color: var(--accent);
+                  font-size: 13px; line-height: 1.5; }
   .drop { margin-top: 26px; border: 1.5px dashed #c9c6bc; border-radius: 10px; padding: 22px;
           text-align: center; color: var(--muted); font-size: 13px; }
   .drop.on { border-color: var(--accent); color: var(--accent); background: #fbf3f1; }
@@ -88,6 +92,7 @@
     </div>
   </div>
   <div class="drop" id="drop">也可把檔案拖進此頁（DOCX／ODT）</div>
+  <div class="error-banner" id="home-error" role="alert" hidden></div>
 
   <h2><span id="recent-title">最近</span><button id="btn-clear" hidden>清空紀錄</button></h2>
   <div class="rows" id="rows"><div class="empty">讀取中…</div></div>
@@ -100,62 +105,6 @@
 </main>
 
 <input type="file" id="pick" accept=".docx,.odt" />
-<script type="module">
-import { listRecent, removeRecent, clearAll, getRecent, putPending } from './js/recent-store.js';
-
-const rows = document.getElementById('rows');
-const btnClear = document.getElementById('btn-clear');
-const pick = document.getElementById('pick');
-
-function fmtDate(ms) {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
-}
-function fmtSize(n) { return n > 1048576 ? (n/1048576).toFixed(1)+' MB' : Math.max(1, Math.round(n/1024))+' KB'; }
-
-async function render() {
-  let items = [];
-  try { items = await listRecent(20); }
-  catch (e) { rows.innerHTML = '<div class="empty">此瀏覽器不支援本地儲存（最近清單不可用）。</div>'; return; }
-  btnClear.hidden = items.length === 0;
-  if (items.length === 0) { rows.innerHTML = '<div class="empty">還沒有開過的檔案。從上方「開啟檔案」或拖放開始。</div>'; return; }
-  rows.innerHTML = '';
-  for (const it of items) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#777" stroke-width="1.6" aria-hidden="true"><path d="M6 2h9l4 4v16H6z"/><path d="M15 2v4h4"/></svg>
-      <span class="nm"></span><span class="meta">${fmtSize(it.size)} ・ ${fmtDate(it.openedAt)}</span>
-      <button class="rm" title="從本機移除">移除</button>`;
-    row.querySelector('.nm').textContent = it.name;
-    row.addEventListener('click', async (ev) => {
-      if (ev.target.classList.contains('rm')) { ev.stopPropagation(); await removeRecent(it.id); render(); return; }
-      const rec = await getRecent(it.id);
-      if (!rec || !rec.bytes) { render(); return; }
-      await putPending(rec.bytes, rec.name);
-      location.href = './word.html';
-    });
-    rows.appendChild(row);
-  }
-}
-document.getElementById('btn-clear').addEventListener('click', async () => { await clearAll(); render(); });
-document.getElementById('btn-open').addEventListener('click', () => pick.click());
-document.getElementById('btn-sample').addEventListener('click', () => { location.href = './word.html?sample=1'; });
-pick.addEventListener('change', async () => {
-  const f = pick.files && pick.files[0];
-  if (!f) return;
-  await putPending(new Uint8Array(await f.arrayBuffer()), f.name);
-  location.href = './word.html';
-});
-const drop = document.getElementById('drop');
-['dragover','dragenter'].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('on'); }));
-['dragleave','drop'].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('on'); }));
-drop.addEventListener('drop', async (e) => {
-  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (!f) return;
-  await putPending(new Uint8Array(await f.arrayBuffer()), f.name);
-  location.href = './word.html';
-});
-render();
-</script>
+<script type="module" src="./js/home.js"></script>
 </body>
 </html>

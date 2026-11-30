@@ -82,6 +82,11 @@ if (HAS_ENGINE_SRC) {
   warnings.push('未設 QUIRE_ENGINE_REPO：跳過引擎源碼斷言（mutation.rs 欄位逐欄比對）——獨立倉屬預期，CI 請設此變數以跑全斷言');
   console.log('  - mutation.rs 欄位斷言（引擎倉源碼）：未設 QUIRE_ENGINE_REPO，跳過');
 }
+if (errors.length) {
+  console.error('\n自檢失敗：缺少必要檔案，停止後續檢查。');
+  console.error(errors.join('\n'));
+  process.exit(1);
+}
 console.log('  ✓ 必要檔案齊備');
 
 const adapterSrc = fs.readFileSync(ADAPTER_JS_PATH, 'utf-8');

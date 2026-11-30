@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'none'; object-src 'none'; base-uri 'self';">
   <title>Quire 文書編輯器外殼原型（Ribbon 風格）</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -1382,15 +1383,15 @@
           <div class="qword-group-body">
             <div class="qword-btn-column">
               <label class="qword-btn qword-btn-small" style="cursor:pointer;">
-                <input type="checkbox" id="checkbox-ruler" checked onchange="window.QWordShell.onCommand('ruler:toggle')">
+                <input type="checkbox" id="checkbox-ruler" checked>
                 <span style="margin-left:4px;">標尺</span>
               </label>
               <label class="qword-btn qword-btn-small" style="cursor:pointer;">
-                <input type="checkbox" id="checkbox-gridlines" onchange="window.QWordShell.onCommand('gridlines:toggle')">
+                <input type="checkbox" id="checkbox-gridlines">
                 <span style="margin-left:4px;">格線</span>
               </label>
               <label class="qword-btn qword-btn-small" style="cursor:pointer;">
-                <input type="checkbox" id="checkbox-navpane" onchange="window.QWordShell.onCommand('navpane:toggle')">
+                <input type="checkbox" id="checkbox-navpane">
                 <span style="margin-left:4px;">導覽窗格</span>
               </label>
             </div>
@@ -1477,7 +1478,7 @@
         <!-- 說明群組 -->
         <div class="qword-group" data-group="help_group">
           <div class="qword-group-body">
-            <button type="button" class="qword-btn qword-btn-large" data-popover-target="modal-help" data-command="help:open" data-requirement="live" aria-label="說明 (F1)">
+            <button type="button" class="qword-btn qword-btn-large" data-command="help:open" data-requirement="live" aria-label="說明 (F1)">
               <svg class="qword-icon"><use href="#icon-help"></use></svg>
               <span class="qword-btn-label">說明</span>
             </button>
@@ -1667,7 +1668,7 @@
         <span>中文 (台灣)</span>
       </div>
       <div class="qword-status-pill" data-command="status:collab" aria-label="儲存狀態">
-        <span class="qword-status-settled-text">● 已儲存至本機</span>
+        <span class="qword-status-settled-text" id="status-save">● 已儲存至本機</span>
       </div>
       <!-- U4l：字元格式需要圈選時的狀態列提示（非模態、數秒自動消失；
            取代「默默整段變粗」與 modal 轟炸兩個壞選項）。aria-live 讓報讀器
@@ -1788,7 +1789,7 @@
     <div class="qword-modal">
       <div class="qword-modal-header">
         <span id="modal-help-title">Quire 編輯器外殼 - 系統說明</span>
-        <button type="button" class="qword-btn qword-btn-icon-only" data-command="help:close" data-requirement="live" onclick="document.getElementById('modal-help').classList.remove('open')" aria-label="關閉說明">
+        <button type="button" class="qword-btn qword-btn-icon-only" data-command="help:close" data-modal-close="modal-help" data-requirement="live" aria-label="關閉說明">
           ✕
         </button>
       </div>
@@ -1807,7 +1808,7 @@
         </ul>
       </div>
       <div class="qword-modal-footer">
-        <button type="button" class="qword-btn qword-btn-small" data-command="help:close" data-requirement="live" aria-label="確定關閉說明" onclick="document.getElementById('modal-help').classList.remove('open')">確定</button>
+        <button type="button" class="qword-btn qword-btn-small" data-command="help:close" data-modal-close="modal-help" data-requirement="live" aria-label="確定關閉說明">確定</button>
       </div>
     </div>
   </div>
@@ -1817,7 +1818,7 @@
     <div class="qword-modal">
       <div class="qword-modal-header">
         <span id="modal-error-title" style="color:#a80000;">錯誤訊息</span>
-        <button type="button" class="qword-btn qword-btn-icon-only" data-command="error:close" data-requirement="live" onclick="document.getElementById('modal-error').classList.remove('open')" aria-label="關閉錯誤提示">
+        <button type="button" class="qword-btn qword-btn-icon-only" data-command="error:close" data-modal-close="modal-error" data-requirement="live" aria-label="關閉錯誤提示">
           ✕
         </button>
       </div>
@@ -1826,7 +1827,7 @@
         <pre id="modal-error-detail" style="background:var(--qw-bg-app);padding:8px;border-radius:4px;font-size:11px;overflow-x:auto;white-space:pre-wrap;"></pre>
       </div>
       <div class="qword-modal-footer">
-        <button type="button" class="qword-btn qword-btn-small" data-command="error:close" data-requirement="live" aria-label="確定關閉錯誤提示" onclick="document.getElementById('modal-error').classList.remove('open')">確定</button>
+        <button type="button" class="qword-btn qword-btn-small" data-command="error:close" data-modal-close="modal-error" data-requirement="live" aria-label="確定關閉錯誤提示">確定</button>
       </div>
     </div>
   </div>

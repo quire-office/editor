@@ -869,6 +869,10 @@ export class QWordCore {
     } else if (cmdId === 'symbol:palette-select') {
       handled = true;
       req = 'live';
+      const ch = payload?.char || payload?.symbol || '';
+      if (ch) {
+        this._notify('symbol:insert', { char: ch });
+      }
     }
 
     const logEntry = {

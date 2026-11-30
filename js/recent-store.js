@@ -3,26 +3,131 @@
  *
  * 隱私紅線：本模組把用戶開過的檔案位元組存在**本機瀏覽器 IndexedDB**，
  * 零上傳、零網路請求——「最近」清單是本地快取，不是雲端服務。
- * 清單可逐檔移除（remove），一鍵清空（clearAll）；移除即真刪。
+ * 清單可逐檔移除（removeRecent），一鍵清空（clearAll）；移除即真刪。
  *
  * 記錄時機：word.html 開檔成功後（含範例檔之外的一切使用者檔案）。
- * 起始頁選檔後把位元組放 pending 鍵，word.html 載入時取用並清除。
+ * 起始頁選檔後把位元組放唯一 pending token，word.html 載入時依 token 取用並清除。
  */
 
 const DB_NAME = 'quire-editor-recent';
-const DB_VERSION = 1;
-const STORE = 'files';
+const DB_VERSION = 2;
+const LEGACY_STORE = 'files';
+const META_STORE = 'meta';
+const BLOB_STORE = 'blobs';
+
 export const PENDING_KEY = 'pend';
+export const MAX_STORE_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_RECENT_ITEMS = 20;
+export const MAX_TOTAL_STORE_BYTES = 100 * 1024 * 1024;
+
+const PENDING_PREFIX = 'pend:';
+const PENDING_TTL_MS = 5 * 60 * 1000;
+
+function toUint8Array(bytes) {
+  if (bytes instanceof Uint8Array) return bytes;
+  if (bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+  if (ArrayBuffer.isView(bytes)) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  return new Uint8Array(bytes || 0);
+}
+
+function isQuotaError(err) {
+  return !!(
+    err &&
+    (err.name === 'QuotaExceededError' ||
+      err.code === 22 ||
+      err.code === 1014)
+  );
+}
+
+function makePendingToken() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return PENDING_PREFIX + crypto.randomUUID();
+  }
+  return (
+    PENDING_PREFIX +
+    Date.now().toString(36) +
+    '-' +
+    Math.random().toString(36).slice(2, 10) +
+    '-' +
+    Math.random().toString(36).slice(2, 10)
+  );
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('此瀏覽器不支援 IndexedDB')); return; }
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('此瀏覽器不支援 IndexedDB'));
+      return;
+    }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        const os = db.createObjectStore(STORE, { keyPath: 'id' });
-        os.createIndex('openedAt', 'openedAt');
+      const upgradeTx = req.transaction;
+
+      let metaStore;
+      if (!db.objectStoreNames.contains(META_STORE)) {
+        metaStore = db.createObjectStore(META_STORE, { keyPath: 'id' });
+        metaStore.createIndex('openedAt', 'openedAt');
+      } else {
+        metaStore = upgradeTx.objectStore(META_STORE);
+        if (!metaStore.indexNames.contains('openedAt')) {
+          metaStore.createIndex('openedAt', 'openedAt');
+        }
+      }
+
+      let blobStore;
+      if (!db.objectStoreNames.contains(BLOB_STORE)) {
+        blobStore = db.createObjectStore(BLOB_STORE, { keyPath: 'id' });
+      } else {
+        blobStore = upgradeTx.objectStore(BLOB_STORE);
+      }
+
+      // v1 -> v2 相容遷移：把舊 files store 拆分至 meta 與 blobs
+      if (db.objectStoreNames.contains(LEGACY_STORE)) {
+        const legacyStore = upgradeTx.objectStore(LEGACY_STORE);
+        const cursorReq = legacyStore.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) {
+            try {
+              db.deleteObjectStore(LEGACY_STORE);
+            } catch {
+              try {
+                legacyStore.clear();
+              } catch {
+                // ignore cleanup fallback errors
+              }
+            }
+            return;
+          }
+          const rec = cursor.value;
+          if (rec && rec.id) {
+            const id = String(rec.id);
+            const rawBytes = rec.bytes ? toUint8Array(rec.bytes) : new Uint8Array(0);
+            if (id === PENDING_KEY || id.startsWith(PENDING_PREFIX)) {
+              blobStore.put({
+                id,
+                name: rec.name || '',
+                bytes: rawBytes,
+                createdAt: rec.createdAt || rec.openedAt || Date.now(),
+              });
+            } else {
+              metaStore.put({
+                id,
+                name: rec.name || '',
+                size: rawBytes.byteLength,
+                openedAt: rec.openedAt || Date.now(),
+              });
+              blobStore.put({
+                id,
+                bytes: rawBytes,
+              });
+            }
+          }
+          cursor.continue();
+        };
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -30,80 +135,291 @@ function openDb() {
   });
 }
 
-function tx(db, mode, fn) {
+function hashName(name, bytes) {
+  // 穩定 id：檔名＋大小＋均勻取樣 64 位元組雜湊（FNV-1a，零依賴）。
+  const view = toUint8Array(bytes);
+  let h = 0x811c9dc5;
+  const s = name + ':' + view.length;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const len = view.length;
+  if (len > 0) {
+    const samples = Math.min(64, len);
+    if (samples === len) {
+      for (let i = 0; i < len; i++) {
+        h ^= view[i];
+        h = Math.imul(h, 0x01000193);
+      }
+    } else {
+      for (let i = 0; i < samples; i++) {
+        const idx = Math.floor((i * (len - 1)) / (samples - 1));
+        h ^= view[idx];
+        h = Math.imul(h, 0x01000193);
+      }
+    }
+  }
+  return (h >>> 0).toString(36) + '-' + len;
+}
+
+function writeRecentWithPrune(db, entry, evictOldestHalf) {
   return new Promise((resolve, reject) => {
-    const t = db.transaction(STORE, mode);
-    const req = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(req && req.result);
+    const t = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+    const metaStore = t.objectStore(META_STORE);
+    const blobStore = t.objectStore(BLOB_STORE);
+
+    const getAllReq = metaStore.getAll();
+    getAllReq.onsuccess = () => {
+      const existing = (getAllReq.result || [])
+        .filter((r) => r && r.id && r.id !== entry.id && r.id !== PENDING_KEY && !String(r.id).startsWith(PENDING_PREFIX));
+
+      // 依 openedAt 由新到舊排序
+      existing.sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0));
+
+      const toDelete = [];
+      let candidates = existing;
+
+      if (evictOldestHalf && candidates.length > 0) {
+        const evictCount = Math.ceil(candidates.length / 2);
+        const keepCount = Math.max(0, candidates.length - evictCount);
+        toDelete.push(...candidates.slice(keepCount));
+        candidates = candidates.slice(0, keepCount);
+      }
+
+      let keptCount = 0;
+      let totalBytes = entry.size;
+      const maxExistingItems = Math.max(0, MAX_RECENT_ITEMS - 1);
+
+      for (const item of candidates) {
+        const itemSize = typeof item.size === 'number' && item.size >= 0 ? item.size : 0;
+        if (keptCount < maxExistingItems && totalBytes + itemSize <= MAX_TOTAL_STORE_BYTES) {
+          keptCount++;
+          totalBytes += itemSize;
+        } else {
+          toDelete.push(item);
+        }
+      }
+
+      for (const item of toDelete) {
+        metaStore.delete(item.id);
+        blobStore.delete(item.id);
+      }
+
+      metaStore.put({
+        id: entry.id,
+        name: entry.name,
+        size: entry.size,
+        openedAt: entry.openedAt,
+      });
+      blobStore.put({
+        id: entry.id,
+        bytes: entry.bytes,
+      });
+    };
+
+    t.oncomplete = () => resolve(entry.id);
     t.onerror = () => reject(t.error || new Error('IndexedDB 交易失敗'));
     t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
   });
 }
 
-function hashName(name, bytes) {
-  // 穩定 id：檔名＋大小＋首尾取樣雜湊（FNV-1a，够用且零依賴）。
-  const view = new Uint8Array(bytes);
-  let h = 0x811c9dc5;
-  const s = name + ':' + view.length;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  const picks = [0, 1, Math.floor(view.length / 2), view.length - 1];
-  for (const p of picks) { if (p >= 0 && p < view.length) { h ^= view[p]; h = Math.imul(h, 0x01000193); } }
-  return (h >>> 0).toString(36) + '-' + view.length;
-}
-
 export async function recordOpen(name, bytes) {
+  const view = toUint8Array(bytes);
+  if (view.byteLength > MAX_STORE_FILE_BYTES) {
+    const err = new Error('檔案超過本機儲存上限（50 MB）');
+    err.code = 'FILE_TOO_LARGE';
+    throw err;
+  }
+
   const db = await openDb();
   try {
-    const id = hashName(name, bytes);
-    await tx(db, 'readwrite', (os) => os.put({ id, name, bytes, openedAt: Date.now() }));
+    const id = hashName(name, view);
+    const entry = {
+      id,
+      name,
+      size: view.byteLength,
+      openedAt: Date.now(),
+      bytes: view,
+    };
+    try {
+      await writeRecentWithPrune(db, entry, false);
+    } catch (err) {
+      if (isQuotaError(err)) {
+        await writeRecentWithPrune(db, entry, true);
+      } else {
+        throw err;
+      }
+    }
     return id;
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
-export async function listRecent(limit = 20) {
+export async function listRecent(limit = MAX_RECENT_ITEMS) {
   const db = await openDb();
   try {
-    const all = ((await tx(db, 'readonly', (os) => os.getAll())) || [])
-      // pending 交接鍵與最近清單共用 store（省一個 store 的代價）：它是一次性
-      // 交接物、不是使用者開過的檔案，清單必須排除（u4j 燈2a 坐實）。
-      .filter((r) => r && r.id !== PENDING_KEY);
-    all.sort((a, b) => b.openedAt - a.openedAt);
-    // 清單只回中繼資料＋位元組長度；bytes 由 getRecent 單獨取，避免清單載入整庫。
-    return all.slice(0, limit).map(({ id, name, openedAt, bytes }) => ({
-      id, name, openedAt, size: bytes ? bytes.length : 0,
+    const all = await new Promise((resolve, reject) => {
+      const t = db.transaction(META_STORE, 'readonly');
+      const req = t.objectStore(META_STORE).getAll();
+      t.oncomplete = () => resolve(req.result || []);
+      t.onerror = () => reject(t.error || new Error('IndexedDB 讀取失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+
+    const filtered = all.filter(
+      (r) => r && r.id && r.id !== PENDING_KEY && !String(r.id).startsWith(PENDING_PREFIX)
+    );
+    filtered.sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0));
+    return filtered.slice(0, limit).map(({ id, name, openedAt, size }) => ({
+      id,
+      name,
+      openedAt,
+      size: typeof size === 'number' ? size : 0,
     }));
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
 export async function getRecent(id) {
   const db = await openDb();
-  try { return (await tx(db, 'readonly', (os) => os.get(id))) || null; }
-  finally { db.close(); }
+  try {
+    return await new Promise((resolve, reject) => {
+      const t = db.transaction([META_STORE, BLOB_STORE], 'readonly');
+      const metaReq = t.objectStore(META_STORE).get(id);
+      const blobReq = t.objectStore(BLOB_STORE).get(id);
+      t.oncomplete = () => {
+        const meta = metaReq.result;
+        const blob = blobReq.result;
+        if (!meta && !blob) {
+          resolve(null);
+          return;
+        }
+        const bytes = blob && blob.bytes ? blob.bytes : null;
+        resolve({
+          id,
+          name: (meta && meta.name) || (blob && blob.name) || '',
+          openedAt: (meta && meta.openedAt) || 0,
+          size: (meta && typeof meta.size === 'number')
+            ? meta.size
+            : (bytes ? bytes.byteLength : 0),
+          bytes,
+        });
+      };
+      t.onerror = () => reject(t.error || new Error('IndexedDB 讀取失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function removeRecent(id) {
   const db = await openDb();
-  try { await tx(db, 'readwrite', (os) => os.delete(id)); }
-  finally { db.close(); }
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+      t.objectStore(META_STORE).delete(id);
+      t.objectStore(BLOB_STORE).delete(id);
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('IndexedDB 刪除失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function clearAll() {
   const db = await openDb();
-  try { await tx(db, 'readwrite', (os) => os.clear()); }
-  finally { db.close(); }
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+      t.objectStore(META_STORE).clear();
+      t.objectStore(BLOB_STORE).clear();
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('IndexedDB 清空失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 export async function putPending(bytes, name) {
-  const db = await openDb();
-  try { await tx(db, 'readwrite', (os) => os.put({ id: PENDING_KEY, name, bytes, openedAt: Date.now() })); }
-  finally { db.close(); }
-}
+  const view = toUint8Array(bytes);
+  if (view.byteLength > MAX_STORE_FILE_BYTES) {
+    const err = new Error('檔案超過本機儲存上限（50 MB）');
+    err.code = 'FILE_TOO_LARGE';
+    throw err;
+  }
 
-export async function takePending() {
+  const token = makePendingToken();
   const db = await openDb();
   try {
-    const rec = (await tx(db, 'readonly', (os) => os.get(PENDING_KEY))) || null;
-    if (rec) await tx(db, 'readwrite', (os) => os.delete(PENDING_KEY));
-    return rec;
-  } finally { db.close(); }
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(BLOB_STORE, 'readwrite');
+      t.objectStore(BLOB_STORE).put({
+        id: token,
+        name,
+        bytes: view,
+        createdAt: Date.now(),
+      });
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('IndexedDB 暫存失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+    return token;
+  } finally {
+    db.close();
+  }
+}
+
+export async function takePending(token) {
+  const targetKey = token || PENDING_KEY;
+  const now = Date.now();
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      let taken = null;
+      const t = db.transaction(BLOB_STORE, 'readwrite');
+      const os = t.objectStore(BLOB_STORE);
+
+      const getReq = os.get(targetKey);
+      getReq.onsuccess = () => {
+        if (getReq.result) {
+          taken = getReq.result;
+          os.delete(targetKey);
+        }
+      };
+
+      // 同交易順便清除超過 5 分鐘的孤兒 pend:* 紀錄
+      const range =
+        typeof IDBKeyRange !== 'undefined'
+          ? IDBKeyRange.bound(PENDING_PREFIX, PENDING_PREFIX + '\uffff')
+          : null;
+      const sweepReq = range ? os.openCursor(range) : os.openCursor();
+      sweepReq.onsuccess = () => {
+        const cursor = sweepReq.result;
+        if (!cursor) return;
+        const key = String(cursor.key);
+        const val = cursor.value;
+        if (key !== targetKey && key.startsWith(PENDING_PREFIX)) {
+          const ts = (val && (val.createdAt || val.openedAt)) || 0;
+          if (!ts || now - ts > PENDING_TTL_MS) {
+            cursor.delete();
+          }
+        }
+        cursor.continue();
+      };
+
+      t.oncomplete = () => resolve(taken);
+      t.onerror = () => reject(t.error || new Error('IndexedDB 讀取暫存失敗'));
+      t.onabort = () => reject(t.error || new Error('IndexedDB 交易中止'));
+    });
+  } finally {
+    db.close();
+  }
 }

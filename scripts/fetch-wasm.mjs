@@ -3,23 +3,36 @@
 //
 // 取得順序（降級鏈）：
 //   1) GitHub release 下載（URL 模板見 engine.assets.json），sha256 必須與清單相符；
-//      相符才寫入 vendor/pkg/。
+//      相符才以原子 rename 寫入 vendor/pkg/。
 //   2) release 下載失敗 → 降級：自環境變數 QUIRE_ENGINE_PKG 指向的本機引擎
 //      shells/web/pkg/ 複製，並列印醒目警告「使用本機建置，非 release」；
-//      sha256 仍需與清單相符，不符視同清單過期，直接失敗。未設該環境變數時
-//      不啟用降級（CI 由此天然禁降級）。
-//   3) 兩者皆失敗 → 佔位模式：產生 vendor/pkg/MISSING-ASSETS.md（說明跑
-//      npm run fetch:wasm），本腳本以 0 退出；頁面 JS 偵測 wasm 404 時顯示補救指示。
+//      sha256 仍需與清單相符，不符視同清單過期，直接失敗。CI 環境嚴禁設定
+//      QUIRE_ENGINE_PKG（設了直接失敗退出）。
+//   3) 兩者皆失敗 → 僅本機互動開發模式寫入 vendor/pkg/MISSING-ASSETS.md 並以 0 退出；
+//      CI（CI/GITHUB_ACTIONS）或 --strict 模式一律非零退出（process.exit(1)）。
 //
-// 用法：node scripts/fetch-wasm.mjs（npm run fetch:wasm；亦由 prestart 自動呼叫）
+// 用法：node scripts/fetch-wasm.mjs [--strict]（npm run fetch:wasm；亦由 prestart 自動呼叫）
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const MANIFEST_PATH = join(ROOT, 'engine.assets.json');
+
+const IS_CI = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
+const STRICT = process.argv.includes('--strict');
+
+const ALLOWED_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+const MAX_REDIRECTS = 5;
+const FETCH_TIMEOUT_MS = 30_000;
+const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
 
 const note = (msg) => console.log(`[fetch-wasm] ${msg}`);
 const warn = (msg) => console.warn(`[fetch-wasm] ⚠️  ${msg}`);
@@ -28,6 +41,41 @@ const die = (msg) => {
   console.error('[fetch-wasm] 修正後重跑：npm run fetch:wasm');
   process.exit(1);
 };
+
+// [X-HIGH-07b] CI 嚴禁設定 QUIRE_ENGINE_PKG
+if (IS_CI && process.env.QUIRE_ENGINE_PKG) {
+  die('CI 環境嚴禁設定 QUIRE_ENGINE_PKG，拒絕啟用本機降級。');
+}
+
+const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+
+// [X-HIGH-07a] 驗證 target_dir 不得逃逸 ROOT
+const rawTargetDir = manifest.target_dir ?? 'vendor/pkg/';
+if (typeof rawTargetDir !== 'string' || !rawTargetDir.trim()) {
+  die(`${MANIFEST_PATH} 的 target_dir 無效`);
+}
+const targetDir = resolve(ROOT, rawTargetDir);
+if (!targetDir.startsWith(ROOT + sep)) {
+  die(`target_dir 越界（拒絕路徑遍歷）：${rawTargetDir} → ${targetDir}`);
+}
+
+if (!manifest.assets?.length) die(`${MANIFEST_PATH} 內 assets 為空，無法取得任何資產`);
+
+// [X-HIGH-07a] 驗證每筆 entry.file 為純檔名且不得逃逸 targetDir
+function resolveAssetDest(file) {
+  if (typeof file !== 'string' || file !== basename(file) || !SAFE_FILENAME_RE.test(file)) {
+    die(`非法的資產檔名（拒絕路徑遍歷或非法字元）：${String(file)}`);
+  }
+  const dest = resolve(targetDir, file);
+  if (!dest.startsWith(targetDir + sep)) {
+    die(`資產目標路徑越界：${file} → ${dest}`);
+  }
+  return dest;
+}
+
+for (const entry of manifest.assets) {
+  resolveAssetDest(entry.file);
+}
 
 function writeMissingGuide(reason) {
   const lines = [
@@ -51,10 +99,6 @@ function writeMissingGuide(reason) {
   note('已產生 vendor/pkg/MISSING-ASSETS.md（佔位說明）');
 }
 
-const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
-const targetDir = join(ROOT, manifest.target_dir ?? 'vendor/pkg/');
-if (!manifest.assets?.length) die(`${MANIFEST_PATH} 內 assets 為空，無法取得任何資產`);
-
 function sha256File(path) {
   const h = createHash('sha256');
   h.update(readFileSync(path));
@@ -71,9 +115,15 @@ function verifyCopy(srcPath, entry, sourceLabel) {
     );
   }
   mkdirSync(targetDir, { recursive: true });
-  const dest = join(targetDir, entry.file);
-  rmSync(dest, { force: true });
-  copyFileSync(srcPath, dest);
+  const dest = resolveAssetDest(entry.file);
+  const tmp = resolve(targetDir, `.${entry.file}.tmp.${process.pid}`);
+  try {
+    copyFileSync(srcPath, tmp);
+    renameSync(tmp, dest);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
   note(`✔ ${entry.file}（sha256 相符，來源：${sourceLabel}）→ ${resolve(dest)}（${statSync(dest).size} bytes）`);
 }
 
@@ -81,29 +131,99 @@ function releaseUrlFor(entry) {
   return (manifest.release_url_template ?? '').replace('{version}', manifest.version).replace('{file}', entry.file);
 }
 
+function validateReleaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`非法下載 URL：${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`拒絕非 https 協議：${parsed.protocol}`);
+  }
+  if (!ALLOWED_HOSTS.has(parsed.hostname)) {
+    throw new Error(`下載主機不在白名單內：${parsed.hostname}`);
+  }
+  return parsed;
+}
+
+async function fetchWithValidatedRedirects(initialUrl) {
+  let currentUrl = validateReleaseUrl(initialUrl).href;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(currentUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error(`HTTP ${res.status} 重新導向缺少 Location 標頭`);
+      if (hop === MAX_REDIRECTS) throw new Error(`重新導向次數超過上限（${MAX_REDIRECTS}）`);
+      const nextUrl = new URL(location, currentUrl);
+      currentUrl = validateReleaseUrl(nextUrl.href).href;
+      continue;
+    }
+    return res;
+  }
+  throw new Error(`重新導向次數超過上限（${MAX_REDIRECTS}）`);
+}
+
+async function readResponseWithCap(res) {
+  const contentLength = res.headers.get('content-length');
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
+      throw new Error(`檔案大小超過上限（${declared} > ${MAX_DOWNLOAD_BYTES} bytes）`);
+    }
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > MAX_DOWNLOAD_BYTES) {
+      throw new Error(`下載大小超過上限（${buf.byteLength} > ${MAX_DOWNLOAD_BYTES} bytes）`);
+    }
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_DOWNLOAD_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`下載大小超過上限（> ${MAX_DOWNLOAD_BYTES} bytes）`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
+}
+
 async function tryFetchRelease(entry) {
   const url = releaseUrlFor(entry);
   if (!url) throw new Error('清單缺 release_url_template');
+  validateReleaseUrl(url);
   note(`嘗試自 release 下載：${url}`);
-  const res = await fetch(url, { redirect: 'follow' });
+  const res = await fetchWithValidatedRedirects(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  const tmp = join(targetDir, `.${entry.file}.download`);
-  mkdirSync(targetDir, { recursive: true });
-  writeFileSync(tmp, buf);
+  const buf = await readResponseWithCap(res);
   const actual = createHash('sha256').update(buf).digest('hex');
   if (actual !== entry.sha256) {
-    rmSync(tmp, { force: true });
     die(
       `release 下載的 ${entry.file} sha256 驗證不相符。\n` +
         `  期望：${entry.sha256}\n  實得：${actual}\n` +
         `  可能是 release 被換檔或清單過期；請確認後更新 engine.assets.json。`
     );
   }
-  const dest = join(targetDir, entry.file);
-  rmSync(dest, { force: true });
-  copyFileSync(tmp, dest);
-  rmSync(tmp, { force: true });
+  mkdirSync(targetDir, { recursive: true });
+  const dest = resolveAssetDest(entry.file);
+  const tmp = resolve(targetDir, `.${entry.file}.tmp.${process.pid}`);
+  try {
+    writeFileSync(tmp, buf);
+    renameSync(tmp, dest);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
   note(`✔ ${entry.file}（sha256 相符，來源：GitHub release v${manifest.version}）`);
 }
 
@@ -129,7 +249,7 @@ async function main() {
   note(`版本：v${manifest.version}`);
   let failure = null;
   for (const entry of manifest.assets) {
-    const dest = join(targetDir, entry.file);
+    const dest = resolveAssetDest(entry.file);
     // 已在位且相符 → 免重抓（開發迴圈省流量）
     if (existsSync(dest) && sha256File(dest) === entry.sha256) {
       note(`✔ ${entry.file} 已在位且 sha256 相符，跳過下載`);
@@ -149,6 +269,9 @@ async function main() {
     }
   }
   if (failure) {
+    if (IS_CI || STRICT) {
+      die(`全部取得路徑失敗（${IS_CI ? 'CI' : '--strict'} 模式禁止佔位降級）：${failure}`);
+    }
     writeMissingGuide(failure);
     warn(`全部取得路徑失敗：${failure}`);
     warn('頁面將以「引擎資產缺失」指示呈現；其餘靜態頁不受影響。');

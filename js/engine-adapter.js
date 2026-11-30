@@ -8,7 +8,12 @@
  * 5. 游標與座標反查 (caretAt, caretRect) 及版面定案狀態 (isSettled, reflowStep)
  */
 
-import init, { initSync, WasmEngine } from '../vendor/pkg/quire_web.js';
+import * as wasmPkg from '../vendor/pkg/quire_web.js';
+const init = wasmPkg.default;
+const { initSync, WasmEngine } = wasmPkg;
+
+export const MAX_DOC_BYTES = 64 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 
 /**
  * wasm 產物取得契約（分倉後的新形態，見 README「引擎產物取得」）：
@@ -71,6 +76,9 @@ export function getDefaultSampleBytes() {
  * 建立 M1.1 InsertText 變更物件
  */
 export function buildInsertTextMutation(para, cp, text, styleOverride = null) {
+  if (styleOverride != null) {
+    console.warn('[EngineAdapter] buildInsertTextMutation: Body 目標目前會忽略 style_override（引擎未實裝），已照原樣附帶但不會套用格式');
+  }
   return {
     InsertText: {
       target: 'Body',
@@ -820,6 +828,7 @@ export class EngineAdapter {
     this.selection = null; // { start: { para, cp }, end: { para, cp } }
     this.isInitialized = false;
     this.isDirty = false;
+    this.isReadOnly = false;
     /**
      * 最近一次 InsertTable 落地後的根表序（U4d L6）：由 insertTable 用引擎真
      * 索引反查寫入，**不是** tableCount()-1 的盲設猜測——游標在前段插表時新表
@@ -831,36 +840,8 @@ export class EngineAdapter {
   /**
    * 初始化 wasm 模組（支援瀏覽器與 Node.js 執行環境）
    */
-  async init(customSource) {
-    if (this.isInitialized) return;
-
-    if (customSource) {
-      if (typeof initSync === 'function') {
-        initSync(customSource);
-      } else {
-        await init(customSource);
-      }
-      this.isInitialized = true;
-      return;
-    }
-
-    // Node.js 環境適配
-    if (typeof window === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {
-      const fs = await import('node:fs');
-      const path = await import('node:path');
-      const wasmPath = path.resolve(
-        path.dirname(new URL(import.meta.url).pathname),
-        '../vendor/pkg/quire_web_bg.wasm'
-      );
-      const wasmBytes = fs.readFileSync(wasmPath);
-      initSync({ module: wasmBytes });
-      this.isInitialized = true;
-      return;
-    }
-
-    // 瀏覽器標準 ESM 載入
-    await init();
-    this.isInitialized = true;
+  async _registerEmbeddedFont() {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return;
     // U5-n（caret 飄移＋手機模糊案）：把引擎內嵌排版字型註冊成 webfont，
     // 讓 canvas 渲染器畫的字與引擎排版 advance 用**同一把尺**。手機無
     // Noto Sans TC 時落回系統字型＝caret（引擎 advance）與墨跡（系統字型寬）
@@ -883,10 +864,69 @@ export class EngineAdapter {
     }
   }
 
+  async init(customSource) {
+    if (this.isInitialized) return;
+
+    if (customSource) {
+      if (typeof initSync === 'function') {
+        initSync(customSource);
+      } else {
+        await init(customSource);
+      }
+      this.isInitialized = true;
+      await this._registerEmbeddedFont();
+      return;
+    }
+
+    // Node.js 環境適配
+    if (typeof window === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const wasmPath = path.resolve(
+        path.dirname(new URL(import.meta.url).pathname),
+        '../vendor/pkg/quire_web_bg.wasm'
+      );
+      const wasmBytes = fs.readFileSync(wasmPath);
+      initSync({ module: wasmBytes });
+      this.isInitialized = true;
+      return;
+    }
+
+    // 瀏覽器標準 ESM 載入
+    await init();
+    this.isInitialized = true;
+    await this._registerEmbeddedFont();
+  }
+
   /**
    * 載入 DOCX 位元組陣列並建立真引擎實例
    */
+  _readOnlyError() {
+    return { ok: false, error: 'ODT 目前為唯讀預覽模式，無法編輯或存檔' };
+  }
+
+  /**
+   * 釋放目前 WASM 引擎實例並重置狀態
+   */
+  dispose() {
+    if (this.engine && typeof this.engine.free === 'function') {
+      this.engine.free();
+    }
+    this.engine = null;
+    this.isReadOnly = false;
+    this.caret = { para: 0, cp: 0 };
+    this.selection = null;
+    this.lastInsertedRootSlot = null;
+    this.isDirty = false;
+  }
+
   openFile(bytes, fileName = 'sample.docx') {
+    const byteLen = bytes ? (bytes.byteLength ?? bytes.length ?? 0) : 0;
+    if (byteLen > MAX_DOC_BYTES) {
+      const err = new Error(`檔案大小超過上限（${MAX_DOC_BYTES} bytes），收到 ${byteLen} bytes`);
+      err.reason = 'FILE_TOO_LARGE';
+      throw err;
+    }
     const val = validateDocumentFile(fileName, bytes);
     if (!val.valid) {
       const err = new Error(val.error || '不合法的檔案格式');
@@ -895,7 +935,21 @@ export class EngineAdapter {
     }
 
     try {
-      this.engine = new WasmEngine(bytes);
+      const OdtCtor = wasmPkg.WasmOdtView;
+      let nextEngine;
+      if (val.kind === 'odt') {
+        if (typeof OdtCtor !== 'function') {
+          throw new Error('目前載入的引擎未提供 WasmOdtView，無法開啟 .odt 檔案');
+        }
+        nextEngine = new OdtCtor(bytes);
+      } else {
+        nextEngine = new WasmEngine(bytes);
+      }
+      if (this.engine && typeof this.engine.free === 'function') {
+        this.engine.free();
+      }
+      this.engine = nextEngine;
+      this.isReadOnly = val.kind === 'odt';
       this.fileName = fileName;
       this.caret = { para: 0, cp: 0 };
       // U4e S3：換檔必清上一檔的表格狀態殘留。舊版只重置 caret——
@@ -1025,6 +1079,7 @@ export class EngineAdapter {
    * @returns {{replaced: boolean, error?: string}} error＝引擎拒絕（呼叫端不得假成功）
    */
   _deleteSelectionIfExists() {
+    if (this.isReadOnly) return { replaced: false, error: 'ODT 目前為唯讀預覽模式，無法編輯或存檔' };
     const sel = this.normalizedSelection();
     if (!sel) { this.selection = null; return { replaced: false }; }
     const mutation = buildDeleteRangeMutation(sel.start.para, sel.start.cp, sel.end.para, sel.end.cp);
@@ -1042,10 +1097,21 @@ export class EngineAdapter {
    */
   typeAt(para, cp, text) {
     if (!this.engine) throw new Error('尚未開啟文件，無法輸入文字');
+    if (this.isReadOnly) return this._readOnlyError();
     const pre = this._deleteSelectionIfExists();
     if (pre.error) return { ok: false, error: pre.error };
-    const targetPara = para !== undefined ? Number(para) : (this.caret ? this.caret.para : 0);
-    const targetCp = cp !== undefined ? Number(cp) : (this.caret ? this.caret.cp : 0);
+    let targetPara;
+    let targetCp;
+    try {
+      targetPara = (!pre.replaced && para !== undefined)
+        ? coerceUsizeIndex(para, 'para')
+        : coerceUsizeIndex(this.caret ? this.caret.para : 0, 'para');
+      targetCp = (!pre.replaced && cp !== undefined)
+        ? coerceUsizeIndex(cp, 'cp')
+        : coerceUsizeIndex(this.caret ? this.caret.cp : 0, 'cp');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
+    }
     const mutation = buildInsertTextMutation(targetPara, targetCp, text);
     const res = engineMutationResult(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'apply_mutation_json（InsertText）');
 
@@ -1065,13 +1131,24 @@ export class EngineAdapter {
    */
   backspace(para, cp) {
     if (!this.engine) throw new Error('尚未開啟文件，無法退格');
+    if (this.isReadOnly) return this._readOnlyError();
     // U4k：選區優先——有選區時退格＝刪選區（Word 語義），不是退一格。
     if (this.normalizedSelection()) {
       const pre = this._deleteSelectionIfExists();
       return pre.error ? { ok: false, error: pre.error } : { ok: true, selectionDeleted: true };
     }
-    const targetPara = para !== undefined ? Number(para) : (this.caret ? this.caret.para : 0);
-    const targetCp = cp !== undefined ? Number(cp) : (this.caret ? this.caret.cp : 0);
+    let targetPara;
+    let targetCp;
+    try {
+      targetPara = para !== undefined
+        ? coerceUsizeIndex(para, 'para')
+        : coerceUsizeIndex(this.caret ? this.caret.para : 0, 'para');
+      targetCp = cp !== undefined
+        ? coerceUsizeIndex(cp, 'cp')
+        : coerceUsizeIndex(this.caret ? this.caret.cp : 0, 'cp');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
+    }
 
     if (targetCp <= 0) {
       // 段頭退格＝與上一段合併（M1.4 MergeParagraphWithNext，真 wasm 實錄
@@ -1113,12 +1190,23 @@ export class EngineAdapter {
    */
   deleteForward(para, cp) {
     if (!this.engine) throw new Error('尚未開啟文件，無法刪除');
+    if (this.isReadOnly) return this._readOnlyError();
     if (this.normalizedSelection()) {
       const pre = this._deleteSelectionIfExists();
       return pre.error ? { ok: false, error: pre.error } : { ok: true, selectionDeleted: true };
     }
-    const targetPara = para !== undefined ? Number(para) : (this.caret ? this.caret.para : 0);
-    const targetCp = cp !== undefined ? Number(cp) : (this.caret ? this.caret.cp : 0);
+    let targetPara;
+    let targetCp;
+    try {
+      targetPara = para !== undefined
+        ? coerceUsizeIndex(para, 'para')
+        : coerceUsizeIndex(this.caret ? this.caret.para : 0, 'para');
+      targetCp = cp !== undefined
+        ? coerceUsizeIndex(cp, 'cp')
+        : coerceUsizeIndex(this.caret ? this.caret.cp : 0, 'cp');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
+    }
     const len = Array.from(this.paragraphText(targetPara) || '').length;
     if (targetCp >= len) return null;
     const mutation = buildDeleteRangeMutation(targetPara, targetCp, targetPara, targetCp + 1);
@@ -1138,10 +1226,21 @@ export class EngineAdapter {
    */
   enter(para, cp, { soft = false } = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法換行');
+    if (this.isReadOnly) return this._readOnlyError();
     const pre = this._deleteSelectionIfExists();
     if (pre.error) return { ok: false, error: pre.error };
-    const targetPara = para !== undefined ? Number(para) : (this.caret ? this.caret.para : 0);
-    const targetCp = cp !== undefined ? Number(cp) : (this.caret ? this.caret.cp : 0);
+    let targetPara;
+    let targetCp;
+    try {
+      targetPara = (!pre.replaced && para !== undefined)
+        ? coerceUsizeIndex(para, 'para')
+        : coerceUsizeIndex(this.caret ? this.caret.para : 0, 'para');
+      targetCp = (!pre.replaced && cp !== undefined)
+        ? coerceUsizeIndex(cp, 'cp')
+        : coerceUsizeIndex(this.caret ? this.caret.cp : 0, 'cp');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
+    }
     const mutation = soft
       ? buildInsertBreakMutation(targetPara, targetCp, 'LineWrapping')
       : buildSplitParagraphMutation(targetPara, targetCp);
@@ -1165,20 +1264,16 @@ export class EngineAdapter {
    */
   undo() {
     if (!this.engine) throw new Error('尚未開啟文件，無法復原');
+    if (this.isReadOnly) return this._readOnlyError();
     const res = engineMutationResult(this.engine.undo_json(), 'undo_json');
 
     if (res.ok && res.undone) {
       this.isDirty = true;
       if (res.outcome && res.outcome.caret_after) {
         this.caret = { ...res.outcome.caret_after };
-      } else {
-        // U4e S2：引擎 undo 的 caret_after 實測恆 null，undo 撤掉插表後
-        // 游標段落可能已隨 XML 縮掉——舊版此處零校正，幽靈游標立即重現
-        // （實錄：插表後 caret={para:14}，undo 後 paraCount 20→14，緊接
-        // 打字引擎回「段落索引越界: 請求 14，總段數 14」）。統一夾限見
-        // _clampCaretAndSelection。
-        this._clampCaretAndSelection();
       }
+      // U4e S2：無論 caret_after 是否回傳皆統一夾限游標與選區，防止幽靈選區殘留。
+      this._clampCaretAndSelection();
     }
     return res;
   }
@@ -1188,16 +1283,16 @@ export class EngineAdapter {
    */
   redo() {
     if (!this.engine) throw new Error('尚未開啟文件，無法重做');
+    if (this.isReadOnly) return this._readOnlyError();
     const res = engineMutationResult(this.engine.redo_json(), 'redo_json');
 
     if (res.ok && res.redone) {
       this.isDirty = true;
       if (res.outcome && res.outcome.caret_after) {
         this.caret = { ...res.outcome.caret_after };
-      } else {
-        // U4e S2：同 undo——redo 的 caret_after 亦為 null，路徑同檢。
-        this._clampCaretAndSelection();
       }
+      // U4e S2：同 undo，統一夾限游標與選區。
+      this._clampCaretAndSelection();
     }
     return res;
   }
@@ -1207,7 +1302,21 @@ export class EngineAdapter {
    */
   save(fileName = this.fileName || 'document.docx') {
     if (!this.engine) throw new Error('尚未開啟文件，無法存檔');
-    const bytes = this.engine.save_docx_bytes();
+    if (this.isReadOnly) return this._readOnlyError();
+
+    let bytes;
+    try {
+      if (typeof this.engine.save_docx_checked_json === 'function') {
+        const check = safeEngineJson(this.engine.save_docx_checked_json(), 'save_docx_checked_json');
+        if (check && check.ok === false) {
+          return { ok: false, error: check.error || '存檔前檢核失敗' };
+        }
+      }
+      bytes = this.engine.save_docx_bytes();
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      return { ok: false, error: msg };
+    }
 
     if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       const blob = new Blob([bytes], {
@@ -1217,12 +1326,17 @@ export class EngineAdapter {
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName.endsWith('.docx') ? fileName : `${fileName}.docx`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }, 200);
+      try {
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        if (a.parentNode) {
+          a.parentNode.removeChild(a);
+        }
+        setTimeout(() => {
+          URL.revokeObjectURL(url);
+        }, 10_000);
+      }
     }
     this.isDirty = false;
     return bytes;
@@ -1257,6 +1371,7 @@ export class EngineAdapter {
    */
   formatTextRange(range, patch = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法格式化文字');
+    if (this.isReadOnly) return this._readOnlyError();
     const targetRange = range || (this.normalizedSelection()
       ? { target: 'Body', ...this.normalizedSelection() }
       : null);
@@ -1284,6 +1399,7 @@ export class EngineAdapter {
    */
   setParagraphStyle(paraRange, patch = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法設定段落樣式');
+    if (this.isReadOnly) return this._readOnlyError();
     const targetRange = paraRange || this.getEffectiveParaRange();
     const mutation = buildSetParagraphStyleMutation(targetRange, patch);
     const res = engineMutationResult(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'apply_mutation_json（SetParagraphStyle）');
@@ -1305,6 +1421,7 @@ export class EngineAdapter {
    */
   insertTable(rows, cols, options = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法插入表格');
+    if (this.isReadOnly) return this._readOnlyError();
     const afterPara = options.afterPara !== undefined
       ? options.afterPara
       : (this.caret ? this.caret.para : 0);
@@ -1480,6 +1597,7 @@ export class EngineAdapter {
    */
   _applyTableMutation(mutation) {
     if (!this.engine) throw new Error('尚未開啟文件，無法操作表格');
+    if (this.isReadOnly) return this._readOnlyError();
     const res = engineMutationResult(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'apply_mutation_json（表格操作）');
     if (res && res.ok) {
       this.isDirty = true;
@@ -1546,6 +1664,7 @@ export class EngineAdapter {
    * @param {Object} options - { rootSlot?, atRow?, widthPt? }
    */
   insertTableRow(position = 'After', options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const side = normalizeInsertSide(position, 'After');
     if (!side) return { ok: false, rejectedByShell: true, error: `插入方位需為 Before／After，收到 ${position}` };
     const resolved = this._resolveTablePath(options.rootSlot);
@@ -1556,9 +1675,10 @@ export class EngineAdapter {
       if (!shape.ok) return { ok: false, rejectedByShell: true, error: `未帶 at_row 且無法讀取列數：${shape.error}` };
       atRow = side === 'Before' ? 0 : shape.rows - 1;
     }
-    atRow = Number(atRow);
-    if (!Number.isInteger(atRow) || atRow < 0) {
-      return { ok: false, rejectedByShell: true, error: `at_row 需為非負整數，收到 ${options.atRow}` };
+    try {
+      atRow = coerceUsizeIndex(atRow, 'at_row');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
     const res = this._applyTableMutation(buildInsertTableRowMutation(resolved.path, atRow, side));
     return { ...res, target: { rootSlot: resolved.rootSlot, atRow, position: side } };
@@ -1569,6 +1689,7 @@ export class EngineAdapter {
    * @param {Object} options - { rootSlot?, row? }；未帶 row 時刪末列（引擎真值）
    */
   deleteTableRow(options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const resolved = this._resolveTablePath(options.rootSlot);
     if (resolved.error) return { ok: false, rejectedByShell: true, error: resolved.error };
     const shape = this.tableShape(resolved.rootSlot);
@@ -1577,9 +1698,10 @@ export class EngineAdapter {
       if (!shape.ok) return { ok: false, rejectedByShell: true, error: `未帶 row 且無法讀取列數：${shape.error}` };
       row = shape.rows - 1;
     }
-    row = Number(row);
-    if (!Number.isInteger(row) || row < 0) {
-      return { ok: false, rejectedByShell: true, error: `row 需為非負整數，收到 ${options.row}` };
+    try {
+      row = coerceUsizeIndex(row, 'row');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
     const res = this._applyTableMutation(buildDeleteTableRowMutation(resolved.path, row));
     return { ...res, target: { rootSlot: resolved.rootSlot, row } };
@@ -1590,6 +1712,7 @@ export class EngineAdapter {
    * （與 InsertTable 未帶 col_widths_pt 時同款預設）。
    */
   insertTableColumn(position = 'After', options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const side = normalizeInsertSide(position, 'After');
     if (!side) return { ok: false, rejectedByShell: true, error: `插入方位需為 Before／After，收到 ${position}` };
     const resolved = this._resolveTablePath(options.rootSlot);
@@ -1600,9 +1723,10 @@ export class EngineAdapter {
       if (!shape.ok) return { ok: false, rejectedByShell: true, error: `未帶 at_grid_col 且無法讀取欄數：${shape.error}` };
       atGridCol = side === 'Before' ? 0 : shape.cols - 1;
     }
-    atGridCol = Number(atGridCol);
-    if (!Number.isInteger(atGridCol) || atGridCol < 0) {
-      return { ok: false, rejectedByShell: true, error: `at_grid_col 需為非負整數，收到 ${options.atGridCol}` };
+    try {
+      atGridCol = coerceUsizeIndex(atGridCol, 'at_grid_col');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
     const widthPt = options.widthPt === undefined || options.widthPt === null ? 100 : Number(options.widthPt);
     if (!Number.isFinite(widthPt) || widthPt <= 0) {
@@ -1616,6 +1740,7 @@ export class EngineAdapter {
    * 刪除一欄 (M4.4 DeleteTableColumn)。
    */
   deleteTableColumn(options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const resolved = this._resolveTablePath(options.rootSlot);
     if (resolved.error) return { ok: false, rejectedByShell: true, error: resolved.error };
     const shape = this.tableShape(resolved.rootSlot);
@@ -1624,9 +1749,10 @@ export class EngineAdapter {
       if (!shape.ok) return { ok: false, rejectedByShell: true, error: `未帶 grid_col 且無法讀取欄數：${shape.error}` };
       gridCol = shape.cols - 1;
     }
-    gridCol = Number(gridCol);
-    if (!Number.isInteger(gridCol) || gridCol < 0) {
-      return { ok: false, rejectedByShell: true, error: `grid_col 需為非負整數，收到 ${options.gridCol}` };
+    try {
+      gridCol = coerceUsizeIndex(gridCol, 'grid_col');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
     const res = this._applyTableMutation(buildDeleteTableColumnMutation(resolved.path, gridCol));
     return { ...res, target: { rootSlot: resolved.rootSlot, gridCol } };
@@ -1640,6 +1766,7 @@ export class EngineAdapter {
    * @param {Object} patch - { widthPt?, alignment?, shadingFill? }
    */
   setTableProps(patch = {}, options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const resolved = this._resolveTablePath(options.rootSlot);
     if (resolved.error) return { ok: false, rejectedByShell: true, error: resolved.error };
 
@@ -1678,6 +1805,7 @@ export class EngineAdapter {
    * @param {Object} options - { rootSlot?, row?, cell? }
    */
   setCellProps(patch = {}, options = {}) {
+    if (this.isReadOnly) return this._readOnlyError();
     const resolved = this._resolveTablePath(options.rootSlot);
     if (resolved.error) return { ok: false, rejectedByShell: true, error: resolved.error };
 
@@ -1700,9 +1828,11 @@ export class EngineAdapter {
         if (!Number.isInteger(cell)) cell = shape.cols - 1;
       }
     }
-    row = Number(row); cell = Number(cell);
-    if (!Number.isInteger(row) || row < 0 || !Number.isInteger(cell) || cell < 0) {
-      return { ok: false, rejectedByShell: true, error: `row／cell 需為非負整數，收到 row=${options.row} cell=${options.cell}` };
+    try {
+      row = coerceUsizeIndex(row, 'row');
+      cell = coerceUsizeIndex(cell, 'cell');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
 
     const out = {};
@@ -1752,18 +1882,30 @@ export class EngineAdapter {
    */
   insertInlineImage(bytes, mimeType, options = {}) {
     if (!this.engine) throw new Error('尚未開啟文件，無法插入圖片');
+    if (this.isReadOnly) return this._readOnlyError();
     if (!bytes || bytes.length === 0) {
       return { ok: false, rejectedByShell: true, error: '圖片位元組為空' };
+    }
+    const byteLen = bytes.byteLength ?? bytes.length;
+    if (byteLen > MAX_IMAGE_BYTES) {
+      return { ok: false, rejectedByShell: true, error: `圖片大小超過上限（${MAX_IMAGE_BYTES} bytes），收到 ${byteLen} bytes` };
     }
     const mime = String(mimeType || '').trim().toLowerCase();
     const SUPPORTED = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/svg+xml'];
     if (!SUPPORTED.includes(mime)) {
       return { ok: false, rejectedByShell: true, error: `引擎只支援 ${SUPPORTED.join('／')}，收到 ${mimeType || '未宣告 MIME'}` };
     }
-    const para = options.para !== undefined && options.para !== null ? Number(options.para) : (this.caret ? this.caret.para : 0);
-    const cp = options.cp !== undefined && options.cp !== null ? Number(options.cp) : (this.caret ? this.caret.cp : 0);
-    if (!Number.isInteger(para) || para < 0 || !Number.isInteger(cp) || cp < 0) {
-      return { ok: false, rejectedByShell: true, error: `插入點需為非負整數，收到 para=${para} cp=${cp}` };
+    let para;
+    let cp;
+    try {
+      para = options.para !== undefined && options.para !== null
+        ? coerceUsizeIndex(options.para, 'para')
+        : coerceUsizeIndex(this.caret ? this.caret.para : 0, 'para');
+      cp = options.cp !== undefined && options.cp !== null
+        ? coerceUsizeIndex(options.cp, 'cp')
+        : coerceUsizeIndex(this.caret ? this.caret.cp : 0, 'cp');
+    } catch (e) {
+      return { ok: false, rejectedByShell: true, error: e.message };
     }
 
     // 尺寸：呼叫端指定就用；單邊指定必須按原始長寬比等比折算另一邊——實測
@@ -1865,16 +2007,9 @@ export class EngineAdapter {
    * 字型色彩設定
    */
   formatColor(color) {
-    let colorU32 = 0xFFFF0000;
-    if (typeof color === 'number') {
-      colorU32 = color >>> 0;
-    } else if (typeof color === 'string') {
-      const cleanHex = color.replace('#', '').trim();
-      if (cleanHex.length === 6) {
-        colorU32 = (0xFF000000 | parseInt(cleanHex, 16)) >>> 0;
-      } else if (cleanHex.length === 8) {
-        colorU32 = parseInt(cleanHex, 16) >>> 0;
-      }
+    const colorU32 = parseColorArgb(color);
+    if (colorU32 === undefined) {
+      return { ok: false, rejectedByShell: true, error: `無法解析字型色彩：${safeRepr(color)}` };
     }
     return this.formatTextRange(null, { color_rgb: colorU32 });
   }
@@ -1883,7 +2018,10 @@ export class EngineAdapter {
    * 字級設定
    */
   setFontSize(sizePt) {
-    const pt = parseFloat(sizePt) || 12.0;
+    const pt = typeof sizePt === 'number' ? sizePt : parseFloat(sizePt);
+    if (!Number.isFinite(pt) || pt <= 0) {
+      return { ok: false, rejectedByShell: true, error: `字級需為正數，收到 ${safeRepr(sizePt)}` };
+    }
     return this.formatTextRange(null, { size_pt: pt });
   }
 
@@ -1938,11 +2076,9 @@ export class EngineAdapter {
     const targetY = rect ? rect.y_pt : 72;
     let matchedItem = null;
     let minDist = Infinity;
-    let maxSeenSize = 0;
     for (const it of dl.items) {
-      if (!it.Text) continue;
+      if (!it || !it.Text) continue;
       const t = it.Text;
-      if (typeof t.size_pt === 'number' && t.size_pt > maxSeenSize) maxSeenSize = t.size_pt;
       const dx = Math.abs(t.x - targetX);
       const dy = Math.abs(t.y - targetY);
       const dist = dx + dy * 2;
@@ -1953,15 +2089,40 @@ export class EngineAdapter {
     }
     if (!matchedItem) return fallback;
 
+    const lineTol = Math.max(matchedItem.size_pt || 12, 8);
+    let lineMaxSize = 0;
+    let baselineRefItem = null;
+    for (const it of dl.items) {
+      if (!it || !it.Text) continue;
+      const t = it.Text;
+      if (Math.abs(t.y - matchedItem.y) <= lineTol) {
+        if (typeof t.size_pt === 'number' && t.size_pt > lineMaxSize) {
+          lineMaxSize = t.size_pt;
+          baselineRefItem = t;
+        }
+      }
+    }
+
     const flags = matchedItem.flags || 0;
     let vert = null;
-    if (maxSeenSize > 0 && typeof matchedItem.size_pt === 'number') {
-      const ratio = matchedItem.size_pt / maxSeenSize;
+    if (lineMaxSize > 0 && typeof matchedItem.size_pt === 'number') {
+      const ratio = matchedItem.size_pt / lineMaxSize;
       // 引擎發射口徑：sup/sub 段 size = base×0.58（core/engine-api/src/lib.rs
-      // K29e 上下標發射契約）。0.58±0.05 帶內＝該段是上下標態；再依基線位移
-      // 方向分上／下標：上標 y 較同段正文上移 0.35×base，下標下移 base/11。
-      // 此處只判「是上下標」，上下標之間的分別交由呼叫端逐鈕語意決定。
-      if (Math.abs(ratio - 0.58) < 0.05) vert = 'Short';
+      // K29e 上下標發射契約）。0.58±0.05 帶內＝該段是上下標態；再依同行正文
+      // 基線位移方向分上／下標：上標 y 較同行正文上移 0.35×base，下標下移 base/11。
+      if (Math.abs(ratio - 0.58) < 0.05) {
+        if (baselineRefItem && baselineRefItem !== matchedItem) {
+          if (matchedItem.y < baselineRefItem.y) {
+            vert = 'Superscript';
+          } else if (matchedItem.y > baselineRefItem.y) {
+            vert = 'Subscript';
+          } else {
+            vert = 'Short';
+          }
+        } else {
+          vert = 'Short';
+        }
+      }
     }
     return {
       underline: (flags & 4) === 4,
@@ -2023,7 +2184,9 @@ export class EngineAdapter {
       return { ok: false, error: `不支援的上下標值：${String(want)}` };
     }
     const probe = this.getCursorCharFormatProbe();
-    const next = (probe.detected && probe.vert_align === 'Short') ? 'Baseline' : normalized;
+    const next = (probe.detected && normalized !== 'Baseline' && probe.vert_align === normalized)
+      ? 'Baseline'
+      : normalized;
     return this.formatTextRange(null, { vert_align: next });
   }
 
