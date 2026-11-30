@@ -8,16 +8,24 @@ import {
 } from './recent-store.js';
 
 const MAX_FILE_BYTES = MAX_STORE_FILE_BYTES || 50 * 1024 * 1024;
-const ALLOWED_EXT_RE = /\.(docx|odt)$/i;
+// S1：起點頁依副檔名路由——試算表走 sheet.html，其餘文件走 word.html。
+const ALLOWED_EXT_RE = /\.(docx|odt|xlsx|csv)$/i;
+const SHEET_EXT_RE = /\.(xlsx|csv)$/i;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const rows = document.getElementById('rows');
 const btnClear = document.getElementById('btn-clear');
 const btnOpen = document.getElementById('btn-open');
 const btnSample = document.getElementById('btn-sample');
+const btnSheetNew = document.getElementById('btn-sheet-new');
+const btnSheetSample = document.getElementById('btn-sheet-sample');
 const pick = document.getElementById('pick');
 const drop = document.getElementById('drop');
 const errorBanner = document.getElementById('home-error');
+
+function targetPage(name) {
+  return SHEET_EXT_RE.test(name || '') ? './sheet.html' : './word.html';
+}
 
 function showError(msg) {
   if (!errorBanner) return;
@@ -88,7 +96,7 @@ function createDocIcon() {
 function validateFile(file) {
   if (!file) return false;
   if (!ALLOWED_EXT_RE.test(file.name || '')) {
-    showError('僅支援 .docx 或 .odt 格式的文件檔案。');
+    showError('僅支援 .docx／.odt／.xlsx／.csv 格式的檔案。');
     return false;
   }
   if (!file.size || file.size <= 0) {
@@ -108,7 +116,7 @@ async function openFileInEditor(file) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const token = await putPending(bytes, file.name);
-    location.href = './word.html?pending=' + encodeURIComponent(token);
+    location.href = targetPage(file.name) + '?pending=' + encodeURIComponent(token);
   } catch (err) {
     showError(formatStoreError(err, '開啟檔案失敗，請稍後再試。'));
   }
@@ -178,7 +186,7 @@ async function render() {
           return;
         }
         const token = await putPending(rec.bytes, rec.name);
-        location.href = './word.html?pending=' + encodeURIComponent(token);
+        location.href = targetPage(rec.name) + '?pending=' + encodeURIComponent(token);
       } catch (err) {
         showError(formatStoreError(err, '讀取最近檔案失敗，請重新選擇檔案。'));
       }
@@ -204,6 +212,16 @@ btnOpen.addEventListener('click', () => pick.click());
 btnSample.addEventListener('click', () => {
   location.href = './word.html?sample=1';
 });
+if (btnSheetNew) {
+  btnSheetNew.addEventListener('click', () => {
+    location.href = './sheet.html';
+  });
+}
+if (btnSheetSample) {
+  btnSheetSample.addEventListener('click', () => {
+    location.href = './sheet.html?sample=1';
+  });
+}
 
 pick.addEventListener('change', async () => {
   const f = pick.files && pick.files[0];

@@ -74,7 +74,7 @@
         <path d="M4 20 V4 h10 l6 6 v10"/><path d="M14 4 v6 h6"/>
       </svg>
       <div class="t">開啟檔案</div>
-      <div class="d">DOCX／ODT。選檔後直接進編輯器。</div>
+      <div class="d">DOCX／ODT／XLSX／CSV。依格式自動進入對應編輯器。</div>
     </button>
     <button class="tile" id="btn-sample">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.6" aria-hidden="true">
@@ -83,15 +83,22 @@
       <div class="t">示範文件</div>
       <div class="d">內建樣本（含表格），試探編輯器能力面。</div>
     </button>
-    <div class="tile" aria-disabled="true" style="opacity:.55;cursor:not-allowed">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#777" stroke-width="1.6" aria-hidden="true">
+    <button class="tile" id="btn-sheet-new">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#107c41" stroke-width="1.6" aria-hidden="true">
         <path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/>
       </svg>
-      <div class="t">試紙<span class="badge">企劃中</span></div>
-      <div class="d">試紙（Spreadsheet）工作區在路線圖上，尚未開放。</div>
-    </div>
+      <div class="t">新建試算表<span class="badge" style="color:#107c41;border-color:#b7dfc6">新開放</span></div>
+      <div class="d">空白試算表（Sheet），支援公式即時求值與 .xlsx 匯出。</div>
+    </button>
+    <button class="tile" id="btn-sheet-sample">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#107c41" stroke-width="1.6" aria-hidden="true">
+        <path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11M14 9v11"/>
+      </svg>
+      <div class="t">示範試算表</div>
+      <div class="d">內建雙工作表預算範本（含跨表 SUMIF 與 INDEX/MATCH）。</div>
+    </button>
   </div>
-  <div class="drop" id="drop">也可把檔案拖進此頁（DOCX／ODT）</div>
+  <div class="drop" id="drop">也可把檔案拖進此頁（DOCX／ODT／XLSX／CSV）</div>
   <div class="error-banner" id="home-error" role="alert" hidden></div>
 
   <h2><span id="recent-title">最近</span><button id="btn-clear" hidden>清空紀錄</button></h2>
@@ -104,7 +111,7 @@
   </div>
 </main>
 
-<input type="file" id="pick" accept=".docx,.odt" />
+<input type="file" id="pick" accept=".docx,.odt,.xlsx,.csv" />
 <script type="module" src="./js/home.js"></script>
 </body>
 </html>
