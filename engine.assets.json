@@ -1,6 +1,6 @@
 {
     "$schema": "編輯器外殼的引擎 wasm 資產清單（進 git 的唯一信任來源）",
-    "version": "0.1.0-beta.17",
+    "version": "0.1.0-beta.18",
     "release_url_template": "https://github.com/quire-office/quire/releases/download/v{version}/{file}",
     "local_fallback_dir": "QUIRE_ENGINE_PKG",
     "local_fallback_hint": "設 QUIRE_ENGINE_PKG=/path/to/quire/shells/web/pkg 允許本機引擎建置降級（僅開發用，CI 禁用）",
@@ -8,13 +8,13 @@
     "assets": [
         {
             "file": "quire_web_bg.wasm",
-            "sha256": "9f3b10cfa8f1f85b4266d135228b0a92d77a04eadb61d80029a866dee71a08c9",
-            "note": "引擎 wasm（CI 建置，v0.1.0-beta.17：P1 首批——R1-a 多步 redo 修復＋K29c/d 重放臂、R1-c 誠實存檔四出口（checked/report/純觀察/能力清單）、HOTFIX wasm 時鐘 cfg 隔離＋防再犯掃描、R1-b rebuild_derived 免 ZIP 止血；raw 3,168,298 bytes，digest 實測自 release 下載件）。"
+            "sha256": "4281a96850ef6816e50b2f8662def1654d1073ff70012e03057e99207ec140ad",
+            "note": "引擎 wasm（CI 建置，v0.1.0-beta.18：X3 XLSX 公式引擎五輪收線（展開預算誠實把關 ExpansionLimit、總幀預算 512 唯一硬閘門、重函式深鏈不爆棧、SUBTOTAL 巢狀／單格、循環引用不落地）＋HOTFIX-R1B 出貨 wasm 殼 Instant panic 死路修復＋structural 標記（打字／刪除必觸 rebuild_derived）＋R1-e 派生層單趟 Scan 效能＋batch2 核心補丁；raw 3,234,032 bytes，digest 實測自 release 下載件）。"
         },
         {
             "file": "quire_web.js",
             "sha256": "a76e05d82d4a4a565b550db634616b79db3c54a3d19ae2535752c27f1117c048",
-            "note": "wasm-bindgen 膠水層（ESM），必須與 wasm 同版本。"
+            "note": "wasm-bindgen 膠水層（ESM），必須與 wasm 同版本。本版膠水層與 beta.17 逐 bytes 相同（綁定未改），sha 照抄。"
         }
     ]
 }
