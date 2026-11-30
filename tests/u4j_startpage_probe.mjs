@@ -74,20 +74,24 @@ else fail('燈1 ?sample=1 自動開示範檔', '30s 內引擎未定案');
 // 燈2：最近清單——起始頁把檔放 pending → word.html 收起並開檔 → 回起始頁見最近列
 // （用引擎內建樣本位元組造一個具名檔，走 putPending 路徑，非直接 recordOpen，
 //  這正是起始頁三條開檔路共用的交接面。）
+// ad7bc8d 起 pending 走一次性 token（putPending 回傳 pend:<uuid>，word.html 由
+// ?pending= 帶入），探針直連 putPending 必須把 token 取回並帶進 URL，否則交接
+// 鍵對不上、開檔當然是骨架 sample（11-30 燈2b 假紅實錄：契約漂移非產品缺陷）。
 await goto(`${BASE}/index.html`);
 await evalIn(`(async () => {
   const m = await import('./js/recent-store.js');
   // 造 3 個具名檔（用樣本位元組改檔名即可——本探針驗的是清單/交接，不是內容）
   const bytes = (await import('./js/engine-adapter.js')).getDefaultSampleBytes();
   for (const nm of ['季報-甲.docx', '備忘-乙.docx', '合約-丙.docx']) await m.recordOpen(nm, bytes);
-  await m.putPending(bytes, '待開-丁.docx');
+  window.__u4jToken = await m.putPending(bytes, '待開-丁.docx');
   return true;
 })()`);
 const recentList = await evalIn(`(async () => (await (await import('./js/recent-store.js')).listRecent(10)).map(r => r.name))()`);
 if (Array.isArray(recentList) && recentList.length === 3 && recentList.includes('季報-甲.docx')) pass('燈2a 最近清單持久化', JSON.stringify(recentList));
 else fail('燈2a 最近清單持久化', JSON.stringify(recentList));
 
-await goto(`${BASE}/word.html`);
+const pendingToken = await evalIn('window.__u4jToken || ""');
+await goto(`${BASE}/word.html?pending=${encodeURIComponent(pendingToken)}`);
 settled = false;
 for (let i = 0; i < 40 && !settled; i++) { settled = await evalIn('!!(window.QWordEngine && window.QWordEngine.engine && window.QWordEngine.isSettled && window.QWordEngine.isSettled())').catch(() => false); if (!settled) await new Promise(r => setTimeout(r, 400)); }
 const openedName = await evalIn('window.QWordEngine.fileName');
