@@ -60,6 +60,27 @@ export const DEFAULT_SAMPLE_DOCX_B64 =
 /**
  * 取得預設示範檔 Uint8Array 位元組
  */
+
+/**
+ * 最小合法空白 A4 DOCX 文件 Base64（959 bytes，零網路依賴、離線即開）
+ */
+export const BLANK_DOCX_B64 = 'UEsDBBQAAAAIACprfl15bjPX6AAAAK0BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH1QyU7DMBD9FWuuKHHggBCK0wPLETiUDxjZk8SqN3nc0v49Tlt6QIXjzFv1+tXeO7GjzDYGBbdtB4KCjsaGScHn+rV5AMEFg0EXAyk4EMNq6NeHRCyqNrCCuZT0KCXrmTxyGxOFiowxeyz1zJNMqDc4kbzrunupYygUSlMWDxj6Zxpx64p42df3qUcmxyCeTsQlSwGm5KzGUnG5C+ZXSnNOaKvyyOHZJr6pBJBXExbk74Cz7r0Ok60h8YG5vKGvLPkVs5Em6q2vyvZ/mys94zhaTRf94pZy1MRcF/euvSAebfjpL49zD99QSwMEFAAAAAgAKmt+XZv9N+qtAAAAKQEAAAsAAABfcmVscy8ucmVsc43POw7CMAwG4KtE3mlaBoRQ0y4IqSsqB7ASN61oHkrCo7cnAwNFDIy2f3+W6/ZpZnanECdnBVRFCYysdGqyWsClP232wGJCq3B2lgQsFKFt6jPNmPJKHCcfWTZsFDCm5A+cRzmSwVg4TzZPBhcMplwGzT3KK2ri27Lc8fBpwNpknRIQOlUB6xdP/9huGCZJRydvhmz6ceIrkWUMmpKAhwuKq3e7yCzwpuarF5sXUEsDBBQAAAAIACprfl3h1Snl0gAAAEMBAAARAAAAd29yZC9kb2N1bWVudC54bWxFT9FOxCAQ/BWy7x5UL01t2t6bbyYm6gdwsNc2KSyB1Xp+vVDT9GXY2ZnMLN3lxy3iG2OayfdQnRQI9Ibs7McePj9eHhoQibW3eiGPPdwxwWXo1taS+XLoWeQAn9q1h4k5tFImM6HT6UQBfdZuFJ3mTOMoV4o2RDKYUs53i3xUqpZOzx5K5JXsvbyhQCzAQyd3jBtuWkLDb5shjO+/Yi3tVfWsasjzlOe6eWpA/htedcxbppD357MqljiPEx/0SszkDr7gbVflVrr3yf1Gefx/+ANQSwECFAMUAAAACAAqa35deW4z1+gAAACtAQAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUAxQAAAAIACprfl2b/TfqrQAAACkBAAALAAAAAAAAAAAAAACAARkBAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIACprfl3h1Snl0gAAAEMBAAARAAAAAAAAAAAAAACAAe8BAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAwADALkAAADwAgAAAAA=';
+
+/**
+ * 取得空白 A4 DOCX Uint8Array 位元組
+ */
+export function getBlankDocxBytes() {
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(BLANK_DOCX_B64, 'base64'));
+  }
+  const binaryString = atob(BLANK_DOCX_B64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function getDefaultSampleBytes() {
   if (typeof Buffer !== 'undefined') {
     return new Uint8Array(Buffer.from(DEFAULT_SAMPLE_DOCX_B64, 'base64'));
@@ -362,7 +383,10 @@ export function buildSetParagraphStyleMutation(paraRange, patch = {}) {
         style_id: patch.style_id !== undefined ? patch.style_id : null,
         page_break_before: patch.page_break_before !== undefined ? patch.page_break_before : null,
         line_spacing: patch.line_spacing !== undefined ? patch.line_spacing : null,
-        alignment: patch.alignment !== undefined ? patch.alignment : null
+        alignment: patch.alignment !== undefined ? patch.alignment : null,
+        ...(patch.indent_left_pt !== undefined ? { indent_left_pt: patch.indent_left_pt } : {}),
+        ...(patch.indent_right_pt !== undefined ? { indent_right_pt: patch.indent_right_pt } : {}),
+        ...(patch.first_line_indent_pt !== undefined ? { first_line_indent_pt: patch.first_line_indent_pt } : {})
       }
     }
   };
@@ -723,6 +747,7 @@ export const LIVE_COMMANDS = [
   'file:save',
   'file:open',
   'file:open-sample',
+  'file:new-blank',
   // 編輯與歷程
   'edit:undo',
   'edit:redo',
@@ -1409,6 +1434,246 @@ export class EngineAdapter {
       }
     }
     return res;
+  }
+
+  /**
+   * 設定段落行距倍數 (M2.2 SetParagraphStyle → w:spacing/@w:line)
+   */
+  setLineSpacing(mult, paraRange = null) {
+    const val = Number(mult);
+    if (!Number.isFinite(val) || val <= 0) {
+      return { ok: false, error: `無效的行距倍數: ${mult}` };
+    }
+    return this.setParagraphStyle(paraRange, { line_spacing: val });
+  }
+
+  /**
+   * 於游標位置插入硬分頁符號 (M1.5 InsertBreak Page)
+   */
+  insertPageBreak(para = null, cp = null) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法插入分頁符號');
+    if (this.isReadOnly) return this._readOnlyError();
+    this._deleteSelectionIfExists();
+    const p = para !== null ? para : this.caret.para;
+    const c = cp !== null ? cp : this.caret.cp;
+    const mutation = {
+      InsertBreak: {
+        target: 'Body',
+        pos: { para: p, cp: c },
+        kind: 'Page',
+      },
+    };
+    const res = engineMutationResult(
+      this.engine.apply_mutation_json(JSON.stringify(mutation)),
+      'apply_mutation_json（InsertBreak:Page）'
+    );
+    if (res.ok) {
+      this.isDirty = true;
+      if (res.outcome && res.outcome.caret_after) {
+        this.caret = { ...res.outcome.caret_after };
+      }
+      this.selection = null;
+    }
+    return res;
+  }
+
+  /**
+   * 於當前段落前插入分節符號 (M6.2 InsertSectionBreak)
+   * @param {'NextPage'|'Continuous'|'EvenPage'|'OddPage'} kind
+   */
+  insertSectionBreak(kind = 'NextPage', para = null) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法插入分節符號');
+    if (this.isReadOnly) return this._readOnlyError();
+    const p = para !== null ? para : Math.max(1, this.caret.para);
+    const mutation = {
+      InsertSectionBreak: {
+        para: p,
+        kind,
+      },
+    };
+    let res = engineMutationResult(
+      this.engine.apply_mutation_json(JSON.stringify(mutation)),
+      `apply_mutation_json（InsertSectionBreak:${kind}）`
+    );
+    if (!res.ok && res.error && String(res.error).includes('<w:sectPr>')) {
+      const boot = this.setSectionProperties({ orientation: 'Portrait' }, 0);
+      if (boot.ok) {
+        res = engineMutationResult(
+          this.engine.apply_mutation_json(JSON.stringify(mutation)),
+          `apply_mutation_json（InsertSectionBreak:${kind}）`
+        );
+      }
+    }
+    if (res.ok) {
+      this.isDirty = true;
+      this._clampCaretAndSelection();
+    }
+    return res;
+  }
+
+  /**
+   * 設定節屬性 (M6.1 SetSectionProperties：邊距／紙張方向／紙張尺寸／分欄)
+   */
+  setSectionProperties(patch = {}, sectionId = 0) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法修改版面配置');
+    if (this.isReadOnly) return this._readOnlyError();
+    const cleanPatch = {};
+    if (patch.cols) cleanPatch.cols = patch.cols;
+    for (const k of [
+      'margin_top_pt',
+      'margin_bottom_pt',
+      'margin_left_pt',
+      'margin_right_pt',
+      'margin_header_pt',
+      'margin_footer_pt',
+      'page_width_pt',
+      'page_height_pt',
+    ]) {
+      if (patch[k] !== undefined && Number.isFinite(Number(patch[k]))) {
+        cleanPatch[k] = Number(patch[k]);
+      }
+    }
+    if (patch.orientation) cleanPatch.orientation = patch.orientation;
+    if (patch.section_type) cleanPatch.section_type = patch.section_type;
+    const mutation = {
+      SetSectionProperties: {
+        section_id: sectionId,
+        patch: cleanPatch,
+      },
+    };
+    const res = engineMutationResult(
+      this.engine.apply_mutation_json(JSON.stringify(mutation)),
+      'apply_mutation_json（SetSectionProperties）'
+    );
+    if (res.ok) {
+      this.isDirty = true;
+      this._clampCaretAndSelection();
+    }
+    return res;
+  }
+
+  /**
+   * 於游標位置插入註腳或尾註 (M6.4 InsertNote)
+   * @param {'Footnote'|'Endnote'} kind
+   */
+  insertNote(kind = 'Footnote', initialText = '') {
+    if (!this.engine) throw new Error('尚未開啟文件，無法插入註腳／尾註');
+    if (this.isReadOnly) return this._readOnlyError();
+    const mutation = {
+      InsertNote: {
+        kind,
+        pos: { para: this.caret.para, cp: this.caret.cp },
+        initial_text: String(initialText || ''),
+      },
+    };
+    const res = engineMutationResult(
+      this.engine.apply_mutation_json(JSON.stringify(mutation)),
+      `apply_mutation_json（InsertNote:${kind}）`
+    );
+    if (res.ok) {
+      this.isDirty = true;
+      if (res.outcome && res.outcome.caret_after) {
+        this.caret = { ...res.outcome.caret_after };
+      }
+      this.selection = null;
+    }
+    return res;
+  }
+
+  /**
+   * 全選正文所有段落
+   */
+  selectAll() {
+    if (!this.engine) return false;
+    const count = this.paragraphCount();
+    if (count <= 0) return false;
+    const lastPara = count - 1;
+    const lastText = this.paragraphText(lastPara) || '';
+    const lastLen = Array.from(lastText).length;
+    this.selection = {
+      start: { para: 0, cp: 0 },
+      end: { para: lastPara, cp: lastLen },
+    };
+    this.caret = { para: lastPara, cp: lastLen };
+    return true;
+  }
+
+  /**
+   * 讀取目前圈選範圍的純文字（支援跨段，段落間以換行連接）
+   */
+  getSelectedText() {
+    if (!this.engine) return '';
+    const norm = this.normalizedSelection();
+    if (!norm) return '';
+    const parts = [];
+    for (let p = norm.start.para; p <= norm.end.para; p++) {
+      const cps = Array.from(this.paragraphText(p) || '');
+      const from = p === norm.start.para ? Math.min(norm.start.cp, cps.length) : 0;
+      const to = p === norm.end.para ? Math.min(norm.end.cp, cps.length) : cps.length;
+      parts.push(cps.slice(from, to).join(''));
+    }
+    return parts.join('\n');
+  }
+
+  /**
+   * 掃描全文件段落尋找符合關鍵字之區間（以 codepoint 索引對齊引擎）
+   */
+  findMatches(query, { caseSensitive = false } = {}) {
+    if (!this.engine || !query) return [];
+    const needle = caseSensitive ? String(query) : String(query).toLowerCase();
+    const needleLen = Array.from(needle).length;
+    if (needleLen === 0) return [];
+    const total = this.paragraphCount();
+    const matches = [];
+    for (let p = 0; p < total; p++) {
+      const raw = this.paragraphText(p) || '';
+      const hay = caseSensitive ? raw : raw.toLowerCase();
+      const hayCps = Array.from(hay);
+      for (let i = 0; i <= hayCps.length - needleLen; i++) {
+        if (hayCps.slice(i, i + needleLen).join('') === needle) {
+          matches.push({ para: p, start: i, end: i + needleLen });
+          i += needleLen - 1;
+        }
+      }
+    }
+    return matches;
+  }
+
+  /**
+   * 取代指定段落內的文字區間（單筆取代，可復原）
+   */
+  replaceRange(para, startCp, endCp, replacement) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法取代文字');
+    if (this.isReadOnly) return this._readOnlyError();
+    this.selection = {
+      start: { para, cp: startCp },
+      end: { para, cp: endCp },
+    };
+    this.caret = { para, cp: startCp };
+    const delRes = this._deleteSelectionIfExists();
+    if (delRes && delRes.error) return { ok: false, error: delRes.error };
+    const text = String(replacement ?? '');
+    if (text.length === 0) {
+      return { ok: true, caret_after: { ...this.caret } };
+    }
+    return this.typeAt(this.caret.para, this.caret.cp, text);
+  }
+
+  /**
+   * 設定當前段落縮排（供水平標尺拖曳真實寫回 DOCX `<w:ind>`）
+   */
+  setParagraphIndent({ indentLeftPt, indentRightPt, firstLineIndentPt } = {}) {
+    const patch = {};
+    if (indentLeftPt !== undefined && Number.isFinite(indentLeftPt)) {
+      patch.indent_left_pt = Math.max(0, indentLeftPt);
+    }
+    if (indentRightPt !== undefined && Number.isFinite(indentRightPt)) {
+      patch.indent_right_pt = Math.max(0, indentRightPt);
+    }
+    if (firstLineIndentPt !== undefined && Number.isFinite(firstLineIndentPt)) {
+      patch.first_line_indent_pt = firstLineIndentPt;
+    }
+    return this.setParagraphStyle(null, patch);
   }
 
   /**

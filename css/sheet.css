@@ -1,23 +1,23 @@
-/* Quire 試算表編輯器外殼樣式表（零外部 CDN、零外部字型） */
+/* Quire 試算表編輯器樣式表 — Microsoft 365 網頁版亮色系（零外部 CDN、零外部字型） */
 :root {
   --qs-primary: #107c41;
   --qs-primary-hover: #0d6a36;
   --qs-primary-soft: #e6f4ea;
-  --qs-primary-ring: rgba(16, 124, 65, 0.16);
-  --qs-bg-app: #f3f2f1;
+  --qs-primary-ring: rgba(16, 124, 65, 0.14);
+  --qs-bg-app: #f5f5f5;
   --qs-bg-ribbon: #ffffff;
-  --qs-bg-hover: #edebe9;
-  --qs-bg-active: #e1dfdd;
-  --qs-border: #d2d0ce;
-  --qs-border-subtle: #e5e4e2;
-  --qs-grid-line: #e0e0e0;
-  --qs-header-bg: #f8f8f7;
-  --qs-header-active: #dff0e5;
-  --qs-text: #201f1e;
-  --qs-text-muted: #605e5c;
+  --qs-bg-hover: #f0f0f0;
+  --qs-bg-active: #e6e6e6;
+  --qs-border: #e0e0e0;
+  --qs-border-subtle: #ededed;
+  --qs-grid-line: #e4e4e4;
+  --qs-header-bg: #fafafa;
+  --qs-header-active: #e6f4ea;
+  --qs-text: #242424;
+  --qs-text-muted: #616161;
   --qs-text-disabled: #a19f9d;
   --qs-err: #c43120;
-  --qs-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  --qs-font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
   --qs-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -31,66 +31,88 @@ html, body {
 
 .qsheet-app {
   display: flex; flex-direction: column;
-  width: 100vw; height: 100vh; overflow: hidden;
+  width: 100%; height: 100%; overflow: hidden;
+  background: var(--qs-bg-app);
 }
 
-/* 1. 快速存取工具列 (QAT) */
+/* 1. 亮色頂部工具列 (M365 Web 風格) */
 .qs-qat {
-  height: 36px; min-height: 36px;
-  background: var(--qs-primary); color: #ffffff;
+  height: 44px; min-height: 44px;
+  background: #ffffff; color: var(--qs-text);
+  border-bottom: 1px solid var(--qs-border);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 10px; gap: 8px; flex-shrink: 0;
+  padding: 0 12px; gap: 8px; flex-shrink: 0;
 }
-.qs-qat-left, .qs-qat-right { display: flex; align-items: center; gap: 4px; }
+.qs-qat-left, .qs-qat-right {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+}
 .qs-home-link {
-  color: #ffffff; text-decoration: none; font-weight: 700; font-size: 13px;
+  color: var(--qs-primary); text-decoration: none; font-weight: 700; font-size: 13px;
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 4px 8px; border-radius: 4px;
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap;
 }
-.qs-home-link:hover { background: rgba(255, 255, 255, 0.14); }
+.qs-home-link:hover { background: var(--qs-primary-soft); }
+.qs-home-link svg { width: 22px; height: 22px; flex-shrink: 0; }
 .qs-qat-btn {
-  background: transparent; border: 1px solid transparent; color: #ffffff;
-  border-radius: 4px; padding: 4px 8px; cursor: pointer; font: inherit;
-  display: inline-flex; align-items: center; gap: 4px;
+  background: transparent; border: 1px solid transparent; color: var(--qs-text);
+  border-radius: 6px; padding: 5px 9px; cursor: pointer; font: inherit; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
 }
-.qs-qat-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
-.qs-qat-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.qs-qat-btn:hover:not(:disabled) { background: var(--qs-bg-hover); }
+.qs-qat-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.qs-qat-btn.primary {
+  background: var(--qs-primary); color: #ffffff; font-weight: 600;
+}
+.qs-qat-btn.primary:hover:not(:disabled) { background: var(--qs-primary-hover); }
+
 .qs-filename {
-  background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #ffffff; border-radius: 4px; padding: 3px 8px; font: inherit; font-weight: 600;
-  width: 210px; outline: none;
+  background: var(--qs-bg-app); border: 1px solid transparent;
+  color: var(--qs-text); border-radius: 6px; padding: 4px 10px; font: inherit; font-weight: 600;
+  width: 200px; outline: none; transition: border-color 0.14s, background 0.14s;
 }
-.qs-filename:focus { background: #ffffff; color: var(--qs-text); }
+.qs-filename:hover { border-color: var(--qs-border); }
+.qs-filename:focus { background: #ffffff; border-color: var(--qs-primary); }
+
 .qs-badge {
-  font-size: 11px; padding: 2px 8px; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18); color: #ffffff;
+  font-size: 11px; padding: 3px 9px; border-radius: 999px;
+  background: var(--qs-primary-soft); color: var(--qs-primary); font-weight: 500;
+  white-space: nowrap;
 }
 
-/* 2. Ribbon */
+/* 2. M365 浮動圓角卡片 Ribbon */
 .qs-ribbon {
-  background: var(--qs-bg-ribbon);
+  background: var(--qs-bg-app);
   border-bottom: 1px solid var(--qs-border);
   flex-shrink: 0;
+  padding-bottom: 6px;
 }
 .qs-tabs {
-  display: flex; align-items: flex-end; gap: 2px;
-  padding: 4px 8px 0; background: var(--qs-bg-app);
-  border-bottom: 1px solid var(--qs-border);
+  display: flex; align-items: center; gap: 2px;
+  padding: 4px 12px 2px; background: var(--qs-bg-app);
+  overflow-x: auto; scrollbar-width: none;
 }
+.qs-tabs::-webkit-scrollbar { display: none; }
 .qs-tab-btn {
-  background: transparent; border: 1px solid transparent; border-bottom: none;
-  border-radius: 4px 4px 0 0; padding: 5px 14px 6px; font: inherit; font-weight: 500;
-  color: var(--qs-text); cursor: pointer; margin-bottom: -1px;
+  background: transparent; border: none; border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0; padding: 5px 12px; font: inherit; font-weight: 500;
+  color: var(--qs-text-muted); cursor: pointer; white-space: nowrap;
+  transition: color 0.12s, background 0.12s;
 }
-.qs-tab-btn:hover:not(.active) { background: rgba(255, 255, 255, 0.65); }
+.qs-tab-btn:hover:not(.active) { background: rgba(0, 0, 0, 0.04); color: var(--qs-text); }
 .qs-tab-btn.active {
-  background: var(--qs-bg-ribbon); border-color: var(--qs-border);
-  border-bottom: 1px solid var(--qs-bg-ribbon);
   color: var(--qs-primary); font-weight: 600;
+  border-bottom-color: var(--qs-primary);
 }
 .qs-panels {
-  min-height: 74px; padding: 6px 10px;
+  margin: 2px 10px 0;
+  background: var(--qs-bg-ribbon);
+  border: 1px solid var(--qs-border);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  min-height: 62px; padding: 6px 10px;
   display: flex; align-items: stretch; gap: 6px; overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .qs-panel { display: none; align-items: stretch; gap: 6px; width: 100%; }
 .qs-panel.active { display: flex; }
@@ -103,31 +125,31 @@ html, body {
 .qs-group-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
 .qs-group-label {
   font-size: 10px; color: var(--qs-text-muted); text-align: center;
-  margin-top: 4px; letter-spacing: 0.3px;
+  margin-top: 3px; letter-spacing: 0.2px;
 }
 
 .qs-btn {
-  background: transparent; border: 1px solid transparent; border-radius: 4px;
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
   padding: 4px 8px; font: inherit; color: var(--qs-text); cursor: pointer;
   display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
 }
 .qs-btn:hover:not(:disabled):not([data-requirement^="pending"]) {
-  background: var(--qs-bg-hover); border-color: var(--qs-border);
+  background: var(--qs-bg-hover);
 }
 .qs-btn.active {
-  background: var(--qs-primary-soft); border-color: var(--qs-primary);
+  background: var(--qs-primary-soft); border-color: rgba(16, 124, 65, 0.35);
   color: var(--qs-primary); font-weight: 600;
 }
 .qs-btn[data-requirement^="pending"], .qs-btn:disabled {
-  color: var(--qs-text-disabled); cursor: not-allowed; opacity: 0.65;
+  color: var(--qs-text-disabled); cursor: not-allowed; opacity: 0.6;
 }
 .qs-select {
-  border: 1px solid var(--qs-border); border-radius: 4px; background: #ffffff;
+  border: 1px solid var(--qs-border); border-radius: 6px; background: #ffffff;
   color: var(--qs-text); padding: 3px 6px; font: inherit; cursor: pointer;
 }
 .qs-color-wrap {
   display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 5px; border: 1px solid var(--qs-border); border-radius: 4px;
+  padding: 2px 5px; border: 1px solid var(--qs-border); border-radius: 6px;
   background: #ffffff; font-size: 11px; color: var(--qs-text-muted);
 }
 .qs-color-wrap input[type="color"] {
@@ -136,7 +158,7 @@ html, body {
 
 /* 3. 公式列 */
 .qs-formula-bar {
-  height: 30px; min-height: 30px;
+  height: 32px; min-height: 32px;
   background: #ffffff; border-bottom: 1px solid var(--qs-border);
   display: flex; align-items: center; flex-shrink: 0;
 }
@@ -154,24 +176,24 @@ html, body {
   flex: 1; height: 100%; border: none; padding: 0 10px;
   font-family: var(--qs-mono); font-size: 12.5px; color: var(--qs-text); outline: none;
 }
-.qs-formula-input:focus { background: #fbfdfb; }
+.qs-formula-input:focus { background: #f9fdfb; }
 
 /* 尋找與取代浮動列 */
 .qs-find-bar {
-  display: none; align-items: center; gap: 6px;
+  display: none; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 6px 12px; background: #fffdf7; border-bottom: 1px solid var(--qs-border);
   flex-shrink: 0;
 }
 .qs-find-bar.open { display: flex; }
 .qs-find-bar input {
-  border: 1px solid var(--qs-border); border-radius: 4px; padding: 3px 8px;
-  font: inherit; width: 170px;
+  border: 1px solid var(--qs-border); border-radius: 6px; padding: 4px 8px;
+  font: inherit; width: 160px;
 }
 
 /* 4. 試算表網格區 */
 .qs-grid-wrap {
   flex: 1; overflow: auto; position: relative; background: #ffffff;
-  outline: none;
+  outline: none; -webkit-overflow-scrolling: touch;
 }
 .qs-grid {
   border-collapse: separate; border-spacing: 0;
@@ -186,12 +208,12 @@ html, body {
   border-right: 1px solid var(--qs-border); border-bottom: 1px solid var(--qs-border);
   user-select: none; position: sticky; z-index: 4;
 }
-.qs-grid thead th { top: 0; height: 24px; }
+.qs-grid thead th { top: 0; height: 26px; }
 .qs-grid thead th.qs-corner {
-  left: 0; z-index: 6; width: 44px; min-width: 44px; cursor: pointer;
+  left: 0; z-index: 6; width: 42px; min-width: 42px; cursor: pointer;
 }
 .qs-grid tbody th.qs-row-hdr {
-  left: 0; z-index: 3; width: 44px; min-width: 44px; cursor: pointer;
+  left: 0; z-index: 3; width: 42px; min-width: 42px; cursor: pointer;
 }
 .qs-grid th.hl { background: var(--qs-header-active); color: var(--qs-primary); }
 
@@ -203,7 +225,7 @@ html, body {
 
 .qs-grid.freeze-top tbody tr:first-child td,
 .qs-grid.freeze-top tbody tr:first-child th {
-  position: sticky; top: 24px; z-index: 5;
+  position: sticky; top: 26px; z-index: 5;
   box-shadow: 0 2px 0 rgba(16, 124, 65, 0.25);
 }
 .qs-grid.freeze-top tbody tr:first-child th { z-index: 6; }
@@ -211,7 +233,7 @@ html, body {
 td.qs-cell {
   border-right: 1px solid var(--qs-grid-line);
   border-bottom: 1px solid var(--qs-grid-line);
-  padding: 2px 6px; height: 24px;
+  padding: 3px 7px; height: 26px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   cursor: cell; position: relative; background: #ffffff;
   vertical-align: middle; font-size: 12.5px;
@@ -226,11 +248,10 @@ td.qs-cell.active-cell {
   z-index: 2;
 }
 
-/* 內嵌儲存格編輯器（IME 友善） */
 .qs-cell-editor {
   position: absolute; display: none; z-index: 12;
   border: 2px solid var(--qs-primary); background: #ffffff;
-  padding: 1px 5px; font-family: var(--qs-font); font-size: 12.5px;
+  padding: 1px 6px; font-family: var(--qs-font); font-size: 12.5px;
   color: var(--qs-text); outline: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
 }
@@ -238,25 +259,25 @@ td.qs-cell.active-cell {
 
 /* 5. 工作表分頁列 */
 .qs-sheet-bar {
-  height: 30px; min-height: 30px;
+  height: 32px; min-height: 32px;
   background: var(--qs-bg-app); border-top: 1px solid var(--qs-border);
-  display: flex; align-items: center; gap: 4px; padding: 0 8px;
+  display: flex; align-items: center; gap: 4px; padding: 0 10px;
   flex-shrink: 0; overflow-x: auto;
 }
 .qs-sheet-add {
-  width: 24px; height: 22px; border: 1px solid var(--qs-border);
-  background: #ffffff; border-radius: 4px; cursor: pointer;
+  width: 24px; height: 24px; border: 1px solid var(--qs-border);
+  background: #ffffff; border-radius: 6px; cursor: pointer;
   font-weight: 700; color: var(--qs-primary); flex-shrink: 0;
 }
 .qs-sheet-add:hover { background: var(--qs-primary-soft); }
-.qs-sheet-tabs { display: flex; align-items: stretch; gap: 2px; height: 100%; }
+.qs-sheet-tabs { display: flex; align-items: stretch; gap: 3px; height: 100%; }
 .qs-sheet-tab {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 0 12px; border: 1px solid transparent; border-top: none;
   background: transparent; color: var(--qs-text-muted);
-  font: inherit; cursor: pointer; border-radius: 0 0 4px 4px;
+  font: inherit; cursor: pointer; border-radius: 0 0 6px 6px; white-space: nowrap;
 }
-.qs-sheet-tab:hover { background: rgba(255, 255, 255, 0.7); color: var(--qs-text); }
+.qs-sheet-tab:hover { background: rgba(255, 255, 255, 0.75); color: var(--qs-text); }
 .qs-sheet-tab.active {
   background: #ffffff; color: var(--qs-primary); font-weight: 600;
   border-color: var(--qs-border); border-bottom: 2px solid var(--qs-primary);
@@ -267,20 +288,37 @@ td.qs-cell.active-cell {
 }
 .qs-sheet-del:hover { color: var(--qs-err); }
 
-/* 6. 狀態列 */
+/* 6. 亮色狀態列 */
 .qs-status {
-  height: 24px; min-height: 24px;
-  background: var(--qs-primary); color: rgba(255, 255, 255, 0.92);
+  height: 26px; min-height: 26px;
+  background: #fafafa; color: var(--qs-text-muted);
+  border-top: 1px solid var(--qs-border);
   display: flex; align-items: center; justify-content: space-between;
   padding: 0 12px; font-size: 11px; flex-shrink: 0;
 }
-.qs-status-stats { display: flex; align-items: center; gap: 14px; }
+.qs-status-stats { display: flex; align-items: center; gap: 14px; color: var(--qs-primary); font-weight: 600; }
 
-/* 輕量 Toast */
 .qs-toast {
-  position: fixed; right: 16px; bottom: 64px; z-index: 40;
-  background: #201f1e; color: #ffffff; padding: 8px 14px;
-  border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
-  transition: opacity 0.18s; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  position: fixed; right: 16px; bottom: 72px; z-index: 40;
+  background: #242424; color: #ffffff; padding: 8px 14px;
+  border-radius: 8px; font-size: 12px; opacity: 0; pointer-events: none;
+  transition: opacity 0.18s; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .qs-toast.show { opacity: 1; }
+
+/* 手機版響應式 (< 768px) */
+@media (max-width: 768px) {
+  .qs-qat { padding: 0 8px; height: 42px; min-height: 42px; overflow-x: auto; scrollbar-width: none; }
+  .qs-qat::-webkit-scrollbar, .qs-panels::-webkit-scrollbar { display: none; }
+  .qs-panels { scrollbar-width: none; }
+  .qs-home-link span { display: none; }
+  .qs-filename { width: 118px; font-size: 12px; padding: 3px 6px; }
+  .qs-badge { display: none; }
+  .qs-qat-btn { padding: 4px 7px; font-size: 11.5px; }
+  .qs-panels { margin: 2px 6px 0; min-height: 52px; padding: 4px 8px; }
+  .qs-group-label { display: none; }
+  .qs-name-box { width: 58px; }
+  .qs-status { padding: 0 8px; }
+  #qs-status-msg { display: none; }
+  td.qs-cell { height: 30px; font-size: 13px; }
+}

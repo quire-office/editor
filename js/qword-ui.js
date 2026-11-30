@@ -13,7 +13,7 @@
  */
 
 import { QWordCore, TABS, DEPENDENCY_MAP } from './qword-core.js';
-import { EngineAdapter, getDefaultSampleBytes, UNDERLINE_KINDS } from './engine-adapter.js';
+import { EngineAdapter, getBlankDocxBytes, getDefaultSampleBytes, UNDERLINE_KINDS } from './engine-adapter.js';
 // C4 起始頁：本機最近清單（IndexedDB）。僅在瀏覽器環境載入；Node 自檢環境
 // （無 indexedDB）import 安全——模組內所有操作都在被呼叫時才碰 indexedDB。
 import * as recentStore from './recent-store.js';
@@ -81,6 +81,10 @@ export class QWordUI {
     this.bindEvents();
     this.renderRulerTicks();
     this.syncStateToUI();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', () => this.syncRulerGeometry());
+      if (this.viewportEl) this.viewportEl.addEventListener('scroll', () => this.syncRulerGeometry(), { passive: true });
+    }
 
     // 異步預載入 wasm 引擎
     this.adapter.init().catch(err => {
@@ -178,6 +182,8 @@ export class QWordUI {
         if (this.fileInput) this.fileInput.click();
       } else if (type === 'file:open-sample') {
         this.loadDefaultSample();
+      } else if (type === 'file:new-blank') {
+        this.loadBlankDocument();
       } else if (type === 'edit:undo') {
         this.handleUndo();
       } else if (type === 'edit:redo') {
@@ -217,6 +223,36 @@ export class QWordUI {
         this.handleSetFontSize(data);
       } else if (type === 'paragraph:align') {
         this.handleAlign(data);
+      } else if (type === 'paragraph:line-spacing') {
+        this.handleLineSpacing(data);
+      } else if (type === 'paragraph:indent-step') {
+        this.handleIndentStep(data);
+      } else if (type === 'insert:page-break') {
+        this.handleInsertPageBreak();
+      } else if (type === 'layout:margins') {
+        this.handleLayoutMargins(data);
+      } else if (type === 'layout:orientation') {
+        this.handleLayoutOrientation(data);
+      } else if (type === 'layout:size') {
+        this.handleLayoutSize(data);
+      } else if (type === 'layout:columns') {
+        this.handleLayoutColumns(data);
+      } else if (type === 'layout:breaks') {
+        this.handleLayoutBreaks(data);
+      } else if (type === 'references:insert-note') {
+        this.handleInsertNote(data);
+      } else if (type === 'status:word-count') {
+        this.openWordCountDialog();
+      } else if (type === 'editing:select-all') {
+        this.handleSelectAll();
+      } else if (type === 'editing:find') {
+        this.openFindReplaceBar(Boolean(data && data.replace));
+      } else if (type === 'clipboard:copy') {
+        this.handleClipboardCopy(false);
+      } else if (type === 'clipboard:cut') {
+        this.handleClipboardCopy(true);
+      } else if (type === 'clipboard:paste') {
+        this.handleClipboardPaste();
       } else if (type === 'style:apply') {
         this.handleApplyStyle(data);
       } else if (type === 'table:grid-insert') {
@@ -1058,11 +1094,17 @@ export class QWordUI {
       this._abortComposition();
       this.resetImagePickMode();
       await this.renderDocument({ passive: true });
+      if (typeof window !== 'undefined' && window.innerWidth <= 768) {
+        this.dispatchCommand('view:zoom:fit', {}, 'live');
+      }
+      if (typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(() => this.syncRulerGeometry());
+      }
       this.syncEngineStats();
       console.log(`[QWordUI] 成功載入文件: ${fileName}`);
       // C4 起始頁：使用者開過的檔案記進本機最近清單（IndexedDB，零上傳）。
       // 示範檔不記——它是內建資產不是使用者檔案，混進清單會稀釋「最近」。
-      if (fileName !== 'sample.docx') {
+      if (fileName !== 'sample.docx' && fileName !== '未命名文件.docx') {
         recentStore.recordOpen(fileName, bytes).catch(() => {});
       }
     } catch (err) {
@@ -1082,6 +1124,11 @@ export class QWordUI {
   async loadDefaultSample() {
     const bytes = getDefaultSampleBytes();
     await this.loadFile(bytes, 'sample.docx');
+  }
+
+  async loadBlankDocument() {
+    const bytes = getBlankDocxBytes();
+    await this.loadFile(bytes, '未命名文件.docx');
   }
 
   async renderDocument(opts = {}) {
@@ -1551,6 +1598,475 @@ export class QWordUI {
     } else {
       console.warn(`[QWordUI] 樣式 ${styleId} 套用失敗:`, res.error);
     }
+  }
+
+  /**
+   * 顯示輕量型功能選項浮層（零外部依賴，嚴格 CSP）
+   */
+  _openChoicePopover(title, items, onPick) {
+    const existing = document.getElementById('qword-quick-popover');
+    if (existing) existing.remove();
+
+    const pop = document.createElement('div');
+    pop.id = 'qword-quick-popover';
+    pop.setAttribute('role', 'menu');
+    pop.style.cssText = [
+      'position:fixed', 'top:104px', 'left:50%', 'transform:translateX(-50%)',
+      'z-index:2200', 'min-width:220px', 'max-width:320px',
+      'background:#ffffff', 'border:1px solid #d1d1d1', 'border-radius:8px',
+      'box-shadow:0 8px 28px rgba(0,0,0,0.16)', 'padding:6px',
+      'font-family:inherit', 'color:#242424'
+    ].join(';');
+
+    const hdr = document.createElement('div');
+    hdr.textContent = title;
+    hdr.style.cssText = 'font-size:12px;font-weight:600;color:#605e5c;padding:6px 10px 4px;border-bottom:1px solid #edebe9;margin-bottom:4px;';
+    pop.appendChild(hdr);
+
+    const close = () => {
+      pop.remove();
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onEsc, true);
+    };
+    const onOutside = (e) => { if (!pop.contains(e.target)) close(); };
+    const onEsc = (e) => { if (e.key === 'Escape') close(); };
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText = [
+        'display:flex', 'justify-content:space-between', 'align-items:center',
+        'width:100%', 'padding:7px 10px', 'border:none', 'background:transparent',
+        'border-radius:5px', 'cursor:pointer', 'font-size:13px', 'color:#242424',
+        'text-align:left'
+      ].join(';');
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#f3f2f1'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      btn.appendChild(lbl);
+      if (item.sub) {
+        const sub = document.createElement('span');
+        sub.textContent = item.sub;
+        sub.style.cssText = 'font-size:11px;color:#605e5c;margin-left:12px;';
+        btn.appendChild(sub);
+      }
+      btn.addEventListener('click', () => {
+        close();
+        onPick(item.value);
+      });
+      pop.appendChild(btn);
+    }
+
+    document.body.appendChild(pop);
+    setTimeout(() => {
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('keydown', onEsc, true);
+    }, 0);
+  }
+
+  async _afterDocMutation(toastText) {
+    await this.refreshPages();
+    this.renderCaret();
+    this.renderSelection();
+    this.syncEngineStats();
+    if (typeof this.syncRulerGeometry === 'function') {
+      this.syncRulerGeometry();
+    }
+    if (toastText && this.statusMsgEl) {
+      this.statusMsgEl.textContent = toastText;
+    }
+  }
+
+  async handleLineSpacing(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (mult) => {
+      const res = this.adapter.setLineSpacing(mult);
+      if (res && res.ok) {
+        await this._afterDocMutation(`已套用 ${mult} 倍行距`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `行距套用失敗：${res.error}`;
+      }
+    };
+    if (payload && Number.isFinite(Number(payload.mult))) {
+      await apply(Number(payload.mult));
+      return;
+    }
+    this._openChoicePopover('段落行距', [
+      { label: '單行間距', sub: '1.0', value: 1.0 },
+      { label: '預設間距', sub: '1.15', value: 1.15 },
+      { label: '1.5 倍行距', sub: '1.5', value: 1.5 },
+      { label: '雙倍行距', sub: '2.0', value: 2.0 },
+      { label: '2.5 倍行距', sub: '2.5', value: 2.5 },
+      { label: '3.0 倍行距', sub: '3.0', value: 3.0 },
+    ], apply);
+  }
+
+  async handleIndentStep(payload = {}) {
+    if (!this.adapter.engine) return;
+    const deltaCm = Number(payload?.deltaCm || 0);
+    const curLeftCm = Number(this.core.getState().indents?.left || 0);
+    const nextLeftCm = Math.max(0, Math.min(12, +(curLeftCm + deltaCm).toFixed(2)));
+    this.core.setIndent('left', nextLeftCm);
+    const pt = +(nextLeftCm * 28.3465).toFixed(2);
+    const res = this.adapter.setParagraphIndent({ indentLeftPt: pt });
+    if (res && res.ok) {
+      await this._afterDocMutation(`段落左縮排已設為 ${nextLeftCm} cm`);
+    } else if (res && res.error && this.statusMsgEl) {
+      this.statusMsgEl.textContent = `縮排未寫入：${res.error}`;
+    }
+  }
+
+  async handleInsertPageBreak() {
+    if (!this.adapter.engine) return;
+    const res = this.adapter.insertPageBreak();
+    if (res && res.ok) {
+      await this._afterDocMutation('已插入分頁符號');
+    } else if (res && res.error && this.statusMsgEl) {
+      this.statusMsgEl.textContent = `插入分頁符號失敗：${res.error}`;
+    }
+  }
+
+  async handleLayoutMargins(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (m) => {
+      const res = this.adapter.setSectionProperties({
+        margin_top_pt: m.top,
+        margin_bottom_pt: m.bottom,
+        margin_left_pt: m.left,
+        margin_right_pt: m.right,
+      });
+      if (res && res.ok) {
+        await this._afterDocMutation(`已套用「${m.name}」邊界`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `邊界設定失敗：${res.error}`;
+      }
+    };
+    if (payload && payload.margin_top_pt !== undefined) {
+      await apply({ name: '自訂', top: payload.margin_top_pt, bottom: payload.margin_bottom_pt, left: payload.margin_left_pt, right: payload.margin_right_pt });
+      return;
+    }
+    this._openChoicePopover('頁面邊界', [
+      { label: '標準', sub: '上下左右 2.54 cm', value: { name: '標準', top: 72, bottom: 72, left: 72, right: 72 } },
+      { label: '窄', sub: '上下左右 1.27 cm', value: { name: '窄', top: 36, bottom: 36, left: 36, right: 36 } },
+      { label: '適中', sub: '上下 2.54 / 左右 1.91 cm', value: { name: '適中', top: 72, bottom: 72, left: 54, right: 54 } },
+      { label: '寬', sub: '上下 2.54 / 左右 5.08 cm', value: { name: '寬', top: 72, bottom: 72, left: 144, right: 144 } },
+    ], apply);
+  }
+
+  async handleLayoutOrientation(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (orient) => {
+      const res = this.adapter.setSectionProperties({ orientation: orient });
+      if (res && res.ok) {
+        await this._afterDocMutation(`紙張方向已切換為${orient === 'Landscape' ? '橫向' : '直向'}`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `切換方向失敗：${res.error}`;
+      }
+    };
+    if (payload && (payload.orientation === 'Portrait' || payload.orientation === 'Landscape')) {
+      await apply(payload.orientation);
+      return;
+    }
+    this._openChoicePopover('紙張方向', [
+      { label: '直向', sub: 'Portrait', value: 'Portrait' },
+      { label: '橫向', sub: 'Landscape', value: 'Landscape' },
+    ], apply);
+  }
+
+  async handleLayoutSize(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (sz) => {
+      const res = this.adapter.setSectionProperties({
+        page_width_pt: sz.w,
+        page_height_pt: sz.h,
+      });
+      if (res && res.ok) {
+        await this._afterDocMutation(`紙張大小已套用為 ${sz.name}`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `紙張大小設定失敗：${res.error}`;
+      }
+    };
+    if (payload && payload.widthPt && payload.heightPt) {
+      await apply({ name: '自訂', w: payload.widthPt, h: payload.heightPt });
+      return;
+    }
+    this._openChoicePopover('紙張大小', [
+      { label: 'A4', sub: '21.0 × 29.7 cm', value: { name: 'A4', w: 595.28, h: 841.89 } },
+      { label: 'Letter (信紙)', sub: '21.59 × 27.94 cm', value: { name: 'Letter', w: 612, h: 792 } },
+      { label: 'Legal (法務)', sub: '21.59 × 35.56 cm', value: { name: 'Legal', w: 612, h: 1008 } },
+      { label: 'A3', sub: '29.7 × 42.0 cm', value: { name: 'A3', w: 841.89, h: 1190.55 } },
+      { label: 'A5', sub: '14.8 × 21.0 cm', value: { name: 'A5', w: 419.53, h: 595.28 } },
+    ], apply);
+  }
+
+  async handleLayoutColumns(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (num) => {
+      const res = this.adapter.setSectionProperties({ cols: { num, space_pt: 36 } });
+      if (res && res.ok) {
+        await this._afterDocMutation(`版面已設為 ${num} 欄`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `分欄設定失敗：${res.error}`;
+      }
+    };
+    if (payload && Number.isFinite(Number(payload.num))) {
+      await apply(Number(payload.num));
+      return;
+    }
+    this._openChoicePopover('分欄', [
+      { label: '單欄', sub: '1 欄', value: 1 },
+      { label: '雙欄', sub: '2 欄', value: 2 },
+      { label: '三欄', sub: '3 欄', value: 3 },
+    ], apply);
+  }
+
+  async handleLayoutBreaks(payload = {}) {
+    if (!this.adapter.engine) return;
+    const apply = async (kind) => {
+      const res = kind === 'Page'
+        ? this.adapter.insertPageBreak()
+        : this.adapter.insertSectionBreak(kind);
+      if (res && res.ok) {
+        const label = kind === 'Page' ? '分頁符號' : (kind === 'Continuous' ? '接續本頁分節符號' : '下一頁分節符號');
+        await this._afterDocMutation(`已插入${label}`);
+      } else if (res && res.error && this.statusMsgEl) {
+        this.statusMsgEl.textContent = `插入分隔符號失敗：${res.error}`;
+      }
+    };
+    if (payload && payload.kind) {
+      await apply(payload.kind);
+      return;
+    }
+    this._openChoicePopover('分隔設定', [
+      { label: '分頁符號', sub: 'Page Break', value: 'Page' },
+      { label: '分節符號（下一頁）', sub: 'NextPage', value: 'NextPage' },
+      { label: '分節符號（接續本頁）', sub: 'Continuous', value: 'Continuous' },
+    ], apply);
+  }
+
+  async handleInsertNote(payload = {}) {
+    if (!this.adapter.engine) return;
+    const kind = payload?.kind === 'Endnote' ? 'Endnote' : 'Footnote';
+    const label = kind === 'Endnote' ? '尾註' : '註腳';
+    const res = this.adapter.insertNote(kind, '');
+    if (res && res.ok) {
+      await this._afterDocMutation(`已於游標處插入${label}`);
+    } else if (res && res.error && this.statusMsgEl) {
+      this.statusMsgEl.textContent = `插入${label}失敗：${res.error}`;
+    }
+  }
+
+  handleSelectAll() {
+    if (!this.adapter.engine) return;
+    if (this.adapter.selectAll()) {
+      this.renderSelection();
+      this.renderCaret();
+      if (this.statusMsgEl) this.statusMsgEl.textContent = '已全選文件內容';
+    }
+  }
+
+  async handleClipboardCopy(isCut = false) {
+    if (!this.adapter.engine) return;
+    const text = this.adapter.getSelectedText();
+    if (!text) {
+      if (this.statusMsgEl) this.statusMsgEl.textContent = isCut ? '請先圈選文字再剪下' : '請先圈選文字再複製';
+      return;
+    }
+    this._internalClipboard = text;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch (_) {
+      // 無剪貼簿權限時改用內部暫存
+    }
+    if (isCut) {
+      const res = this.adapter._deleteSelectionIfExists();
+      if (res && res.replaced && !res.error) {
+        await this._afterDocMutation(`已剪下 ${Array.from(text).length} 個字元`);
+      }
+    } else if (this.statusMsgEl) {
+      this.statusMsgEl.textContent = `已複製 ${Array.from(text).length} 個字元`;
+    }
+  }
+
+  async handleClipboardPaste() {
+    if (!this.adapter.engine) return;
+    let text = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        text = await navigator.clipboard.readText();
+      }
+    } catch (_) {
+      // 退回內部剪貼簿
+    }
+    if (!text) text = this._internalClipboard || '';
+    if (!text) {
+      if (this.statusMsgEl) this.statusMsgEl.textContent = '剪貼簿無可貼上的文字';
+      return;
+    }
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].length > 0) {
+        const r = this.adapter.typeAt(this.adapter.caret.para, this.adapter.caret.cp, lines[i]);
+        if (!r || !r.ok) break;
+      }
+      if (i < lines.length - 1) {
+        const er = this.adapter.enter(this.adapter.caret.para, this.adapter.caret.cp);
+        if (!er || !er.ok) break;
+      }
+    }
+    await this._afterDocMutation('已貼上剪貼簿內容');
+  }
+
+  openWordCountDialog() {
+    if (!this.adapter.engine) return;
+    const existing = document.getElementById('qword-wordcount-dialog');
+    if (existing) existing.remove();
+    const wc = this.adapter.getWordCount ? this.adapter.getWordCount() : { words: 0, chars: 0 };
+    const pages = this.adapter.pageCount ? this.adapter.pageCount() : 0;
+    const paras = this.adapter.paragraphCount ? this.adapter.paragraphCount() : 0;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'qword-wordcount-dialog';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.32);z-index:2400;display:flex;align-items:center;justify-content:center;';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff;border-radius:10px;padding:18px 22px;min-width:280px;box-shadow:0 12px 36px rgba(0,0,0,0.2);color:#242424;';
+    card.innerHTML = [
+      '<div style="font-size:16px;font-weight:600;margin-bottom:12px;">字數統計</div>',
+      '<div style="display:grid;grid-template-columns:1fr auto;gap:8px 24px;font-size:13px;margin-bottom:16px;">',
+      `<span>頁數</span><strong>${pages}</strong>`,
+      `<span>段落數</span><strong>${paras}</strong>`,
+      `<span>字數</span><strong>${wc.words ?? 0}</strong>`,
+      `<span>字元數</span><strong>${wc.chars ?? 0}</strong>`,
+      '</div>',
+      '<div style="text-align:right;"><button type="button" id="qword-wc-close" style="padding:6px 16px;border-radius:6px;border:none;background:#185abd;color:#fff;cursor:pointer;font-size:13px;">關閉</button></div>'
+    ].join('');
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+    card.querySelector('#qword-wc-close').addEventListener('click', () => overlay.remove());
+    document.body.appendChild(overlay);
+  }
+
+  openFindReplaceBar(showReplace = false) {
+    if (!this.adapter.engine) return;
+    let bar = document.getElementById('qword-find-bar');
+    if (bar) bar.remove();
+
+    bar = document.createElement('div');
+    bar.id = 'qword-find-bar';
+    bar.style.cssText = [
+      'position:fixed', 'top:104px', 'right:24px', 'z-index:2300',
+      'background:#fff', 'border:1px solid #d1d1d1', 'border-radius:8px',
+      'box-shadow:0 8px 28px rgba(0,0,0,0.16)', 'padding:10px 12px',
+      'display:flex', 'flex-direction:column', 'gap:8px', 'min-width:300px',
+      'font-size:13px', 'color:#242424'
+    ].join(';');
+
+    const row1 = document.createElement('div');
+    row1.style.cssText = 'display:flex;gap:6px;align-items:center;';
+    const findInput = document.createElement('input');
+    findInput.type = 'text';
+    findInput.placeholder = '尋找文字…';
+    findInput.style.cssText = 'flex:1;padding:5px 8px;border:1px solid #c8c6c4;border-radius:5px;font-size:13px;';
+    const countSpan = document.createElement('span');
+    countSpan.style.cssText = 'font-size:11px;color:#605e5c;min-width:44px;text-align:center;';
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.textContent = '下一個';
+    nextBtn.style.cssText = 'padding:5px 9px;border:1px solid #c8c6c4;border-radius:5px;background:#f3f2f1;cursor:pointer;font-size:12px;';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.style.cssText = 'padding:4px 8px;border:none;background:transparent;cursor:pointer;font-size:16px;color:#605e5c;';
+    row1.append(findInput, countSpan, nextBtn, closeBtn);
+    bar.appendChild(row1);
+
+    let matches = [];
+    let matchIdx = -1;
+
+    const selectMatch = (idx) => {
+      if (!matches.length) {
+        countSpan.textContent = '0 / 0';
+        return;
+      }
+      matchIdx = ((idx % matches.length) + matches.length) % matches.length;
+      const m = matches[matchIdx];
+      this.adapter.selection = { start: { para: m.para, cp: m.start }, end: { para: m.para, cp: m.end } };
+      this.adapter.caret = { para: m.para, cp: m.end };
+      this.renderSelection();
+      this.renderCaret();
+      countSpan.textContent = `${matchIdx + 1} / ${matches.length}`;
+    };
+
+    const runFind = (advance = false) => {
+      const q = findInput.value;
+      matches = this.adapter.findMatches(q);
+      if (!matches.length) {
+        matchIdx = -1;
+        countSpan.textContent = q ? '0 / 0' : '';
+        return;
+      }
+      selectMatch(advance ? matchIdx + 1 : 0);
+    };
+
+    findInput.addEventListener('input', () => runFind(false));
+    findInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runFind(true); }
+      if (e.key === 'Escape') { bar.remove(); }
+    });
+    nextBtn.addEventListener('click', () => runFind(true));
+    closeBtn.addEventListener('click', () => bar.remove());
+
+    if (showReplace) {
+      const row2 = document.createElement('div');
+      row2.style.cssText = 'display:flex;gap:6px;align-items:center;';
+      const repInput = document.createElement('input');
+      repInput.type = 'text';
+      repInput.placeholder = '取代為…';
+      repInput.style.cssText = 'flex:1;padding:5px 8px;border:1px solid #c8c6c4;border-radius:5px;font-size:13px;';
+      const repOneBtn = document.createElement('button');
+      repOneBtn.type = 'button';
+      repOneBtn.textContent = '取代';
+      repOneBtn.style.cssText = 'padding:5px 9px;border:1px solid #185abd;border-radius:5px;background:#185abd;color:#fff;cursor:pointer;font-size:12px;';
+      const repAllBtn = document.createElement('button');
+      repAllBtn.type = 'button';
+      repAllBtn.textContent = '全部';
+      repAllBtn.style.cssText = 'padding:5px 9px;border:1px solid #c8c6c4;border-radius:5px;background:#f3f2f1;cursor:pointer;font-size:12px;';
+      row2.append(repInput, repOneBtn, repAllBtn);
+      bar.appendChild(row2);
+
+      repOneBtn.addEventListener('click', async () => {
+        if (!matches.length) runFind(false);
+        if (!matches.length || matchIdx < 0) return;
+        const m = matches[matchIdx];
+        const res = this.adapter.replaceRange(m.para, m.start, m.end, repInput.value);
+        if (res && res.ok) {
+          await this._afterDocMutation('已取代 1 處文字');
+          runFind(false);
+        }
+      });
+
+      repAllBtn.addEventListener('click', async () => {
+        const q = findInput.value;
+        if (!q) return;
+        const all = this.adapter.findMatches(q);
+        if (!all.length) return;
+        // 由後往前取代，確保索引不偏移
+        let replaced = 0;
+        for (let i = all.length - 1; i >= 0; i--) {
+          const m = all[i];
+          const r = this.adapter.replaceRange(m.para, m.start, m.end, repInput.value);
+          if (r && r.ok) replaced++;
+        }
+        await this._afterDocMutation(`已全部取代 ${replaced} 處文字`);
+        runFind(false);
+      });
+    }
+
+    document.body.appendChild(bar);
+    findInput.focus();
   }
 
   async handleType(payload = {}) {
@@ -2264,6 +2780,9 @@ export class QWordUI {
     // 同步標尺可見性
     if (this.rulerContainer) {
       this.rulerContainer.style.display = state.rulerVisible ? 'flex' : 'none';
+      if (state.rulerVisible && typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(() => this.syncRulerGeometry());
+      }
     }
     const vruler = document.querySelector('.qword-vruler');
     if (vruler) {
@@ -2307,6 +2826,40 @@ export class QWordUI {
     }
   }
 
+  /**
+   * 動態對齊水平標尺至實際渲染紙張與邊界（隨視窗縮放、捲動與頁面幾何同步）
+   */
+  syncRulerGeometry() {
+    if (!this.rulerTrack || !this.rulerBody) return;
+    const pageEl = (this.pageWrappers && this.pageWrappers[0])
+      || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
+    if (!pageEl) return;
+    const trackRect = this.rulerTrack.getBoundingClientRect();
+    const pageRect = pageEl.getBoundingClientRect();
+    if (trackRect.width <= 0 || pageRect.width <= 0) return;
+
+    let widthPt = 595.3;
+    let marginPt = 72; // 預設標準 1 英吋（2.54 cm）邊界
+    try {
+      if (this.adapter && this.adapter.engine) {
+        const dl = this.adapter.getPageDisplayList(0);
+        if (dl && dl.width_pt > 0) widthPt = dl.width_pt;
+        const cRect = this.adapter.caretRect(0, 0);
+        if (cRect && Number.isFinite(cRect.x_pt) && cRect.x_pt >= 18 && cRect.x_pt < widthPt / 3) {
+          marginPt = cRect.x_pt;
+        }
+      }
+    } catch {}
+
+    const pxPerPt = pageRect.width / widthPt;
+    const marginPx = marginPt * pxPerPt;
+    const bodyLeft = (pageRect.left - trackRect.left) + marginPx;
+    const bodyWidth = Math.max(80, pageRect.width - marginPx * 2);
+
+    this.rulerBody.style.left = `${Math.round(bodyLeft)}px`;
+    this.rulerBody.style.width = `${Math.round(bodyWidth)}px`;
+  }
+
   initRulerDrag() {
     const markers = document.querySelectorAll('.qword-ruler-marker');
     markers.forEach(marker => {
@@ -2337,7 +2890,9 @@ export class QWordUI {
 
           marker.style.left = `${ratio * 100}%`;
           if (this.guidelineEl) {
-            this.guidelineEl.style.left = `calc(96px + ${ratio * 100 * 0.76}%)`;
+            const ws = document.querySelector('.qword-workspace');
+            const wsLeft = ws ? ws.getBoundingClientRect().left : 0;
+            this.guidelineEl.style.left = `${Math.round(rect.left + ratio * rect.width - wsLeft)}px`;
           }
           this.core.setIndent(markerType, cm);
         };
@@ -2353,7 +2908,34 @@ export class QWordUI {
           if (this.guidelineEl) {
             this.guidelineEl.style.display = 'none';
           }
+          const labelMap = { firstLine: '首行縮排', hanging: '懸掛縮排', left: '左縮排', right: '右縮排' };
+          const nm = labelMap[markerType] || '縮排';
+          const cmNum = this.core.state.indents ? Number(this.core.state.indents[markerType] || 0) : 0;
+          const ptPerCm = 28.3465;
+          const indentArg = markerType === 'left'
+            ? { indentLeftPt: cmNum * ptPerCm }
+            : markerType === 'firstLine'
+              ? { firstLineIndentPt: cmNum * ptPerCm }
+              : markerType === 'hanging'
+                ? { firstLineIndentPt: -(cmNum * ptPerCm) }
+                : markerType === 'right'
+                  ? { indentRightPt: Math.max(0, (16 - cmNum) * ptPerCm) }
+                  : null;
           this.rulerDragState = null;
+          if (indentArg && this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
+            const res = this.adapter.setParagraphIndent(indentArg);
+            if (res && res.ok) {
+              this.renderDocument({ passive: true }).then(() => {
+                this.syncEngineStats();
+                this.syncRulerGeometry();
+              }).catch(() => {});
+              if (typeof this.showFormatHint === 'function') {
+                this.showFormatHint(`已套用${nm} ${cmNum.toFixed(1)} cm`);
+              }
+            } else if (typeof this.showFormatHint === 'function') {
+              this.showFormatHint(`${nm}套用失敗：${(res && res.error) || '請確認引擎 WASM 版本支援縮排欄位'}`);
+            }
+          }
         };
 
         marker.addEventListener('pointermove', onPointerMove);
@@ -2552,6 +3134,8 @@ if (typeof window !== 'undefined') {
     const params = new URLSearchParams(location.search);
     if (params.get('sample') === '1') {
       ui.loadDefaultSample();
+    } else if (params.get('blank') === '1') {
+      ui.loadBlankDocument();
     } else {
       const pendingToken = params.get('pending') || undefined;
       recentStore.takePending(pendingToken).then((rec) => {

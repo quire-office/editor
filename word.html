@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
-  <title>Quire 文書編輯器外殼原型（Ribbon 風格）</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/quire-mark.svg" />
+  <title>Quire 文件 — 編輯器</title>
+  <link rel="stylesheet" href="css/m365-shell.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -267,12 +269,56 @@
   </defs>
 </svg>
 
-<!-- 視窗骨架 (.qword-app) -->
+<!-- 視窗骨架 (.m365-shell > .qword-app) -->
+<div class="m365-shell">
+  <aside class="m365-rail" aria-label="Quire 應用程式切換">
+    <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁（文件庫）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>首頁</span>
+    </a>
+    <div class="m365-rail-divider" role="separator"></div>
+    <a class="m365-rail-item app-word active" href="./word.html?blank=1" aria-current="page" title="Quire 文件（Word / DOCX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>文件</span>
+    </a>
+    <a class="m365-rail-item app-excel" href="./sheet.html" title="Quire 試算表（Excel / XLSX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>試算表</span>
+    </a>
+    <a class="m365-rail-item app-ppt is-disabled" href="#ppt-soon" aria-disabled="true" tabindex="-1" title="Quire 簡報（PPTX，開發中）">
+      <span class="m365-rail-soon" aria-hidden="true"></span>
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>簡報</span>
+    </a>
+  </aside>
+  <div class="m365-main">
 <div class="qword-app" data-view-mode="print">
 
   <!-- 1. 快速存取工具列 (QAT) -->
   <header class="qword-qat" role="toolbar" aria-label="快速存取工具列">
     <div class="qword-qat-left">
+      <a class="qword-brand-link" href="./index.html" title="返回 Quire 首頁">
+        <svg viewBox="0 0 256 256" width="22" height="22" aria-hidden="true">
+          <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+          <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+        </svg>
+        <span class="qword-brand-name">Quire 文件</span>
+      </a>
+      <button type="button" class="qword-qat-btn" data-command="file:new-blank" data-requirement="live" aria-label="新建空白文件" title="新建空白文件">
+        <svg class="qword-icon" style="width:15px;height:15px;"><use href="#icon-blank-page"></use></svg>
+      </button>
       <button type="button" class="qword-qat-btn" data-command="file:open" data-requirement="live" aria-label="開啟 (Ctrl+O)" title="開啟 DOCX 文件">
         <svg class="qword-icon" style="width:16px;height:16px;"><use href="#icon-folder-open"></use></svg>
       </button>
@@ -333,7 +379,7 @@
         <div class="qword-group" data-group="clipboard">
           <div class="qword-group-body">
             <div class="qword-split-btn">
-              <button type="button" class="qword-btn qword-btn-large qword-split-main" data-command="clipboard:paste" data-requirement="pending:shell" aria-label="貼上 (Ctrl+V)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-large qword-split-main" data-command="clipboard:paste" data-requirement="live" aria-label="貼上 (Ctrl+V)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-paste"></use></svg>
                 <span class="qword-btn-label">貼上</span>
               </button>
@@ -342,11 +388,11 @@
               </button>
             </div>
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:cut" data-requirement="pending:shell" aria-label="剪下 (Ctrl+X)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:cut" data-requirement="live" aria-label="剪下 (Ctrl+X)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-cut"></use></svg>
                 <span>剪下</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:copy" data-requirement="pending:shell" aria-label="複製 (Ctrl+C)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="clipboard:copy" data-requirement="live" aria-label="複製 (Ctrl+C)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-copy"></use></svg>
                 <span>複製</span>
               </button>
@@ -506,10 +552,10 @@
                 </button>
                 <!-- 行距下拉 -->
                 <div class="qword-split-btn">
-                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-main" data-command="paragraph:line-spacing" data-requirement="pending:K29b" aria-label="行距與段落間距" title="需要引擎 K29a 支援（開發中）">
+                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-main" data-command="paragraph:line-spacing" data-requirement="live" aria-label="行距與段落間距" title="需要引擎 K29a 支援（開發中）">
                     <svg class="qword-icon"><use href="#icon-line-spacing"></use></svg>
                   </button>
-                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="pending:K29b" aria-label="行距清單" title="需要引擎 K29a 支援（開發中）">
+                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="live" aria-label="行距清單" title="需要引擎 K29a 支援（開發中）">
                     <svg class="qword-icon" style="width:8px;height:8px;"><use href="#icon-chevron-down"></use></svg>
                   </button>
                 </div>
@@ -604,15 +650,15 @@
         <div class="qword-group" data-group="editing">
           <div class="qword-group-body">
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:find" data-requirement="pending:shell" aria-label="尋找 (Ctrl+F)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:find" data-requirement="live" aria-label="尋找 (Ctrl+F)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-find"></use></svg>
                 <span>尋找</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:replace" data-requirement="pending:shell" aria-label="取代 (Ctrl+H)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:replace" data-requirement="live" aria-label="取代 (Ctrl+H)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-replace"></use></svg>
                 <span>取代</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="editing:select" data-requirement="pending:shell" aria-label="選取 (全選/物件)" title="需要引擎 K29a 支援（開發中）">
+              <button type="button" class="qword-btn qword-btn-small" data-command="editing:select" data-requirement="live" aria-label="選取 (全選/物件)" title="需要引擎 K29a 支援（開發中）">
                 <svg class="qword-icon"><use href="#icon-select"></use></svg>
                 <span>選取</span>
               </button>
@@ -637,7 +683,7 @@
               <svg class="qword-icon"><use href="#icon-blank-page"></use></svg>
               <span class="qword-btn-label">空白頁</span>
             </button>
-            <button type="button" class="qword-btn qword-btn-large" data-command="insert:page-break" data-requirement="pending:K29b" aria-label="分頁符號 (Ctrl+Enter)" title="需要引擎 K29b 支援（開發中）">
+            <button type="button" class="qword-btn qword-btn-large" data-command="insert:page-break" data-requirement="live" aria-label="分頁符號 (Ctrl+Enter)" title="需要引擎 K29b 支援（開發中）">
               <svg class="qword-icon"><use href="#icon-page-break"></use></svg>
               <span class="qword-btn-label">分頁符號</span>
             </button>
@@ -935,7 +981,7 @@
                 <svg class="qword-icon"><use href="#icon-textbox"></use></svg>
                 <span>文字方向</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-margins" data-requirement="pending:shell" aria-label="邊界" title="引擎已支援（M6.1 邊距寫回），外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-margins" data-requirement="live" aria-label="邊界" title="引擎已支援（M6.1 邊距寫回），外殼接線中">
                 <svg class="qword-icon"><use href="#icon-margins"></use></svg>
                 <span>邊界</span>
               </button>
@@ -949,11 +995,11 @@
                 <svg class="qword-icon"><use href="#icon-size"></use></svg>
                 <span>頁面大小</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-columns" data-requirement="pending:shell" aria-label="欄位" title="引擎已支援（M6.1 分欄），外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-columns" data-requirement="live" aria-label="欄位" title="引擎已支援（M6.1 分欄），外殼接線中">
                 <svg class="qword-icon"><use href="#icon-columns"></use></svg>
                 <span>欄位</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-breaks" data-requirement="pending:shell" aria-label="分隔符號" title="引擎已支援（M6.2 分節符／M1.5 斷點），外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="design:layout-breaks" data-requirement="live" aria-label="分隔符號" title="引擎已支援（M6.2 分節符／M1.5 斷點），外殼接線中">
                 <svg class="qword-icon"><use href="#icon-page-break"></use></svg>
                 <span>分隔符號</span>
               </button>
@@ -970,11 +1016,11 @@
         <!-- 頁面設定群組 -->
         <div class="qword-group" data-group="page_setup">
           <div class="qword-group-body">
-            <button type="button" class="qword-btn qword-btn-large" data-command="layout:margins" data-requirement="pending:shell" aria-label="邊界" title="引擎已支援（M6.1 邊距寫回），外殼接線中">
+            <button type="button" class="qword-btn qword-btn-large" data-command="layout:margins" data-requirement="live" aria-label="邊界" title="引擎已支援（M6.1 邊距寫回），外殼接線中">
               <svg class="qword-icon"><use href="#icon-margins"></use></svg>
               <span class="qword-btn-label">邊界</span>
             </button>
-            <button type="button" class="qword-btn qword-btn-large" data-command="layout:orientation" data-requirement="pending:shell" aria-label="方向 (直向/橫向)" title="引擎已支援（M6.1 紙張方向，pgSz 長短邊互換），外殼接線中">
+            <button type="button" class="qword-btn qword-btn-large" data-command="layout:orientation" data-requirement="live" aria-label="方向 (直向/橫向)" title="引擎已支援（M6.1 紙張方向，pgSz 長短邊互換），外殼接線中">
               <svg class="qword-icon"><use href="#icon-orientation"></use></svg>
               <span class="qword-btn-label">方向</span>
             </button>
@@ -982,12 +1028,12 @@
               <svg class="qword-icon"><use href="#icon-size"></use></svg>
               <span class="qword-btn-label">大小</span>
             </button>
-            <button type="button" class="qword-btn qword-btn-large" data-command="layout:columns" data-requirement="pending:shell" aria-label="欄 (單欄/多欄)" title="引擎已支援（M6.1 分欄），外殼接線中">
+            <button type="button" class="qword-btn qword-btn-large" data-command="layout:columns" data-requirement="live" aria-label="欄 (單欄/多欄)" title="引擎已支援（M6.1 分欄），外殼接線中">
               <svg class="qword-icon"><use href="#icon-columns"></use></svg>
               <span class="qword-btn-label">欄</span>
             </button>
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="layout:breaks" data-requirement="pending:shell" aria-label="分隔符號" title="引擎已支援（M6.2 分節符／M1.5 斷點），外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="layout:breaks" data-requirement="live" aria-label="分隔符號" title="引擎已支援（M6.2 分節符／M1.5 斷點），外殼接線中">
                 <svg class="qword-icon"><use href="#icon-page-break"></use></svg>
                 <span>分隔符號</span>
               </button>
@@ -1086,12 +1132,12 @@
         <!-- 註腳群組 -->
         <div class="qword-group" data-group="footnotes">
           <div class="qword-group-body">
-            <button type="button" class="qword-btn qword-btn-large" data-command="references:insert-footnote" data-requirement="pending:shell" aria-label="插入註腳 (Alt+Ctrl+F)" title="插入註腳（引擎已支援，M6.4 InsertNote）：插入點選取與註腳面板屬外殼接線中">
+            <button type="button" class="qword-btn qword-btn-large" data-command="references:insert-footnote" data-requirement="live" aria-label="插入註腳 (Alt+Ctrl+F)" title="插入註腳（引擎已支援，M6.4 InsertNote）：插入點選取與註腳面板屬外殼接線中">
               <svg class="qword-icon"><use href="#icon-footnotes"></use></svg>
               <span class="qword-btn-label">插入註腳</span>
             </button>
             <div class="qword-btn-column">
-              <button type="button" class="qword-btn qword-btn-small" data-command="references:insert-endnote" data-requirement="pending:shell" aria-label="插入章節附註 (Alt+Ctrl+D)" title="插入尾註（引擎已支援，M6.4 InsertNote）：插入點選取與尾註面板屬外殼接線中">
+              <button type="button" class="qword-btn qword-btn-small" data-command="references:insert-endnote" data-requirement="live" aria-label="插入章節附註 (Alt+Ctrl+D)" title="插入尾註（引擎已支援，M6.4 InsertNote）：插入點選取與尾註面板屬外殼接線中">
                 <svg class="qword-icon"><use href="#icon-footnotes"></use></svg>
                 <span>插入附註</span>
               </button>
@@ -1211,7 +1257,7 @@
                 <svg class="qword-icon"><use href="#icon-spellcheck"></use></svg>
                 <span>同義字</span>
               </button>
-              <button type="button" class="qword-btn qword-btn-small" data-command="review:word-count" data-requirement="pending:shell" aria-label="字數統計" title="引擎已提供段落與文字資料（paragraph_count／paragraph_text），字數統計面板屬外殼">
+              <button type="button" class="qword-btn qword-btn-small" data-command="review:word-count" data-requirement="live" aria-label="字數統計" title="引擎已提供段落與文字資料（paragraph_count／paragraph_text），字數統計面板屬外殼">
                 <svg class="qword-icon"><use href="#icon-spellcheck"></use></svg>
                 <span>字數統計</span>
               </button>
@@ -1838,6 +1884,8 @@
 </div>
 
 <!-- 邏輯層與 UI 綁定載入 -->
+  </div>
+</div>
 <script type="module" src="js/qword-ui.js"></script>
 
 </body>

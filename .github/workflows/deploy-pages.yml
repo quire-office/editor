@@ -51,13 +51,14 @@ jobs:
           # C4：index.html=文件庫起始頁（Google Docs 式入口），word.html=Word 工作區
           cp index.html word.html sheet.html dist/
           cp -r css/. dist/css/
+          cp icons/quire-mark.svg dist/icons/quire-mark.svg
           cp -r js/. dist/js/
           cp icons/LICENSE.txt dist/icons/LICENSE.txt
           cp vendor/renderer.js dist/vendor/renderer.js
           cp vendor/pkg/quire_web.js vendor/pkg/quire_web_bg.wasm dist/vendor/pkg/
           printf 'editor.quireoffice.dev\n' > dist/CNAME
           # 部署面完整性：缺任一執行時檔即紅燈，絕不部署半成品
-          for f in index.html word.html sheet.html css/style.css css/sheet.css js/home.js \
+          for f in index.html word.html sheet.html css/m365-shell.css css/style.css css/sheet.css icons/quire-mark.svg js/home.js \
                    js/qword-ui.js js/qword-core.js js/qsheet-formula.js js/qsheet-xlsx.js \
                    js/qsheet-core.js js/qsheet-ui.js js/engine-adapter.js js/recent-store.js \
                    icons/LICENSE.txt vendor/renderer.js \

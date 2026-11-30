@@ -647,6 +647,78 @@ export class QWordCore {
       handled = true;
       req = 'live';
       this._notify('paragraph:align', { alignment: 'both', ...payload });
+    } else if (cmdId === 'paragraph:line-spacing' || cmdId === 'paragraph:line-spacing-menu') {
+      handled = true;
+      req = 'live';
+      this._notify('paragraph:line-spacing', payload);
+    } else if (cmdId === 'paragraph:increase-indent') {
+      handled = true;
+      req = 'live';
+      this._notify('paragraph:indent-step', { deltaCm: 1.27, ...payload });
+    } else if (cmdId === 'paragraph:decrease-indent') {
+      handled = true;
+      req = 'live';
+      this._notify('paragraph:indent-step', { deltaCm: -1.27, ...payload });
+    } else if (cmdId === 'insert:page-break') {
+      handled = true;
+      req = 'live';
+      this._notify('insert:page-break', payload);
+    } else if (cmdId === 'layout:margins' || cmdId === 'design:layout-margins') {
+      handled = true;
+      req = 'live';
+      this._notify('layout:margins', payload);
+    } else if (cmdId === 'layout:orientation') {
+      handled = true;
+      req = 'live';
+      this._notify('layout:orientation', payload);
+    } else if (cmdId === 'layout:size' || cmdId === 'design:layout-size') {
+      handled = true;
+      req = 'live';
+      this._notify('layout:size', payload);
+    } else if (cmdId === 'layout:columns' || cmdId === 'design:layout-columns') {
+      handled = true;
+      req = 'live';
+      this._notify('layout:columns', payload);
+    } else if (cmdId === 'layout:breaks' || cmdId === 'design:layout-breaks') {
+      handled = true;
+      req = 'live';
+      this._notify('layout:breaks', payload);
+    } else if (cmdId === 'references:insert-footnote') {
+      handled = true;
+      req = 'live';
+      this._notify('references:insert-note', { kind: 'Footnote', ...payload });
+    } else if (cmdId === 'references:insert-endnote') {
+      handled = true;
+      req = 'live';
+      this._notify('references:insert-note', { kind: 'Endnote', ...payload });
+    } else if (cmdId === 'review:word-count') {
+      handled = true;
+      req = 'live';
+      this._notify('status:word-count', payload);
+    } else if (cmdId === 'editing:select') {
+      handled = true;
+      req = 'live';
+      this._notify('editing:select-all', payload);
+    } else if (cmdId === 'editing:find') {
+      handled = true;
+      req = 'live';
+      this._notify('editing:find', { replace: false, ...payload });
+    } else if (cmdId === 'editing:replace') {
+      handled = true;
+      req = 'live';
+      this._notify('editing:find', { replace: true, ...payload });
+    } else if (cmdId === 'clipboard:copy') {
+      handled = true;
+      req = 'live';
+      this._notify('clipboard:copy', payload);
+    } else if (cmdId === 'clipboard:cut') {
+      handled = true;
+      req = requirement && requirement.startsWith('pending:') ? requirement : 'live';
+      this._notify('clipboard:cut', payload);
+    } else if (cmdId === 'clipboard:paste') {
+      handled = true;
+      req = 'live';
+      this._notify('clipboard:paste', payload);
     } else if (cmdId === 'style:normal') {
       handled = true;
       req = 'live';
