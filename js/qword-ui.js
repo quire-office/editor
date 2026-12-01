@@ -3405,7 +3405,11 @@ if (typeof window !== 'undefined') {
     } else {
       const pendingToken = params.get('pending') || undefined;
       recentStore.takePending(pendingToken).then((rec) => {
-        if (rec && rec.bytes) ui.loadFile(rec.bytes, rec.name || 'document.docx');
+        if (rec && rec.bytes) {
+          ui.loadFile(rec.bytes, rec.name || 'document.docx');
+        } else if (!pendingToken) {
+          ui.loadBlankDocument();
+        }
       }).catch((err) => {
         console.warn('[QWordUI] 讀取 pending 文件失敗:', err);
       });
