@@ -1024,6 +1024,16 @@ export class EngineAdapter {
   }
 
   /**
+   * 目前段落頁面板規格（page_w_pt／page_h_pt／margin_*_pt…）。
+   * 尺標幾何、圖片鉗位等所有「真實邊界」讀取都必須經此單一來源，
+   * 不得憑空假造 state.margins 之類的虛構鍵（讀不到會靜默退回預設值）。
+   */
+  getPaper() {
+    if (!this.engine) return null;
+    return safeEngineJson(this.engine.paper_json(), 'paper_json');
+  }
+
+  /**
    * 總頁數
    */
   pageCount() {

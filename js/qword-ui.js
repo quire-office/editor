@@ -3103,17 +3103,28 @@ export class QWordUI {
     if (trackRect.width <= 0 || pageRect.width <= 0) return;
 
     let widthPt = 595.3;
-    const marginMap = { normal: 72, narrow: 36, moderate: 54, wide: 108 };
-    const marginPreset = this.core?.state?.margins || 'normal';
-    const marginPt = marginMap[marginPreset] || 72;
+    let marginPt = 72;
     try {
       if (this.adapter && this.adapter.engine) {
-        const dl = this.adapter.getPageDisplayList(0);
-        if (dl && dl.width_pt > 0) widthPt = dl.width_pt;
+        // 真實來源：引擎段落紙面（paper_json）。舊實作讀 this.core.state.margins
+        // ——該鍵不存在，永遠退回 normal 72pt，切換邊界時尺標不跟著動（假修復）。
+        const paper = typeof this.adapter.getPaper === 'function' ? this.adapter.getPaper() : null;
+        if (paper && Number.isFinite(paper.page_w_pt) && paper.page_w_pt > 0) {
+          widthPt = paper.page_w_pt;
+          const ml = Number.isFinite(paper.margin_left_pt) ? paper.margin_left_pt : 72;
+          const mr = Number.isFinite(paper.margin_right_pt) ? paper.margin_right_pt : 72;
+          // 左右邊界可不相等（「寬」預設左右 144pt）：幾何以左邊界定位、寬度扣兩側。
+          this._rulerMarginRightPt = mr;
+          marginPt = ml;
+        } else {
+          const dl = this.adapter.getPageDisplayList(0);
+          if (dl && dl.width_pt > 0) widthPt = dl.width_pt;
+        }
       }
     } catch {}
 
-    this._rulerContentWidthPt = Math.max(144, widthPt - marginPt * 2);
+    const mr = this._rulerMarginRightPt !== undefined ? this._rulerMarginRightPt : marginPt;
+    this._rulerContentWidthPt = Math.max(144, widthPt - marginPt - mr);
     this._rulerTotalCm = Math.max(6, Math.round(this._rulerContentWidthPt / 28.3465));
     if (this._renderedRulerCm !== this._rulerTotalCm) {
       this.renderRulerTicks(this._rulerTotalCm);
@@ -3122,7 +3133,7 @@ export class QWordUI {
     const pxPerPt = pageRect.width / widthPt;
     const marginPx = marginPt * pxPerPt;
     const bodyLeft = (pageRect.left - trackRect.left) + marginPx;
-    const bodyWidth = Math.max(80, pageRect.width - marginPx * 2);
+    const bodyWidth = Math.max(80, pageRect.width - marginPx - mr * pxPerPt);
 
     this.rulerBody.style.left = `${Math.round(bodyLeft)}px`;
     this.rulerBody.style.width = `${Math.round(bodyWidth)}px`;
