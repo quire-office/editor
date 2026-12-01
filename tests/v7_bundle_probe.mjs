@@ -184,15 +184,41 @@ try {
     await evalIn(`[...document.querySelectorAll('div')].filter(e=>/ctx|context/i.test(e.className||e.id||'')).forEach(e=>e.remove());`);
   }
 
-  // 燈6：大字級游標高度（游標元素與所測行高對齊；此燈記錄實測值供人工復核）
-  const caretH = await evalIn(`(() => {
-    const cands = [...document.querySelectorAll('.qword-caret')].filter(e => e.getBoundingClientRect().height > 0);
-    if (!cands.length) return { err: 'no caret el' };
-    const r = cands[0].getBoundingClientRect();
-    return { h: Math.round(r.height) };
+  // 燈6：大字級游標高度（README 宣稱「24pt 游標高 46px」的回歸鎖）。
+  // 把第 3 段前 40 字設 24pt → 真實點擊落在該行墨帶 → 游標元素高度必須是
+  // font-box 包絡（>純字身高 32px），而不是退回 12pt 的字身高。
+  const bigSet = await evalIn(`(() => {
+    const a = window.QWordEngine;
+    const r = a.formatTextRange({ target: 'Body', start: { para: 3, cp: 0 }, end: { para: 3, cp: 40 } }, { size_pt: 24 });
+    const ok = !!(r && r.ok);
+    if (window.QWordShell.render) window.QWordShell.render(); // 探針面：直寫狀態需手動重繪
+    return ok;
   })()`);
-  if (caretH && Number.isFinite(caretH.h)) pass('L6 caret height', JSON.stringify(caretH));
-  else fail('L6 caret height', JSON.stringify(caretH));
+  await new Promise(r => setTimeout(r, 800));
+  const run24 = await evalIn(`(() => {
+    const dl = window.QWordEngine.getPageDisplayList(0);
+    const t = (dl.items || []).filter(i => i.Text && Math.abs((i.Text.size_pt || 0) - 24) < 0.01);
+    if (!t.length) return { none: true };
+    const canvas = document.querySelector('.qword-page-canvas');
+    const rect = canvas.getBoundingClientRect();
+    const scale = rect.width / dl.width_pt;
+    const it = t[0].Text;
+    return { clientX: rect.left + (it.x + 8) * scale, clientY: rect.top + (it.y + 6) * scale, scale };
+  })()`);
+  if (!bigSet || run24.none) fail('L6 caret height 24pt', `apply=${bigSet} run=${JSON.stringify(run24)}`);
+  else {
+    await mouse('mousePressed', run24.clientX, run24.clientY, 1); await mouse('mouseReleased', run24.clientX, run24.clientY, 1);
+    await new Promise(r => setTimeout(r, 600));
+    const caretH = await evalIn(`(() => {
+      const els = [...document.querySelectorAll('.qword-caret')].filter(e => getComputedStyle(e).display !== 'none');
+      if (!els.length) return { err: 'no visible caret' };
+      return { h: Math.round(els[0].getBoundingClientRect().height * 10) / 10 };
+    })()`);
+    // 24pt 純字身高 = 24×scale（≈32px）；游標若只吃預設 12pt 會得到 ~16px。
+    const minOk = 24 * run24.scale;
+    if (caretH && caretH.h >= minOk) pass('L6 caret height 24pt', `游標 ${caretH.h}px ≥ 字身高 ${minOk.toFixed(1)}px（宣稱 46px）`);
+    else fail('L6 caret height 24pt', `游標 ${JSON.stringify(caretH)} < 字身高 ${minOk.toFixed(1)}px`);
+  }
 
   // ============ Sheets（sheet.html）============
   await goto(`${BASE}/sheet.html`);
