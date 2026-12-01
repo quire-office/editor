@@ -62,7 +62,89 @@ const btnSample = document.getElementById('btn-sample');
 const btnSheetNew = document.getElementById('btn-sheet-new');
 const btnSheetSample = document.getElementById('btn-sheet-sample');
 const btnPptNew = document.getElementById('btn-ppt-new');
+const btnPptSample = document.getElementById('btn-ppt-sample');
+const hubGreeting = document.getElementById('hub-greeting');
+const btnOpenTitle = document.getElementById('btn-open-title');
+const btnOpenDesc = document.getElementById('btn-open-desc');
+const recentTitleEl = document.getElementById('recent-title');
+const railTabs = [...document.querySelectorAll('[data-hub-tab]')];
+const appTiles = [...document.querySelectorAll('[data-app-tile]')];
+const appSamples = [...document.querySelectorAll('[data-app-sample]')];
 const pick = document.getElementById('pick');
+
+const HUB_TAB_CONFIG = {
+  all: {
+    greeting: '開始使用 Quire',
+    openTitle: '開啟本機檔案',
+    openDesc: '支援 DOCX／DOC／ODT／RTF／TXT／MD／HTML、XLSX／ODS／CSV／TSV／JSON 與 PPTX，自動進入對應工作區。',
+    recentTitle: '最近使用的檔案（全部）',
+    accept: '.docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm,.xlsx,.ods,.csv,.tsv,.json,.xls,.pptx',
+    empty: '還沒有開過或新建的檔案。從上方「空白檔案」或「開啟本機檔案」開始。',
+  },
+  word: {
+    greeting: 'Quire 文件',
+    openTitle: '快速開啟文件',
+    openDesc: '從本機開啟 .docx／.doc／.odt／.rtf／.txt／.md／.html 文件進行排版與編輯。',
+    recentTitle: '最近使用的文件',
+    accept: '.docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm',
+    empty: '尚無最近使用的文件。點擊上方「空白文件」或「快速開啟文件」開始。',
+  },
+  sheet: {
+    greeting: 'Quire 試算表',
+    openTitle: '快速開啟試算表',
+    openDesc: '從本機開啟 .xlsx／.ods／.csv／.tsv／.json 活頁簿進行公式與資料編輯。',
+    recentTitle: '最近使用的試算表',
+    accept: '.xlsx,.ods,.csv,.tsv,.json,.xls',
+    empty: '尚無最近使用的試算表。點擊上方「空白試算表」或「快速開啟試算表」開始。',
+  },
+  slides: {
+    greeting: 'Quire 簡報',
+    openTitle: '快速開啟簡報',
+    openDesc: '從本機開啟 .pptx 簡報進行投影片編輯、全螢幕放映與多格式匯出。',
+    recentTitle: '最近使用的簡報',
+    accept: '.pptx',
+    empty: '尚無最近使用的簡報。點擊上方「空白簡報」或「快速開啟簡報」開始。',
+  },
+};
+
+let activeHubTab = 'all';
+
+function appKindFor(name = '') {
+  const norm = normalizeFileName(name || '');
+  if (SLIDE_EXT_RE.test(norm)) return 'slides';
+  if (SHEET_EXT_RE.test(norm)) return 'sheet';
+  return 'word';
+}
+
+function setHubTab(tab, updateUrl = true) {
+  const next = HUB_TAB_CONFIG[tab] ? tab : 'all';
+  activeHubTab = next;
+  const cfg = HUB_TAB_CONFIG[next];
+  for (const el of railTabs) {
+    const isAct = el.dataset.hubTab === next;
+    el.classList.toggle('active', isAct);
+    if (isAct) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  for (const el of appTiles) {
+    el.hidden = next !== 'all' && el.dataset.appTile !== next;
+  }
+  for (const el of appSamples) {
+    el.hidden = next !== 'all' && el.dataset.appSample !== next;
+  }
+  if (hubGreeting) hubGreeting.textContent = cfg.greeting;
+  if (btnOpenTitle) btnOpenTitle.textContent = cfg.openTitle;
+  if (btnOpenDesc) btnOpenDesc.textContent = cfg.openDesc;
+  if (recentTitleEl) recentTitleEl.textContent = cfg.recentTitle;
+  if (pick) pick.accept = cfg.accept;
+  if (updateUrl && typeof history !== 'undefined' && history.replaceState) {
+    const u = new URL(location.href);
+    if (next === 'all') u.searchParams.delete('app');
+    else u.searchParams.set('app', next);
+    history.replaceState(null, '', u.pathname + u.search);
+  }
+  render();
+}
 const drop = document.getElementById('drop');
 const errorBanner = document.getElementById('home-error');
 
@@ -130,8 +212,6 @@ function setEmptyMessage(text) {
 }
 
 function createDocIcon(name = '') {
-  // M3：與 targetPage() 同源——先經 normalizeFileName 剝除行動端零寬／BOM 尾碼，
-  // 再依 SLIDE_EXT_RE（橘紅）／SHEET_EXT_RE（綠）／其餘文件（藍）三色分流。
   const norm = normalizeFileName(name || '');
   const isSlide = SLIDE_EXT_RE.test(norm);
   const isSheet = SHEET_EXT_RE.test(norm);
@@ -199,14 +279,19 @@ async function render() {
   }
 
   btnClear.hidden = items.length === 0;
-  if (items.length === 0) {
-    setEmptyMessage('還沒有開過的檔案。從上方「開啟檔案」或拖放開始。');
+  const cfg = HUB_TAB_CONFIG[activeHubTab] || HUB_TAB_CONFIG.all;
+  const tabFiltered = activeHubTab === 'all'
+    ? items
+    : items.filter((it) => appKindFor(it.name) === activeHubTab);
+
+  if (tabFiltered.length === 0) {
+    setEmptyMessage(cfg.empty);
     return;
   }
 
   const frag = document.createDocumentFragment();
   const q = (searchInput?.value || '').trim().toLowerCase();
-  const visible = q ? items.filter((it) => (it.name || '').toLowerCase().includes(q)) : items;
+  const visible = q ? tabFiltered.filter((it) => (it.name || '').toLowerCase().includes(q)) : tabFiltered;
   if (visible.length === 0) {
     setEmptyMessage('找不到符合搜尋關鍵字的最近檔案。');
     return;
@@ -305,6 +390,17 @@ if (btnPptNew) {
     location.href = './slides.html';
   });
 }
+if (btnPptSample) {
+  btnPptSample.addEventListener('click', () => {
+    location.href = './slides.html?sample=1';
+  });
+}
+for (const el of railTabs) {
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    setHubTab(el.dataset.hubTab || 'all', true);
+  });
+}
 
 pick.addEventListener('change', async () => {
   const f = pick.files && pick.files[0];
@@ -343,4 +439,5 @@ drop.addEventListener('drop', async (e) => {
 });
 
 bootGuard();
-render();
+const initApp = new URLSearchParams(location.search).get('app');
+setHubTab(initApp && HUB_TAB_CONFIG[initApp] ? initApp : 'all', false);

@@ -314,7 +314,7 @@
 <div class="m365-shell m365-scroll-page">
   <!-- 左側應用側邊欄（手機自動轉底部導覽列） -->
   <aside class="m365-rail" aria-label="Quire 應用程式切換">
-    <a class="m365-rail-item app-home active" href="./index.html" aria-current="page" title="Quire 首頁（文件庫）">
+    <a class="m365-rail-item app-home active" href="./index.html" data-hub-tab="all" aria-current="page" title="Quire 首頁（全部最近檔案）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -322,21 +322,21 @@
       <span>首頁</span>
     </a>
     <div class="m365-rail-divider" role="separator"></div>
-    <a class="m365-rail-item app-word" href="./word.html?blank=1" title="Quire 文件（Word / DOCX）">
+    <a class="m365-rail-item app-word" href="./word.html?blank=1" data-hub-tab="word" title="Quire 文件（快速開啟與空白文件）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
       </svg>
       <span>文件</span>
     </a>
-    <a class="m365-rail-item app-excel" href="./sheet.html" title="Quire 試算表（Excel / XLSX）">
+    <a class="m365-rail-item app-excel" href="./sheet.html" data-hub-tab="sheet" title="Quire 試算表（快速開啟與空白活頁簿）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
       </svg>
       <span>試算表</span>
     </a>
-    <a class="m365-rail-item app-ppt" href="./slides.html" title="Quire 簡報（PPTX）">
+    <a class="m365-rail-item app-ppt" href="./slides.html" data-hub-tab="slides" title="Quire 簡報（快速開啟與空白簡報）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -368,10 +368,10 @@
     </header>
 
     <main class="hub-content">
-      <h1 class="hub-greeting">開始使用 Quire</h1>
+      <h1 class="hub-greeting" id="hub-greeting">開始使用 Quire</h1>
 
       <div class="create-grid">
-        <button class="tile" id="btn-word-blank">
+        <button class="tile" id="btn-word-blank" data-app-tile="word">
           <div class="tile-top">
             <div class="tile-icon-box word">
               <svg viewBox="0 0 256 256" aria-hidden="true">
@@ -385,7 +385,7 @@
           <div class="d">建立全新 A4 空白文件，直接於瀏覽器排版與編輯。</div>
         </button>
 
-        <button class="tile" id="btn-sheet-new">
+        <button class="tile" id="btn-sheet-new" data-app-tile="sheet">
           <div class="tile-top">
             <div class="tile-icon-box excel">
               <svg viewBox="0 0 256 256" aria-hidden="true">
@@ -399,7 +399,7 @@
           <div class="d">建立空白活頁簿，支援公式即時求值與 .xlsx／.csv 匯出。</div>
         </button>
 
-        <button class="tile" id="btn-ppt-new" title="開啟空白簡報（支援 .pptx 匯入與多格式另存新檔）">
+        <button class="tile" id="btn-ppt-new" data-app-tile="slides" title="開啟空白簡報（支援 .pptx 匯入與多格式另存新檔）">
           <div class="tile-top">
             <div class="tile-icon-box ppt">
               <svg viewBox="0 0 256 256" aria-hidden="true">
@@ -421,13 +421,13 @@
               </svg>
             </div>
           </div>
-          <div class="t">開啟本機檔案</div>
-          <div class="d">支援 DOCX／DOC／ODT／RTF／TXT／MD／HTML 與 XLSX／ODS／CSV／TSV／JSON，自動進入對應工作區（舊版二進位 .xls 不支援，請另存 .xlsx／.ods／.csv）。</div>
+          <div class="t" id="btn-open-title">開啟本機檔案</div>
+          <div class="d" id="btn-open-desc">支援 DOCX／DOC／ODT／RTF／TXT／MD／HTML、XLSX／ODS／CSV／TSV／JSON 與 PPTX，自動進入對應工作區。</div>
         </button>
       </div>
 
       <div class="sample-strip">
-        <button class="sample-btn" id="btn-sample">
+        <button class="sample-btn" id="btn-sample" data-app-sample="word">
           <svg viewBox="0 0 256 256" aria-hidden="true">
             <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
             <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -437,7 +437,7 @@
             <div class="sd">內建含表格樣本，立即測試排版與編輯功能</div>
           </div>
         </button>
-        <button class="sample-btn" id="btn-sheet-sample">
+        <button class="sample-btn" id="btn-sheet-sample" data-app-sample="sheet">
           <svg viewBox="0 0 256 256" aria-hidden="true">
             <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
             <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -445,6 +445,16 @@
           <div>
             <div class="st">體驗示範試算表（Excel）</div>
             <div class="sd">雙工作表 Q4 預算範本，內含跨表 SUMIF 與 INDEX/MATCH</div>
+          </div>
+        </button>
+        <button class="sample-btn" id="btn-ppt-sample" data-app-sample="slides">
+          <svg viewBox="0 0 256 256" aria-hidden="true">
+            <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+            <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+          </svg>
+          <div>
+            <div class="st">體驗示範簡報（PowerPoint）</div>
+            <div class="sd">16:9 簡報範本，內含封面與重點投影片，支援全螢幕放映</div>
           </div>
         </button>
       </div>

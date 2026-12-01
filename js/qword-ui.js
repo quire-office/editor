@@ -1187,6 +1187,9 @@ export class QWordUI {
     const ok = await this.loadFile(bytes, '未命名文件.docx');
     // H8：loadFile 失敗時不得觸碰既有文件之游標、選區與狀態列
     if (!ok || !this.adapter.engine) return;
+    if (recentStore && typeof recentStore.recordOpen === 'function') {
+      recentStore.recordOpen('未命名文件.docx', bytes).catch(() => {});
+    }
     this.adapter.caret = { para: 0, cp: 0 };
     this.adapter.selection = null;
     // 維持行動端 { passive: true } 守衛（U6 契約），避免載入即強彈虛擬鍵盤
