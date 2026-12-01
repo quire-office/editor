@@ -1661,8 +1661,9 @@
 
   <!-- 4. 文件編輯區 (Workspace) -->
   <main class="qword-workspace">
-    <!-- 垂直標尺佔位條 -->
-    <div class="qword-vruler" aria-hidden="true">
+    <!-- 垂直標尺（v7 起內含可拖曳的上下頁邊界桿，故不再 aria-hidden：
+         掛著 true 會讓螢幕閱讀器整塊跳過實際可用的控制項） -->
+    <div class="qword-vruler" role="group" aria-label="垂直尺標與頁邊界">
       <div class="qword-vruler-body"></div>
     </div>
 

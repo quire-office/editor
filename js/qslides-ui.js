@@ -781,8 +781,14 @@ window.QSlidesShell = {
 
 // Bootstrap: ?pending=<token> > ?sample=1 > 空白簡報（失敗必補 renderAll，不留空畫布）
 
+// M1 修復：右鍵選單的 off/esc 監聽必須在關閉時**成對移除**（原本 off/esc 只在
+// 自己觸發時移除自己、另一條留著；而點選單項目或程式呼叫關閉時兩條全洩漏）。
+// 用一個模組層回呼集中收尾，所有關閉路徑（含 closeFloatingMenus 語義）都走它。
+let _ctxCleanup = null;
+
 function closeSlidesContextMenu() {
   document.getElementById('qp-ctx-wrap')?.remove();
+  if (_ctxCleanup) { const fn = _ctxCleanup; _ctxCleanup = null; fn(); }
 }
 
 function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
@@ -879,7 +885,18 @@ function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'qp-ctx-item';
-    b.innerHTML = `<span>${it.label}</span>${it.sc ? `<span style="font-size:11px;color:#797775;">${it.sc}</span>` : ''}`;
+    b.setAttribute('role', 'menuitem');
+    // M5：標籤與快捷鍵是模組內靜態常數，但 innerHTML 是 XSS 的常駐入口，
+    // 一律改回結構化建節點（本檔另一處 querySelector 也補 CSS.escape）。
+    const labelEl = document.createElement('span');
+    labelEl.textContent = it.label;
+    b.appendChild(labelEl);
+    if (it.sc) {
+      const scEl = document.createElement('span');
+      scEl.style.cssText = 'font-size:11px;color:#797775;';
+      scEl.textContent = it.sc;
+      b.appendChild(scEl);
+    }
     b.addEventListener('click', () => { closeSlidesContextMenu(); it.run(); });
     menu.appendChild(b);
   }
@@ -890,12 +907,16 @@ function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
   wrap.style.left = `${Math.min(clientX, Math.max(8, window.innerWidth - wr.width - 10))}px`;
   wrap.style.top = `${Math.min(clientY, Math.max(8, window.innerHeight - wr.height - 10))}px`;
 
-  setTimeout(() => {
-    const off = (ev) => { if (!wrap.contains(ev.target)) { closeSlidesContextMenu(); document.removeEventListener('pointerdown', off, true); } };
-    const esc = (ev) => { if (ev.key === 'Escape') { closeSlidesContextMenu(); document.removeEventListener('keydown', esc, true); } };
-    document.addEventListener('pointerdown', off, true);
-    document.addEventListener('keydown', esc, true);
-  }, 0);
+  // M1 修復：延遲到 setTimeout(0) 才註冊 → 0ms 內關掉就會「先 remove（空轉）再 add」，
+  // 兩條監聽永久殘留在 document 上。立即註冊；收尾統一交給 _ctxCleanup（見 close 函式）。
+  const off = (ev) => { if (!wrap.contains(ev.target)) closeSlidesContextMenu(); };
+  const esc = (ev) => { if (ev.key === 'Escape') closeSlidesContextMenu(); };
+  document.addEventListener('pointerdown', off, true);
+  document.addEventListener('keydown', esc, true);
+  _ctxCleanup = () => {
+    document.removeEventListener('pointerdown', off, true);
+    document.removeEventListener('keydown', esc, true);
+  };
 }
 
 canvasEl?.addEventListener('contextmenu', (e) => {

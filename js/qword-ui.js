@@ -90,10 +90,33 @@ export class QWordUI {
     this.renderRulerTicks();
     this.syncStateToUI();
     if (typeof window !== 'undefined') {
-      window.addEventListener('resize', () => this.syncRulerGeometry());
-      if (this.viewportEl) this.viewportEl.addEventListener('scroll', () => this.syncRulerGeometry(), { passive: true });
+      // M1 修復：這三條監聽原本**沒綁 this._ac.signal** → destroy() 的 abort()
+      // 解不掉它們，整個 QWordUI 實例（含 adapter/wasm 引用）被闭包永久釘住。
+      const sig = { signal: this._ac.signal };
+      // M2 修復：捲動/縮放每顆事件都同步重算尺標（含 getPaper()＋整頁 DisplayList
+      // 反序列化）→ 高刷螢幕下每幀好幾輪。改 rAF 節流：同幀內多顆事件合併一次。
+      let rulerRaf = 0;
+      const syncRulerSoon = () => {
+        if (rulerRaf) return;
+        rulerRaf = requestAnimationFrame(() => {
+          rulerRaf = 0;
+          this.syncRulerGeometry();
+        });
+      };
+      syncRulerSoon.cancel = () => { if (rulerRaf) { cancelAnimationFrame(rulerRaf); rulerRaf = 0; } };
+      this._syncRulerSoon = syncRulerSoon;
+      window.addEventListener('resize', syncRulerSoon, sig);
+      if (this.viewportEl) this.viewportEl.addEventListener('scroll', syncRulerSoon, { passive: true, ...sig });
       const wsScroll = document.querySelector('.qword-workspace');
-      if (wsScroll) wsScroll.addEventListener('scroll', () => this.syncRulerGeometry(), { passive: true });
+      if (wsScroll) wsScroll.addEventListener('scroll', syncRulerSoon, { passive: true, ...sig });
+      // H4 修復（1）：.qword-page-container 有 `transition: transform 0.1s ease-out`，
+      // 縮放同步只排一個 rAF（≈16ms）就去讀 getBoundingClientRect() → 讀到過渡
+      // 中途尺寸，水平與垂直尺標**永久錯位**直到下次捲動。補 transitionend 重算。
+      if (this.pageContainer) {
+        this.pageContainer.addEventListener('transitionend', (e) => {
+          if (e.propertyName === 'transform') this.syncRulerGeometry();
+        }, sig);
+      }
     }
 
     // 異步預載入 wasm 引擎
@@ -127,6 +150,11 @@ export class QWordUI {
   destroy() {
     this._ac.abort();
     this._disarmCompositionWatchdog();
+    // M1 修復：destroy 原本沒清 rAF 節流、沒關右鍵選單、沒收邊界導引線 →
+    // 導覽線與浮層殘留在 DOM（且 _hMarginGuidelineEl 还被已死實例闭抱住）。
+    if (this._syncRulerSoon) this._syncRulerSoon.cancel();
+    this._closeWordContextMenu();
+    if (this._hMarginGuidelineEl) { this._hMarginGuidelineEl.remove(); this._hMarginGuidelineEl = null; }
     if (this._dragRafId) {
       cancelAnimationFrame(this._dragRafId);
       this._dragRafId = null;
@@ -574,7 +602,13 @@ export class QWordUI {
       let startPos = null;
 
       this.pageContainer.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || !e.isPrimary) return;
+        // HIGH（PM 親驗實錄）：原本這裡 `if (e.button !== 0) return` 直接早退，
+        // 使得下方 `e.button === 2` 的「右鍵保留選區」分支**永遠是死碼**，而且
+        // 游標在表外時直接對表格格按右鍵，adapter.caret 沒進去該格 →
+        // _tableCellTarget() 回傳 null → 表格選單項不出現；選單「貼上」也貼到舊游標。
+        // 正解＝右鍵也允許落游標，但連擊推斷與拖曳選字嚴格限定左鍵。
+        if (e.button !== 0 && e.button !== 2) return;
+        if (!e.isPrimary) return;
         const realPage = e.target.closest('.qword-real-page');
         if (!realPage || !this.adapter.engine) return;
         // C1 修復（真點擊無法打字根因，實測事件軌跡坐實）：真實滑鼠輸入下
@@ -606,20 +640,34 @@ export class QWordUI {
           const prevClick = this._lastClickMeta || { time: 0, x: -999, y: -999, count: 0 };
           const closeEnough = Math.hypot(e.clientX - prevClick.x, e.clientY - prevClick.y) <= 8;
           const inferredCount = (now - prevClick.time <= 420 && closeEnough) ? Math.min(3, prevClick.count + 1) : 1;
-          const clickCount = (e.detail && e.detail >= 2) ? e.detail : inferredCount;
-          this._lastClickMeta = { time: now, x: e.clientX, y: e.clientY, count: clickCount };
+          // M3 修復：PointerEvent 的 e.detail 依規格恆為 0，原本的
+          // `(e.detail && e.detail >= 2) ? e.detail : ...` 永遠不成立（README 宣稱
+          // 「e.detail===2 雙擊選詞」與實作不符）→ 誠實標註：雙擊/三擊唯一依賴的
+          // 就是這條時間＋距離備援（420ms／8px）。
+          // M3 修復（續）：右鍵不參與連擊——既不遞計數、也不觸發選詞/選段，
+          // 否則把滑鼠移到某處按右鍵就可能「順帶」選起一個詞。
+          const clickCount = e.button === 2 ? 1 : inferredCount;
+          if (e.button === 0) this._lastClickMeta = { time: now, x: e.clientX, y: e.clientY, count: clickCount };
 
           dragRects = null;
           if (clickCount >= 3) {
             const paraLen = Array.from(this.adapter.paragraphText(pos.para) || '').length;
             isPointerDown = false;
             startPos = null;
-            this.adapter.selection = {
-              target: 'Body',
-              start: { para: pos.para, cp: 0 },
-              end: { para: pos.para, cp: paraLen }
-            };
-            this.adapter.caret = { para: pos.para, cp: paraLen };
+            // M3 修復：三擊空段落時 paraLen===0，原本仍設 {start:cp0,end:cp0} 的
+            // **零寬選區**——它不是選取，卻會讓反白層畫出一條細塊、工具列也誤判
+            // 「有選取」。空段誠實回退成「只放游標、無選區」。
+            if (paraLen > 0) {
+              this.adapter.selection = {
+                target: 'Body',
+                start: { para: pos.para, cp: 0 },
+                end: { para: pos.para, cp: paraLen }
+              };
+              this.adapter.caret = { para: pos.para, cp: paraLen };
+            } else {
+              this.adapter.selection = null;
+              this.adapter.caret = pos;
+            }
           } else if (clickCount === 2) {
             const range = this._wordRangeAt(this.adapter.paragraphText(pos.para) || '', pos.cp);
             isPointerDown = false;
@@ -722,6 +770,10 @@ export class QWordUI {
         if (!this._dragMoved && this._dragOriginPx) {
           if (Math.hypot(e.clientX - this._dragOriginPx.x, e.clientY - this._dragOriginPx.y) < 3) return;
           this._dragMoved = true;
+          // M3 修復：一旦確認是真拖曳，連擊狀態必須作廢。原本拖曳結束後
+          // _lastClickMeta 仍是拖曳前那一下 → 使用者把游標移回原點附近單擊時，
+          // 420ms/8px 條件成立，被誤判成「雙擊選詞」，選字結果整個變掉。
+          this._lastClickMeta = null;
         }
         if (!dragRects) dragRects = collectPageRects();
         const ctx = pageContextFromPoint(e.clientX, e.clientY, dragRects);
@@ -1495,19 +1547,21 @@ export class QWordUI {
       const ctx = canvas.getContext('2d');
       let best = null;
       let bestD = Infinity;
-      let maxLineSize = fallbackSizePt || 12;
       if (dl && Array.isArray(dl.items)) {
         for (const it of dl.items) {
           if (!it.Text) continue;
           const t = it.Text;
           const sz = t.size_pt || fallbackSizePt || 12;
           if (yPt < t.y - 3 || yPt > t.y + sz + 3) continue;
-          if (sz > maxLineSize) maxLineSize = sz;
           const dx = Math.abs((t.x || 0) - xPt);
           if (dx < bestD) { bestD = dx; best = t; }
         }
       }
-      const sizePt = best ? (best.size_pt || maxLineSize) : maxLineSize;
+      // H5（PM 親驗實錄）：本函式只負責**游標**——錨定游標自己那一段的字級。
+      // 原本這裡還算了一個 maxLineSize 企圖做「行內最大字級包絡」，但下一行
+      // `best ? (best.size_pt || maxLineSize) : ...` 在 best 存在時永遠丟掉它，
+      // 等於死碼＋假宣稱；行包絡的需求已由 _measureLineEnvelope 老實實逐項量。
+      const sizePt = best ? (best.size_pt || fallbackSizePt || 12) : (fallbackSizePt || 12);
       const px = sizePt * scale;
       const flags = best ? (best.flags || 0) : 0;
       ctx.font = `${flags & 2 ? 'italic ' : ''}${flags & 1 ? 'bold ' : ''}${px}px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
@@ -1528,7 +1582,62 @@ export class QWordUI {
   }
 
   _measureInkAt(canvas, pageIdx, rectJson, sizePt) {
+    // 游標：錨定「游標自己那一段」的字級與墨跡（u5_caret_ink_align_probe ±2px 鎖
+    // 就是鎖這條，不可改成行包絡，否則同行混排時游標會被別段的字級拉高）。
     return this._measureLineFontBox(canvas, pageIdx, rectJson.y_pt, rectJson.x_pt, sizePt);
+  }
+
+  /**
+   * HIGH（PM 親驗實錄）：選取反白用的尺與游標**不同**——反白要蓋住整行，
+   * 同行混排（前半 12pt、後半 24pt）時必須取該行所有 Text 項的上下包絡。
+   * 原實作讓反白復用 _measureLineFontBox（以行首 x_pt 找最近 Text 項），
+   * 命中 12pt 那一段 → 24pt 的字被反白切掉上緣；而函式內辛辛苦苦算出的
+   * maxLineSize 又被 `best ? (best.size_pt || maxLineSize) : maxLineSize`
+   * 直接丟棄（best 存在時恆為真值），「行內最大字級包絡」形同虛設。
+   * 修法＝乾脆逐項量、取 min(top)/max(bottom)，不再靠單一 size 推算。
+   */
+  _pageDlCached(pageIdx) {
+    if (!this._selDlCache) return this.adapter.getPageDisplayList(pageIdx);
+    if (!this._selDlCache.has(pageIdx)) this._selDlCache.set(pageIdx, this.adapter.getPageDisplayList(pageIdx));
+    return this._selDlCache.get(pageIdx);
+  }
+
+  _measureLineEnvelope(canvas, pageIdx, yPt, fallbackSizePt) {
+    try {
+      const dl = this._pageDlCached(pageIdx);
+      const widthPt = (dl && dl.width_pt) || 595;
+      const scale = canvas.width / widthPt;
+      const ctx = canvas.getContext('2d');
+      const lineItems = [];
+      if (dl && Array.isArray(dl.items)) {
+        for (const it of dl.items) {
+          if (!it.Text) continue;
+          const t = it.Text;
+          const sz = t.size_pt || fallbackSizePt || 12;
+          if (yPt < t.y - 3 || yPt > t.y + sz + 3) continue;
+          lineItems.push(t);
+        }
+      }
+      if (!lineItems.length) return null;
+      let top = Infinity, bottom = -Infinity;
+      for (const t of lineItems) {
+        const sizePt = t.size_pt || fallbackSizePt || 12;
+        const px = sizePt * scale;
+        const flags = t.flags || 0;
+        ctx.font = `${flags & 2 ? 'italic ' : ''}${flags & 1 ? 'bold ' : ''}${px}px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
+        const sample = (t.text && t.text.trim()) ? t.text : '國Ag';
+        const m = ctx.measureText(sample);
+        const asc = Math.max(m.fontBoundingBoxAscent || 0, m.actualBoundingBoxAscent || 0, px * 0.96);
+        const desc = Math.max(m.fontBoundingBoxDescent || 0, m.actualBoundingBoxDescent || 0, px * 0.26);
+        const baselinePx = ((t.y || 0) + sizePt) * scale;
+        top = Math.min(top, baselinePx - asc);
+        bottom = Math.max(bottom, baselinePx + desc);
+      }
+      if (!Number.isFinite(top) || !Number.isFinite(bottom) || bottom <= top) return null;
+      return { topPx: top, bottomPx: bottom, heightPx: bottom - top };
+    } catch {
+      return null;
+    }
   }
 
   renderCaret(opts = {}) {
@@ -1604,6 +1713,10 @@ export class QWordUI {
   renderSelection() {
     if (!this.pageContainer) return;
     this.pageContainer.querySelectorAll('.qword-selection-rect').forEach(el => el.remove());
+    // M2 修復（PM 親驗實錄）：本輪繪製中每行都會要 DisplayList（_appendSelectionRect
+    // 取一次、_measureLineEnvelope 又取一次）。40 行選取 = 每幀 80 次整頁
+    // JSON 反序列化，拖曳選取直接掉幀。改成本輪快取：同頁只取一次。
+    this._selDlCache = new Map();
 
     if (!this.adapter.engine || !this.adapter.selection) return;
 
@@ -1664,11 +1777,13 @@ export class QWordUI {
     const canvas = wrapper.querySelector('.qword-page-canvas');
     if (!caretLayer || !canvas) return;
 
-    const dl = this.adapter.getPageDisplayList(rectData.page);
+    const dl = this._pageDlCached(rectData.page);
     const widthPt = (dl && dl.width_pt) || 595;
     const scale = (canvas.offsetWidth || canvas.width) / widthPt;
 
-    const fontBox = this._measureLineFontBox(canvas, rectData.page, rectData.y_pt, rectData.x_pt, rectData.height_pt);
+    // H5：反白要蓋整行 → 用行包絡（該行所有 Text 項的 min(top)/max(bottom)），
+    // 不是以行首 x_pt 命中的那一段字級（同行混排會切掉大字的反白上緣）。
+    const fontBox = this._measureLineEnvelope(canvas, rectData.page, rectData.y_pt, rectData.height_pt);
     const cssPerBack = (canvas.offsetWidth || canvas.width || 1) / (canvas.width || 1);
     const fallbackTop = (rectData.top_pt ?? rectData.y_pt) * scale;
     const fallbackBottom = (rectData.bottom_pt ?? (rectData.y_pt + rectData.height_pt * 1.24)) * scale;
@@ -1969,10 +2084,12 @@ export class QWordUI {
     }
 
     document.body.appendChild(pop);
-    setTimeout(() => {
-      document.addEventListener('pointerdown', onOutside, true);
-      document.addEventListener('keydown', onEsc, true);
-    }, 0);
+    // M1 修復（PM 親驗實錄）：延遲到 setTimeout(0) 才註冊監聽 → 若在這 0ms 內就
+    // 關掉選單（快速連點、或 destroy()），cleanup 先跑（移除根本不存在的監聽＝空轉），
+    // 之後 add 才執行，兩條監聽就永久留在 document 上。改立即註冊：本選單是在
+    // contextmenu（pointerdown 之後）才建立，觸發它的那顆事件已派發完畢，不會自關。
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
   }
 
   async _afterDocMutation(toastText) {
@@ -3118,34 +3235,67 @@ export class QWordUI {
     if (cbNav) cbNav.checked = Boolean(state.navPaneVisible);
   }
 
-  renderRulerTicks(totalCm = 16) {
+  /**
+   * 水平尺標白區（內容區）刻度。
+   *
+   * M3 修復（PM 親驗實錄）：原本把 `Math.round(contentWidthPt / 28.3465)` 個公分
+   * **平均分配 100% 寬度**——內容寬 15.49cm 被四捨五入成 15cm 後撐滿整條白區，
+   * 等於把每格刻度拉長 +3.3%（尾端偏 19px）。而左右灰區用的是精確
+   * `28.3465 * pxPerPt` → 同條水平尺標上並存**兩把不同尺距的公分尺**，
+   * 灰區刻度與白區刻度對不起來，使用者照尺標設的縮排會與實際版面差一截。
+   *
+   * 修法＝白區也改用同一把尺：以 px 直接定位（k × 28.3465pt × pxPerPt），
+   * 刻度數取 floor(內容寬 / 1cm)（不四捨五入、不外插到內容之外）。
+   * 未帶 pxPerPt 的舊呼叫端（初始渲染，尚無紙張幾何）退回原本的比例排版，
+   * 之後 syncRulerGeometry 會以精確模式重繪覆蓋。
+   */
+  renderRulerTicks(totalCm = 16, pxPerPt = null, contentWidthPt = null) {
     const ticksContainer = document.querySelector('.qword-ruler-ticks');
     if (!ticksContainer) return;
 
-    const cmCount = Math.max(6, Math.round(totalCm || 16));
-    this._renderedRulerCm = cmCount;
     ticksContainer.textContent = '';
-    const totalCmVal = cmCount;
-    for (let cm = 0; cm <= totalCmVal; cm++) {
-      const pct = (cm / totalCmVal) * 100;
+    const exact = Number.isFinite(pxPerPt) && pxPerPt > 0 && Number.isFinite(contentWidthPt) && contentWidthPt > 0;
 
-      const majorTick = document.createElement('div');
-      majorTick.className = 'qword-ruler-tick major';
-      majorTick.style.left = `${pct}%`;
-      ticksContainer.appendChild(majorTick);
-
-      const num = document.createElement('div');
-      num.className = 'qword-ruler-tick-num';
-      num.style.left = `${pct}%`;
-      num.textContent = cm.toString();
-      ticksContainer.appendChild(num);
-
-      if (cm < totalCmVal) {
-        const minorTick = document.createElement('div');
-        minorTick.className = 'qword-ruler-tick minor';
-        minorTick.style.left = `${pct + (100 / totalCmVal / 2)}%`;
-        ticksContainer.appendChild(minorTick);
+    if (!exact) {
+      const cmCount = Math.max(6, Math.round(totalCm || 16));
+      this._renderedRulerCm = cmCount;
+      for (let cm = 0; cm <= cmCount; cm++) {
+        const pct = (cm / cmCount) * 100;
+        this._appendRulerTick(ticksContainer, `${pct}%`, `${pct + (100 / cmCount / 2)}%`, String(cm), cm < cmCount);
       }
+      return;
+    }
+
+    const cmPt = 28.3465;
+    const cmPx = cmPt * pxPerPt;
+    const cmCount = Math.max(1, Math.floor(contentWidthPt / cmPt));
+    this._renderedRulerCm = cmCount;
+    this._rulerCmPx = cmPx;
+    for (let cm = 0; cm <= cmCount; cm++) {
+      const x = cm * cmPx;
+      // 末刻不超出內容區（內容寬不是整數公分時，最後一格就是窄的——誠實呈現）
+      this._appendRulerTick(ticksContainer, `${Math.round(x)}px`,
+        cm < cmCount ? `${Math.round(x + cmPx / 2)}px` : null, String(cm), cm < cmCount);
+    }
+  }
+
+  _appendRulerTick(container, majorLeft, minorLeft, label, withMinor) {
+    const majorTick = document.createElement('div');
+    majorTick.className = 'qword-ruler-tick major';
+    majorTick.style.left = majorLeft;
+    container.appendChild(majorTick);
+
+    const num = document.createElement('div');
+    num.className = 'qword-ruler-tick-num';
+    num.style.left = majorLeft;
+    num.textContent = label;
+    container.appendChild(num);
+
+    if (withMinor && minorLeft) {
+      const minorTick = document.createElement('div');
+      minorTick.className = 'qword-ruler-tick minor';
+      minorTick.style.left = minorLeft;
+      container.appendChild(minorTick);
     }
   }
 
@@ -3238,8 +3388,8 @@ export class QWordUI {
       e.preventDefault();
       e.stopPropagation();
       try { handleEl.setPointerCapture(e.pointerId); } catch {}
-      const pageEl = (this.pageWrappers && this.pageWrappers[0])
-        || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
+      // H4：拖曳要照「使用者正在看的那一頁」換算，而非永遠第 1 頁。
+      const pageEl = this._rulerAnchorPageEl();
       if (!pageEl) return;
       const pageRect = pageEl.getBoundingClientRect();
       const trackRect = this.rulerTrack.getBoundingClientRect();
@@ -3376,7 +3526,12 @@ export class QWordUI {
     if (topHandle) topHandle.style.top = `${Math.round(topPx - 3)}px`;
     if (botHandle) botHandle.style.top = `${Math.round(pageH - botPx - 3)}px`;
 
-    if (ticks) {
+    // M2 修復：垂直刻度同樣只在（邊界、pxPerPt、頁高）改變時才需要重建；
+    // 捲動只改變 vPage.style.top（上方已寫），刻度本身一個都不用重排。
+    const vTicksKey = `${Math.round(marginTopPt)}|${Math.round(marginBottomPt)}|${pxPerPt.toFixed(4)}|${Math.round(pageH)}`;
+    const vTicksDirty = !!ticks && vPage.dataset.vTicksKey !== vTicksKey;
+    if (vTicksDirty) {
+      vPage.dataset.vTicksKey = vTicksKey;
       ticks.textContent = '';
       const cmPx = 28.3465 * pxPerPt;
       const contentH = Math.max(0, pageH - topPx - botPx);
@@ -3417,8 +3572,8 @@ export class QWordUI {
       e.preventDefault();
       e.stopPropagation();
       try { handleEl.setPointerCapture(e.pointerId); } catch {}
-      const pageEl = (this.pageWrappers && this.pageWrappers[0])
-        || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
+      // H4：拖曳要照「使用者正在看的那一頁」換算，而非永遠第 1 頁。
+      const pageEl = this._rulerAnchorPageEl();
       if (!pageEl) return;
       const pageRect = pageEl.getBoundingClientRect();
       const widthPt = this._rulerPageWidthPt || 595.3;
@@ -3499,11 +3654,42 @@ export class QWordUI {
   }
 
   /**
+   * H4 修復（2）：取「目前應該餵給尺標的那一頁」。
+   * 原本 syncRulerGeometry／上下邊界拖曳都寫死 pageWrappers[0]，多頁文件捲到
+   * 第 2 頁起垂直尺標整條空白（它還在照第 1 頁的頁首算 top，早已跑出視窗外），
+   * 邊界拖曳也一律照第 1 頁的幾何換算 → 拖出來的邊界落在錯的頁面上。
+   * 取頁順序：視口內可見度最高的頁 → 第 1 頁（防呆回退）。
+   */
+  _rulerAnchorPageEl() {
+    const wrappers = this.pageWrappers && this.pageWrappers.length ? this.pageWrappers : null;
+    if (!wrappers) return null;
+    // 只依「視口內可見度最高」的頁定位。不寫游標頁捷徑：外殼沒有頁碼層級的
+    // 游標追蹤（adapter.caret 是 { para, cp }，para 為全域段落序、不等同頁碼），
+    // 僞造一個欄位只會留下永不生效的死分支。
+    const candidates = wrappers.filter(Boolean);
+    const scroller = this.viewportEl || document.querySelector('.qword-workspace') || document.documentElement;
+    const top = (scroller.getBoundingClientRect ? scroller.getBoundingClientRect().top : 0);
+    const bottom = top + (scroller.clientHeight || window.innerHeight || 0);
+    let best = null, bestVisible = -1;
+    for (const wrapper of candidates) {
+      const page = wrapper.querySelector('.qword-real-page, .qword-page') || wrapper;
+      const r = page.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const visible = Math.max(0, Math.min(bottom, r.bottom) - Math.max(top, r.top));
+      if (visible > bestVisible) { bestVisible = visible; best = page; }
+    }
+    if (best) return best;
+    const first = candidates[0];
+    return first ? ((first.querySelector('.qword-real-page, .qword-page') || first)) : null;
+  }
+
+  /**
    * 動態對齊水平與垂直標尺至實際渲染紙張與四邊界
    */
   syncRulerGeometry() {
     if (!this.rulerTrack || !this.rulerBody) return;
-    const pageEl = (this.pageWrappers && this.pageWrappers[0])
+    // 回退路徑也要有頁（單頁尚未分頁、或尺標先於分頁就緒時）。
+    const pageEl = this._rulerAnchorPageEl()
       || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
     if (!pageEl) return;
     const trackRect = this.rulerTrack.getBoundingClientRect();
@@ -3537,12 +3723,15 @@ export class QWordUI {
     this._rulerMarginTopPt = mt;
     this._rulerMarginBottomPt = mb;
     this._rulerContentWidthPt = Math.max(144, widthPt - ml - mr);
-    this._rulerTotalCm = Math.max(6, Math.round(this._rulerContentWidthPt / 28.3465));
-    if (this._renderedRulerCm !== this._rulerTotalCm) {
-      this.renderRulerTicks(this._rulerTotalCm);
-    }
+    this._rulerTotalCm = Math.max(1, Math.floor(this._rulerContentWidthPt / 28.3465));
 
     const pxPerPt = pageRect.width / widthPt;
+    // M3：白區刻度改用與灰區同一把尺（px 定位）。指紋含 pxPerPt，縮放即重繪。
+    const wTicksKey = `${this._rulerTotalCm}|${pxPerPt.toFixed(4)}|${Math.round(this._rulerContentWidthPt)}`;
+    if (this._wTicksKey !== wTicksKey) {
+      this._wTicksKey = wTicksKey;
+      this.renderRulerTicks(this._rulerTotalCm, pxPerPt, this._rulerContentWidthPt);
+    }
     const leftMarginPx = ml * pxPerPt;
     const rightMarginPx = mr * pxPerPt;
     const bodyLeft = (pageRect.left - trackRect.left) + leftMarginPx;
@@ -3552,15 +3741,21 @@ export class QWordUI {
     this.rulerBody.style.width = `${Math.round(bodyWidth)}px`;
 
     this._ensureHorizontalMarginUI();
+    // M2 修復（PM 親驗實錄）：灰區刻度只取決於（邊界 pt、pxPerPt）——捲動時兩者
+    // 都不變，原本卻每捲 1px 重建左右灰區各約 30 個 DOM 節點 → 長文件捲動掉幀。
+    // 加幾何指紋：輸入未變就跳過重建（位置／寬度仍照常寫 style，那是極廉價的）。
+    const hTicksKey = `${Math.round(ml)}|${Math.round(mr)}|${pxPerPt.toFixed(4)}|${this._rulerTotalCm}`;
+    const hTicksDirty = this._hTicksKey !== hTicksKey;
+    this._hTicksKey = hTicksKey;
     if (this._leftMarginGrayEl) {
       this._leftMarginGrayEl.style.left = `${Math.round(pageRect.left - trackRect.left)}px`;
       this._leftMarginGrayEl.style.width = `${Math.round(leftMarginPx)}px`;
-      this._renderHorizontalMarginTicks(this._leftMarginGrayEl, leftMarginPx, pxPerPt, true, this._rulerTotalCm);
+      if (hTicksDirty) this._renderHorizontalMarginTicks(this._leftMarginGrayEl, leftMarginPx, pxPerPt, true, this._rulerTotalCm);
     }
     if (this._rightMarginGrayEl) {
       this._rightMarginGrayEl.style.left = `${Math.round(bodyLeft + bodyWidth)}px`;
       this._rightMarginGrayEl.style.width = `${Math.round(rightMarginPx)}px`;
-      this._renderHorizontalMarginTicks(this._rightMarginGrayEl, rightMarginPx, pxPerPt, false, this._rulerTotalCm);
+      if (hTicksDirty) this._renderHorizontalMarginTicks(this._rightMarginGrayEl, rightMarginPx, pxPerPt, false, this._rulerTotalCm);
     }
 
     this._syncVerticalRuler(pageRect, pxPerPt, heightPt, mt, mb);
@@ -3785,7 +3980,7 @@ export class QWordUI {
       { label: '貼上', shortcut: 'Ctrl+V', run: () => this.handleClipboardPaste() },
       { sep: true },
       { label: '全選文件', shortcut: 'Ctrl+A', run: () => this.dispatchCommand('editing:select', { mode: 'all' }, 'live') },
-      { label: '清除所有格式', disabled: !hasSel, run: () => this.dispatchCommand('font:clear-formatting', {}, 'live') },
+      { label: '清除直接格式', disabled: !hasSel, run: () => this.dispatchCommand('font:clear-formatting', {}, 'live') },
       { sep: true },
       { label: '段落靠左', run: () => this.dispatchCommand('paragraph:align-left', { alignment: 'left' }, 'live') },
       { label: '段落置中', run: () => this.dispatchCommand('paragraph:align-center', { alignment: 'center' }, 'live') },
@@ -3841,10 +4036,12 @@ export class QWordUI {
       document.removeEventListener('pointerdown', onOutside, true);
       document.removeEventListener('keydown', onEsc, true);
     };
-    setTimeout(() => {
-      document.addEventListener('pointerdown', onOutside, true);
-      document.addEventListener('keydown', onEsc, true);
-    }, 0);
+    // M1 修復（PM 親驗實錄）：延遲到 setTimeout(0) 才註冊監聽 → 若在這 0ms 內就
+    // 關掉選單（快速連點、或 destroy()），cleanup 先跑（移除根本不存在的監聽＝空轉），
+    // 之後 add 才執行，兩條監聽就永久留在 document 上。改立即註冊：本選單是在
+    // contextmenu（pointerdown 之後）才建立，觸發它的那顆事件已派發完畢，不會自關。
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
   }
 
   initPopovers() {

@@ -306,6 +306,16 @@ function renderAll() {
 }
 
 core.subscribe((reason) => {
+  // C1 收尾：填滿選單只在「填滿仍是堆疊頂端那次動作」時才有意義。任何
+  // edit/undo/redo/load/sheet 變動都讓它失效（smart tag 與選單一起收），避免用戶
+  // 先做了別的編輯、再回頭點舊選單去改一份已變動的文件。
+  // _fillOwnEditDepth：填滿自身（與它的前置 restoreSnapshot）也會 notify('edit')，
+  // 用計數器把這段排除，否則填滿一完成就把自己的選單收了。
+  if (!_fillOwnEditDepth
+      && (reason === 'edit' || reason === 'undo' || reason === 'redo' || reason === 'load' || reason === 'sheet')) {
+    lastFillMeta = null;
+    hideAutoFillButton();
+  }
   if (reason === 'selection' && gridTable.childElementCount > 0) {
     syncSelectionClasses();
     renderChrome();
@@ -319,6 +329,10 @@ core.subscribe((reason) => {
 function startEdit(r, c, initialText = null) {
   const td = gridTable.querySelector(`td.qs-cell[data-r="${r}"][data-c="${c}"]`);
   if (!td) return;
+  // M4 修復（PM 親驗實錄）：編輯框就蓋在選取格上，綠色填充柄卻仍浮在右下角
+  // 壓住輸入框（拖到它會誤觸填充拖曳）。進入編輯即收柄；之後任何選取變化
+  // （renderChrome 路徑）會重新定位，不需在此還原。
+  fillHandleEl.style.display = 'none';
   editingCell = { r, c };
   const rect = td.getBoundingClientRect();
   const wrapRect = gridWrap.getBoundingClientRect();
@@ -845,6 +859,14 @@ gridWrap.appendChild(autoFillBtnEl);
 
 let lastFillMeta = null; // { src, dst, dir, mode, sheetIdx, version, before }  mode 可能是 'mixed'
 
+// 填滿自身（含前置 restoreSnapshot）會 notify('edit')，這段期間不得把剛建立的
+// lastFillMeta 收掉 → 用計數器標記「這是填滿自己的編輯」。
+let _fillOwnEditDepth = 0;
+function _inFillEdit(fn) {
+  _fillOwnEditDepth++;
+  try { return fn(); } finally { _fillOwnEditDepth--; }
+}
+
 // C1：填滿選單的「重套用」安全閘——工作表沒換、且 undo 堆疊頂端仍是那次填滿。
 function isFillStillCurrent() {
   if (!lastFillMeta || !lastFillMeta.before) return false;
@@ -856,7 +878,16 @@ let fillDragState = null;
 function positionFillHandle() {
   if (!gridWrap || !gridTable) return;
   const sel = core.state.selection;
-  const td = gridTable.querySelector(`td.qs-cell[data-r="${sel.r2}"][data-c="${sel.c2}"]`);
+  // M4 修復（PM 親驗實錄）：選取右下角若是**合併範圍的被覆蓋格**（示範簿標題
+  // A1:F1 就是這種），那一格根本沒有渲染出來的 <td>，原本 querySelector 拿到 null
+  // → 填充柄與自動填滿鈕整個消失，使用者無法對這個選取做填充。
+  // 正解＝把座標對齊到它所屬合併範圍的錨點格（r1,c1），那裡一定有 <td>。
+  let rr = sel.r2, cc = sel.c2;
+  const sheet = core.activeSheet;
+  const cover = sheet && (sheet.merges || []).find((m) =>
+    rr >= m.r1 && rr <= m.r2 && cc >= m.c1 && cc <= m.c2);
+  if (cover) { rr = cover.r1; cc = cover.c1; }
+  const td = gridTable.querySelector(`td.qs-cell[data-r="${rr}"][data-c="${cc}"]`);
   if (!td || editingCell) {
     fillHandleEl.style.display = 'none';
     return;
@@ -961,6 +992,13 @@ function computeSeriesValue(sourceCells, stepIdx, mode, stepSign = 1) {
 }
 
 function executeAutoFill(src, dst, dir, requestedMode = null) {
+  // 填滿自己在結尾會 notify('edit')（設定 lastFillMeta 之後）——若讓那聲通知流進
+  // core.subscribe 的失效邏輯，選單會在誕生的同一刻被收掉。故整趟包進
+  // _inFillEdit，對所有呼叫端（拖填充柄、雙擊快速填、選單重套）一致生效。
+  return _inFillEdit(() => executeAutoFillInner(src, dst, dir, requestedMode));
+}
+
+function executeAutoFillInner(src, dst, dir, requestedMode) {
   const sheet = core.activeSheet;
   if (!sheet) return;
   const srcRows = src.r2 - src.r1 + 1;
@@ -1090,7 +1128,13 @@ function hideAutoFillButton() {
 }
 
 function showAutoFillButton(dst) {
-  const td = gridTable.querySelector(`td.qs-cell[data-r="${dst.r2}"][data-c="${dst.c2}"]`);
+  // M4：同 positionFillHandle——dst 右下角落在合併範圍內時改用錨點格定位。
+  let rr = dst.r2, cc = dst.c2;
+  const sheet = core.activeSheet;
+  const cover = sheet && (sheet.merges || []).find((m) =>
+    rr >= m.r1 && rr <= m.r2 && cc >= m.c1 && cc <= m.c2);
+  if (cover) { rr = cover.r1; cc = cover.c1; }
+  const td = gridTable.querySelector(`td.qs-cell[data-r="${rr}"][data-c="${cc}"]`);
   if (!td) { autoFillBtnEl.style.display = 'none'; return; }
   const wrapRect = gridWrap.getBoundingClientRect();
   const tdRect = td.getBoundingClientRect();
@@ -1113,7 +1157,29 @@ window.addEventListener('pointerdown', (e) => {
 }, true);
 gridWrap.addEventListener('scroll', hideAutoFillButton, { passive: true });
 
+// MEDIUM（PM 親驗實錄）：三處浮層（填滿選單／fx 選擇器／右鍵選單）原本各自用
+// `setTimeout(...,0)` 註冊 `off`(pointerdown) 與 `esc`(keydown)，而且**只移除自己**：
+//  1) 點選單項目或呼叫 closeFloatingMenus() 關掉浮層時，document 上那兩條監聽
+//     **永遠留著**（它們的閉包抓住已被移除的 menu 節點）→ 越開越多、且對已消失的
+//     節點做 contains() 判斷，行為不可預期。
+//  2) 若在 0ms timer 觸發前就關掉（快速連點），會先 remove 再 add → 監聽永久殘留。
+//  3) 填滿選單連 Escape 都不能關。
+// 修法＝每個浮層一個 AbortController，註冊期立即（不再 setTimeout），
+// 收尾一律走 ac.abort()，closeFloatingMenus() 統一 abort 全部。
+const _floatControllers = new Set();
+function _makeFloatScope() {
+  const ac = new AbortController();
+  _floatControllers.add(ac);
+  ac.signal.addEventListener('abort', () => _floatControllers.delete(ac), { once: true });
+  return ac;
+}
+function _abortAllFloats() {
+  for (const ac of [..._floatControllers]) ac.abort();
+  _floatControllers.clear();
+}
+
 function closeFloatingMenus() {
+  _abortAllFloats();
   document.querySelectorAll('.qs-float-menu, .qs-fx-picker, #qs-ctx-wrap').forEach((el) => el.remove());
 }
 
@@ -1144,9 +1210,12 @@ autoFillBtnEl.addEventListener('click', (e) => {
         hideAutoFillButton();
         return;
       }
-      // 回到填滿前的快照再套用新模式（不依賴 undo 堆疊順序）
-      core.restoreSnapshot(lastFillMeta.before);
-      executeAutoFill(lastFillMeta.src, lastFillMeta.dst, lastFillMeta.dir, o.key);
+      // 回到填滿前的快照再套用新模式（不依賴 undo 堆疊順序）。
+      // 整段包在 _inFillEdit：兩次 notify('edit') 都不該收掉這個選單本身。
+      _inFillEdit(() => {
+        core.restoreSnapshot(lastFillMeta.before);
+        executeAutoFill(lastFillMeta.src, lastFillMeta.dst, lastFillMeta.dir, o.key);
+      });
     });
     menu.appendChild(b);
   }
@@ -1154,10 +1223,13 @@ autoFillBtnEl.addEventListener('click', (e) => {
   const br = autoFillBtnEl.getBoundingClientRect();
   menu.style.left = `${Math.min(br.left, window.innerWidth - 210)}px`;
   menu.style.top = `${Math.min(br.bottom + 4, window.innerHeight - 170)}px`;
-  setTimeout(() => {
-    const off = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('pointerdown', off, true); } };
-    document.addEventListener('pointerdown', off, true);
-  }, 0);
+  // M1：立即註冊（不再 setTimeout，避免「先關後加」的永久殘留）、Escape 可關、
+  // 收尾統一 abort（原本只移除 off、且關選單時兩條監聽全洩漏在 document 上）。
+  const ac = _makeFloatScope();
+  const off = (ev) => { if (!menu.contains(ev.target)) { closeFloatingMenus(); } };
+  const esc = (ev) => { if (ev.key === 'Escape') { closeFloatingMenus(); } };
+  document.addEventListener('pointerdown', off, { capture: true, signal: ac.signal });
+  document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });
 });
 
 fillHandleEl.addEventListener('mousedown', (e) => {
@@ -1327,17 +1399,22 @@ function openFunctionPicker() {
 
   const fxBtn = document.getElementById('qs-fx-insert');
   const r = fxBtn ? fxBtn.getBoundingClientRect() : { left: 220, bottom: 160 };
-  picker.style.left = `${Math.min(Math.max(12, r.left), window.innerWidth - 400)}px`;
-  picker.style.top = `${Math.min(r.bottom + 6, window.innerHeight - 360)}px`;
+  // M4 修復（PM 親驗實錄）：原本寫成 `Math.min(Math.max(12, r.left), innerWidth - 400)`
+  // ——夾限順序反了。視窗窄於 400px 時 `innerWidth - 400` 是負數，整個選單被推到
+  // 螢幕左緣外（看不到也點不到）。正解＝先求可得上限（且上限不得低於 12），再夾左界。
+  const fxMaxLeft = Math.max(12, window.innerWidth - 400);
+  picker.style.left = `${Math.max(12, Math.min(r.left, fxMaxLeft))}px`;
+  picker.style.top = `${Math.min(r.bottom + 6, Math.max(12, window.innerHeight - 360))}px`;
   renderList();
   search.focus();
 
-  setTimeout(() => {
-    const off = (ev) => { if (!picker.contains(ev.target) && ev.target !== fxBtn) { picker.remove(); document.removeEventListener('pointerdown', off, true); } };
-    const esc = (ev) => { if (ev.key === 'Escape') { picker.remove(); document.removeEventListener('keydown', esc, true); } };
-    document.addEventListener('pointerdown', off, true);
-    document.addEventListener('keydown', esc, true);
-  }, 0);
+  // M1：立即註冊＋AbortController 統一收尾（原本 setTimeout 延遲註冊、
+  // 且 off/esc 各自只移除自己 → 點項目關閉時兩條監聽全洩漏在 document 上）。
+  const ac = _makeFloatScope();
+  const off = (ev) => { if (!picker.contains(ev.target) && ev.target !== fxBtn) closeFloatingMenus(); };
+  const esc = (ev) => { if (ev.key === 'Escape') closeFloatingMenus(); };
+  document.addEventListener('pointerdown', off, { capture: true, signal: ac.signal });
+  document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });
 }
 
 // ---------------------------------------------------------------- Sheets 右鍵選單＋迷你工具列
@@ -1384,6 +1461,7 @@ gridWrap.addEventListener('contextmenu', (e) => {
   const menu = document.createElement('div');
   menu.className = 'qs-float-menu';
   menu.style.position = 'static';
+  menu.setAttribute('role', 'menu');
   const items = [
     { label: '剪下', sc: 'Ctrl+X', run: () => handleCommand('edit.cut') },
     { label: '複製', sc: 'Ctrl+C', run: () => handleCommand('edit.copy') },
@@ -1409,7 +1487,18 @@ gridWrap.addEventListener('contextmenu', (e) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'qs-float-item';
-    b.innerHTML = `<span>${it.label}</span>${it.sc ? `<span style="font-size:11px;color:#797775;">${it.sc}</span>` : ''}`;
+    b.setAttribute('role', 'menuitem');
+    // M5（PM 親驗實錄）：標籤與快捷鍵是模組內**靜態常數**（非用戶資料），
+    // 但仍不該走 innerHTML——字串模板是 XSS 的常駐入口，改回結構化建節點。
+    const labelEl = document.createElement('span');
+    labelEl.textContent = it.label;
+    b.appendChild(labelEl);
+    if (it.sc) {
+      const scEl = document.createElement('span');
+      scEl.style.cssText = 'font-size:11px;color:#797775;';
+      scEl.textContent = it.sc;
+      b.appendChild(scEl);
+    }
     b.addEventListener('click', () => { closeFloatingMenus(); it.run(); });
     menu.appendChild(b);
   }
@@ -1420,12 +1509,13 @@ gridWrap.addEventListener('contextmenu', (e) => {
   wrap.style.left = `${Math.min(e.clientX, Math.max(8, window.innerWidth - wr.width - 10))}px`;
   wrap.style.top = `${Math.min(e.clientY, Math.max(8, window.innerHeight - wr.height - 10))}px`;
 
-  setTimeout(() => {
-    const off = (ev) => { if (!wrap.contains(ev.target)) { closeFloatingMenus(); document.removeEventListener('pointerdown', off, true); } };
-    const esc = (ev) => { if (ev.key === 'Escape') { closeFloatingMenus(); document.removeEventListener('keydown', esc, true); } };
-    document.addEventListener('pointerdown', off, true);
-    document.addEventListener('keydown', esc, true);
-  }, 0);
+  // M1：立即註冊＋統一 abort（原本 setTimeout 延遲註冊、off/esc 各自只移除自己
+  // → 點選單項走 closeFloatingMenus() 時，兩條 document 監聽永久洩漏）。
+  const ac = _makeFloatScope();
+  const off = (ev) => { if (!wrap.contains(ev.target)) closeFloatingMenus(); };
+  const esc = (ev) => { if (ev.key === 'Escape') closeFloatingMenus(); };
+  document.addEventListener('pointerdown', off, { capture: true, signal: ac.signal });
+  document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });
 });
 
 // ---------------------------------------------------------------- Probe API & Bootstrap

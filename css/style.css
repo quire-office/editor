@@ -1381,7 +1381,12 @@ body, html {
     height: 86px;
   }
   .qword-ruler-container,
-  .qword-ruler {
+  .qword-ruler,
+  /* M3 修復（PM 親驗實錄）：原本只隱藏水平尺標，漏了 .qword-vruler。
+     結果手機左側長期掛著一條 24px 寬的空白灰條——而且因為水平尺標容器被隱藏
+     使 syncRulerGeometry() 在 trackRect.width<=0 早退，連內容都不再更新。
+     尺標在行動端整體不可用，就整條收掉，不留在畫面上當噪音。 */
+  .qword-vruler {
     display: none !important;
   }
   .qword-statusbar {
