@@ -54,6 +54,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const rows = document.getElementById('rows');
 const btnClear = document.getElementById('btn-clear');
 const btnOpen = document.getElementById('btn-open');
+const btnWordBlank = document.getElementById('btn-word-blank');
+const searchInput = document.getElementById('home-search');
+let cachedItems = [];
 const btnSample = document.getElementById('btn-sample');
 const btnSheetNew = document.getElementById('btn-sheet-new');
 const btnSheetSample = document.getElementById('btn-sheet-sample');
@@ -119,20 +122,20 @@ function setEmptyMessage(text) {
   rows.replaceChildren(empty);
 }
 
-function createDocIcon() {
+function createDocIcon(name = '') {
+  const isSheet = SHEET_EXT_RE.test(name);
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', '18');
-  svg.setAttribute('height', '18');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', '#777');
-  svg.setAttribute('stroke-width', '1.6');
+  svg.setAttribute('width', '20');
+  svg.setAttribute('height', '20');
+  svg.setAttribute('viewBox', '0 0 256 256');
   svg.setAttribute('aria-hidden', 'true');
 
   const p1 = document.createElementNS(SVG_NS, 'path');
-  p1.setAttribute('d', 'M6 2h9l4 4v16H6z');
+  p1.setAttribute('fill', isSheet ? '#107C41' : '#185ABD');
+  p1.setAttribute('d', 'M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z');
   const p2 = document.createElementNS(SVG_NS, 'path');
-  p2.setAttribute('d', 'M15 2v4h4');
+  p2.setAttribute('fill', isSheet ? '#33C481' : '#41A5EE');
+  p2.setAttribute('d', 'M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z');
 
   svg.appendChild(p1);
   svg.appendChild(p2);
@@ -175,6 +178,7 @@ async function render() {
   let items = [];
   try {
     items = await listRecent(20);
+    cachedItems = items;
   } catch (err) {
     btnClear.hidden = true;
     const msg = formatStoreError(err, '此瀏覽器不支援本地儲存（最近清單不可用）。');
@@ -190,11 +194,17 @@ async function render() {
   }
 
   const frag = document.createDocumentFragment();
-  for (const it of items) {
+  const q = (searchInput?.value || '').trim().toLowerCase();
+  const visible = q ? items.filter((it) => (it.name || '').toLowerCase().includes(q)) : items;
+  if (visible.length === 0) {
+    setEmptyMessage('找不到符合搜尋關鍵字的最近檔案。');
+    return;
+  }
+  for (const it of visible) {
     const row = document.createElement('div');
     row.className = 'row';
 
-    const icon = createDocIcon();
+    const icon = createDocIcon(it.name);
 
     const nm = document.createElement('span');
     nm.className = 'nm';
@@ -258,6 +268,14 @@ btnClear.addEventListener('click', async () => {
 });
 
 btnOpen.addEventListener('click', () => pick.click());
+if (btnWordBlank) {
+  btnWordBlank.addEventListener('click', () => {
+    location.href = './word.html?blank=1';
+  });
+}
+if (searchInput) {
+  searchInput.addEventListener('input', () => render());
+}
 btnSample.addEventListener('click', () => {
   location.href = './word.html?sample=1';
 });

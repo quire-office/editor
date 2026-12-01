@@ -130,8 +130,18 @@ if (removed && removed.gone && removed.bytesGone) pass('燈4 移除即真刪', J
 else fail('燈4 移除即真刪', JSON.stringify(removed));
 
 // 燈5：UI 真點擊——起始頁「示範文件」鈕 → 落到 word.html?sample=1
+// 必先用 scrollIntoView 把鈕送進視窗：getBoundingClientRect 給的是**視窗座標**，
+// 而本探針前面幾盞燈已灌進數筆最近項目，把示範鈕推到折線以下，直接拿 rect 中心
+// 餵 Input.dispatchMouseEvent 會點在視窗之外（CDP 靜默丟棄）→ 假紅（11-30 實錄：
+// M365 改版後起始頁變高，此潛藏缺陷才浮現；產品端實測同一鈕用真滑鼠可正常導頁）。
 await goto(`${BASE}/index.html`);
-const btn = await evalIn(`(() => { const b = document.getElementById('btn-sample'); const r = b.getBoundingClientRect(); return { x: r.left + r.width/2, y: r.top + r.height/2 }; })()`);
+const btn = await evalIn(`(() => {
+  const b = document.getElementById('btn-sample');
+  b.scrollIntoView({ block: 'center' });
+  const r = b.getBoundingClientRect();
+  return { x: r.left + r.width/2, y: r.top + r.height/2, inView: r.top >= 0 && r.bottom <= innerHeight };
+})()`);
+if (!btn.inView) fail('燈5 前置：示範鈕未進視窗', JSON.stringify(btn));
 await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: btn.x, y: btn.y, button: 'left', clickCount: 1, buttons: 1 });
 await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btn.x, y: btn.y, button: 'left', clickCount: 1, buttons: 0 });
 for (let i = 0; i < 40; i++) { const u = await evalIn('location.href').catch(() => ''); if (u.includes('word.html')) break; await new Promise(r => setTimeout(r, 300)); }

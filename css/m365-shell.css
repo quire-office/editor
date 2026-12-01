@@ -1,0 +1,222 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+/* Quire Microsoft 365 網頁版風格共用外殼（亮色系、左側應用側邊欄＋手機底部導覽列） */
+:root {
+  --m365-bg: #f5f5f5;
+  --m365-surface: #ffffff;
+  --m365-surface-hover: #f0f0f0;
+  --m365-surface-active: #e6e6e6;
+  --m365-border: #e6e6e6;
+  --m365-border-strong: #d1d1d1;
+  --m365-text: #242424;
+  --m365-text-muted: #616161;
+  --m365-text-subtle: #8a8886;
+  --m365-quire: #c43120;
+  --m365-word: #185abd;
+  --m365-word-soft: #ebf3fc;
+  --m365-excel: #107c41;
+  --m365-excel-soft: #e6f4ea;
+  --m365-ppt: #c43e1c;
+  --m365-ppt-soft: #fdf0ec;
+  --m365-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 2px rgba(0, 0, 0, 0.03);
+  --m365-shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06), 0 0 2px rgba(0, 0, 0, 0.04);
+  --m365-radius: 8px;
+  --m365-rail-w: 60px;
+  --m365-mobile-bar-h: 56px;
+  --m365-font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+}
+
+/* 外層工作區容器：桌面左側側邊欄 + 右側主工作區 */
+.m365-shell {
+  display: flex;
+  flex-direction: row;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--m365-bg);
+  font-family: var(--m365-font);
+  color: var(--m365-text);
+}
+
+.m365-shell.m365-scroll-page {
+  width: 100%;
+  max-width: 100vw;
+  height: auto;
+  min-height: 100vh;
+  overflow-x: clip;
+}
+
+/* 左側垂直應用切換欄 (App Rail) */
+.m365-rail {
+  width: var(--m365-rail-w);
+  min-width: var(--m365-rail-w);
+  background: var(--m365-surface);
+  border-right: 1px solid var(--m365-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 6px;
+  gap: 6px;
+  z-index: 90;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.m365-shell.m365-scroll-page .m365-rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.m365-rail-divider {
+  width: 28px;
+  height: 1px;
+  background: var(--m365-border);
+  margin: 4px 0;
+}
+
+.m365-rail-item {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--m365-text-muted);
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  font-family: var(--m365-font);
+  font-size: 10px;
+  font-weight: 500;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.m365-rail-item svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.m365-rail-item:hover:not(.is-disabled) {
+  background: var(--m365-surface-hover);
+  color: var(--m365-text);
+}
+
+.m365-rail-item.active {
+  font-weight: 600;
+}
+
+.m365-rail-item.active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--m365-quire);
+}
+
+.m365-rail-item.app-home.active {
+  background: #fdf2f0;
+  color: var(--m365-quire);
+}
+
+.m365-rail-item.app-word.active {
+  background: var(--m365-word-soft);
+  color: var(--m365-word);
+}
+.m365-rail-item.app-word.active::before { background: var(--m365-word); }
+
+.m365-rail-item.app-excel.active {
+  background: var(--m365-excel-soft);
+  color: var(--m365-excel);
+}
+.m365-rail-item.app-excel.active::before { background: var(--m365-excel); }
+
+.m365-rail-item.app-ppt.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.m365-rail-soon {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--m365-ppt);
+  opacity: 0.7;
+}
+
+.m365-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.m365-shell.m365-scroll-page .m365-main {
+  overflow: visible;
+}
+
+/* 手機版響應式（< 768px）：左側欄自動轉為底部固定導覽列 */
+@media (max-width: 768px) {
+  .m365-shell {
+    flex-direction: column;
+  }
+
+  .m365-rail,
+  .m365-shell.m365-scroll-page .m365-rail {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    min-width: 100%;
+    height: var(--m365-mobile-bar-h);
+    flex-direction: row;
+    justify-content: space-around;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+    border-right: none;
+    border-top: 1px solid var(--m365-border);
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
+    gap: 0;
+  }
+
+  .m365-rail-divider {
+    display: none;
+  }
+
+  .m365-rail-item {
+    flex: 1;
+    max-width: 84px;
+    height: 46px;
+    border-radius: 10px;
+  }
+
+  .m365-rail-item.active::before {
+    left: 18px;
+    right: 18px;
+    top: -4px;
+    bottom: auto;
+    width: auto;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+  }
+
+  .m365-main {
+    width: 100%;
+    max-width: 100vw;
+    padding-bottom: calc(var(--m365-mobile-bar-h) + 8px);
+  }
+}

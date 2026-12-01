@@ -4,112 +4,470 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
-<title>Quire 編輯器 — 文件庫</title>
+<link rel="icon" type="image/svg+xml" href="./icons/quire-mark.svg" />
+<title>Quire 編輯器 — 首頁</title>
+<link rel="stylesheet" href="./css/m365-shell.css" />
 <style>
-  /* 零 CDN、零外链；與編輯器外殼同源設計語彙（無 emoji，功能性圖示）。 */
-  :root {
-    --ink: #1a1a1a; --paper: #f5f5f2; --card: #ffffff; --line: #e3e1da;
-    --accent: #C43120; --muted: #77746c;
+  body { margin: 0; background: var(--m365-bg); color: var(--m365-text); font-family: var(--m365-font); }
+
+  /* 頂部亮色標頭列 */
+  .hub-header {
+    height: 56px;
+    background: var(--m365-surface);
+    border-bottom: 1px solid var(--m365-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 20;
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Source Serif Pro", "Noto Serif TC", "PMingLiU", serif;
-         background: var(--paper); color: var(--ink); }
-  header { display: flex; align-items: center; justify-content: space-between;
-           padding: 14px 28px; border-bottom: 1px solid var(--line); background: var(--card); }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
-  .brand .q { width: 26px; height: 26px; }
-  main { max-width: 980px; margin: 0 auto; padding: 36px 24px 80px; }
-  .actions { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; }
-  .tile { width: 180px; min-height: 120px; background: var(--card); border: 1px solid var(--line);
-          border-radius: 8px; padding: 16px; cursor: pointer; text-align: left;
-          font: inherit; color: inherit; transition: box-shadow .15s, transform .15s; }
-  .tile:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); transform: translateY(-1px); }
-  .tile .ico { width: 34px; height: 34px; margin-bottom: 10px; }
-  .tile .t { font-weight: 700; }
-  .tile .d { color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.5; }
-  h2 { font-size: 15px; color: var(--muted); margin: 34px 0 12px; font-weight: 600;
-       display: flex; align-items: center; justify-content: space-between; }
-  h2 button { font: inherit; font-size: 12px; color: var(--muted); background: none;
-              border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
-  .rows { display: flex; flex-direction: column; gap: 6px; }
-  .row { display: flex; align-items: center; gap: 12px; background: var(--card);
-         border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; cursor: pointer; }
-  .row:hover { box-shadow: 0 3px 10px rgba(0,0,0,.06); }
-  .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .row .rm { border: none; background: none; color: var(--muted); cursor: pointer; font-size: 14px;
-             padding: 4px 8px; border-radius: 6px; }
-  .row .rm:hover { color: var(--accent); background: #f6e9e7; }
-  .empty { color: var(--muted); font-size: 13px; padding: 8px 2px; }
-  .error-banner { margin-top: 14px; padding: 10px 14px; border-radius: 8px;
-                  border: 1px solid #e5b7b1; background: #fbf3f1; color: var(--accent);
-                  font-size: 13px; line-height: 1.5; }
-  .drop { margin-top: 26px; border: 1.5px dashed #c9c6bc; border-radius: 10px; padding: 22px;
-          text-align: center; color: var(--muted); font-size: 13px; }
-  .drop.on { border-color: var(--accent); color: var(--accent); background: #fbf3f1; }
-  .privacy { margin-top: 30px; font-size: 12px; color: var(--muted); line-height: 1.7;
-             border-top: 1px solid var(--line); padding-top: 14px; }
-  .badge { display: inline-block; font-size: 11px; color: var(--muted); border: 1px solid var(--line);
-           border-radius: 999px; padding: 1px 8px; margin-left: 8px; vertical-align: 2px; }
+  .hub-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: -0.2px;
+    white-space: nowrap;
+  }
+  .hub-brand svg { width: 28px; height: 28px; }
+  .hub-badge {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m365-text-muted);
+    background: var(--m365-bg);
+    border: 1px solid var(--m365-border);
+    border-radius: 999px;
+    padding: 2px 9px;
+  }
+  .hub-search-wrap {
+    flex: 1;
+    max-width: 420px;
+    position: relative;
+  }
+  .hub-search {
+    width: 100%;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--m365-border-strong);
+    background: #fafafa;
+    padding: 0 12px 0 34px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--m365-text);
+    outline: none;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+  .hub-search:focus {
+    background: #ffffff;
+    border-color: var(--m365-word);
+    box-shadow: 0 0 0 2px rgba(24, 90, 189, 0.12);
+  }
+  .hub-search-ico {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 15px;
+    height: 15px;
+    color: var(--m365-text-subtle);
+    pointer-events: none;
+  }
+  .hub-privacy-pill {
+    font-size: 12px;
+    color: var(--m365-text-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .hub-privacy-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--m365-excel);
+  }
+
+  /* 主內容區 */
+  .hub-content {
+    max-width: 1080px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 28px 28px 64px;
+  }
+  .hub-greeting {
+    font-size: 22px;
+    font-weight: 600;
+    margin: 0 0 18px;
+    letter-spacing: -0.3px;
+  }
+  .hub-section-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--m365-text-muted);
+    margin: 26px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .hub-section-title button {
+    font: inherit;
+    font-size: 12px;
+    color: var(--m365-text-muted);
+    background: var(--m365-surface);
+    border: 1px solid var(--m365-border-strong);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .hub-section-title button:hover {
+    background: var(--m365-surface-hover);
+    color: var(--m365-text);
+  }
+
+  /* M365 風格「建立新項目」卡片列 */
+  .create-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .tile {
+    background: var(--m365-surface);
+    border: 1px solid var(--m365-border);
+    border-radius: 10px;
+    padding: 18px 16px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: var(--m365-shadow-sm);
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  }
+  .tile:hover:not([aria-disabled="true"]) {
+    transform: translateY(-2px);
+    box-shadow: var(--m365-shadow-md);
+    border-color: var(--m365-border-strong);
+  }
+  .tile[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .tile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tile-icon-box {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tile-icon-box svg { width: 26px; height: 26px; }
+  .tile-icon-box.word { background: var(--m365-word-soft); }
+  .tile-icon-box.excel { background: var(--m365-excel-soft); }
+  .tile-icon-box.ppt { background: var(--m365-ppt-soft); }
+  .tile-icon-box.neutral { background: var(--m365-bg); }
+  .tile .t { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .tile .d { color: var(--m365-text-muted); font-size: 12px; line-height: 1.5; }
+  .pill {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .pill.word { background: var(--m365-word-soft); color: var(--m365-word); }
+  .pill.excel { background: var(--m365-excel-soft); color: var(--m365-excel); }
+  .pill.ppt { background: var(--m365-ppt-soft); color: var(--m365-ppt); }
+
+  /* 範本與拖放條 */
+  .sample-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .sample-btn {
+    background: var(--m365-surface);
+    border: 1px solid var(--m365-border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: background 0.14s, border-color 0.14s, box-shadow 0.14s;
+  }
+  .sample-btn:hover {
+    background: #fcfcfc;
+    border-color: var(--m365-border-strong);
+    box-shadow: var(--m365-shadow-sm);
+  }
+  .sample-btn svg { width: 22px; height: 22px; flex-shrink: 0; }
+  .sample-btn .st { font-weight: 600; font-size: 13px; }
+  .sample-btn .sd { font-size: 12px; color: var(--m365-text-muted); margin-top: 2px; }
+
+  .drop {
+    margin-top: 14px;
+    border: 1.5px dashed var(--m365-border-strong);
+    border-radius: 10px;
+    padding: 16px;
+    text-align: center;
+    color: var(--m365-text-muted);
+    font-size: 13px;
+    background: rgba(255, 255, 255, 0.7);
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+  }
+  .drop.on {
+    border-color: var(--m365-word);
+    color: var(--m365-word);
+    background: var(--m365-word-soft);
+  }
+
+  .error-banner {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid #f1c4be;
+    background: #fdf2f0;
+    color: var(--m365-quire);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  /* 最近檔案清單 */
+  .recent-card {
+    background: var(--m365-surface);
+    border: 1px solid var(--m365-border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--m365-shadow-sm);
+  }
+  .rows { display: flex; flex-direction: column; }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--m365-bg);
+    transition: background 0.12s;
+  }
+  .row:last-child { border-bottom: none; }
+  .row:hover { background: #fafafa; }
+  .row .nm { flex: 1; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .meta { color: var(--m365-text-subtle); font-size: 12px; white-space: nowrap; }
+  .row .rm {
+    border: none;
+    background: transparent;
+    color: var(--m365-text-muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 6px;
+  }
+  .row .rm:hover { color: var(--m365-quire); background: #fdf2f0; }
+  .empty { color: var(--m365-text-muted); font-size: 13px; padding: 22px 18px; text-align: center; }
+
+  .privacy {
+    margin-top: 28px;
+    font-size: 12px;
+    color: var(--m365-text-muted);
+    line-height: 1.7;
+    border-top: 1px solid var(--m365-border);
+    padding-top: 14px;
+  }
   input[type=file] { display: none; }
+
+  /* 手機版響應式微調 */
+  @media (max-width: 900px) {
+    .create-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 768px) {
+    .hub-header { padding: 0 14px; height: 52px; }
+    .hub-privacy-pill, .hub-badge { display: none; }
+    .hub-brand { font-size: 15px; gap: 7px; }
+    .hub-search-wrap { max-width: none; }
+    .hub-content { padding: 18px 14px 28px; }
+    .hub-greeting { font-size: 18px; margin-bottom: 14px; }
+    .create-grid { gap: 10px; }
+    .tile { padding: 14px 12px; gap: 8px; }
+    .sample-strip { grid-template-columns: 1fr; }
+    .row { padding: 11px 12px; }
+    .row .meta { display: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <svg class="q" viewBox="0 0 64 64" aria-hidden="true">
-      <path d="M8 4h40l12 12v44H8z" fill="#111"/>
-      <path d="M48 4l12 12H48z" fill="#C43120"/>
-      <path d="M40 40 L56 60" stroke="#fff" stroke-width="5" fill="none"/>
-    </svg>
-    Quire 編輯器<span class="badge">技術預覽</span>
-  </div>
-  <div style="font-size:12px;color:var(--muted)">文件存在你的瀏覽器本機，不上傳任何伺服器</div>
-</header>
+<div class="m365-shell m365-scroll-page">
+  <!-- 左側應用側邊欄（手機自動轉底部導覽列） -->
+  <aside class="m365-rail" aria-label="Quire 應用程式切換">
+    <a class="m365-rail-item app-home active" href="./index.html" aria-current="page" title="Quire 首頁（文件庫）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>首頁</span>
+    </a>
+    <div class="m365-rail-divider" role="separator"></div>
+    <a class="m365-rail-item app-word" href="./word.html?blank=1" title="Quire 文件（Word / DOCX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>文件</span>
+    </a>
+    <a class="m365-rail-item app-excel" href="./sheet.html" title="Quire 試算表（Excel / XLSX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>試算表</span>
+    </a>
+    <button type="button" class="m365-rail-item app-ppt is-disabled" aria-disabled="true" title="Quire 簡報（PPTX，開發中）">
+      <span class="m365-rail-soon" aria-hidden="true"></span>
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>簡報</span>
+    </button>
+  </aside>
 
-<main>
-  <div class="actions">
-    <button class="tile" id="btn-open">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.6" aria-hidden="true">
-        <path d="M4 20 V4 h10 l6 6 v10"/><path d="M14 4 v6 h6"/>
-      </svg>
-      <div class="t">開啟檔案</div>
-      <div class="d">DOCX／ODT／XLSX／CSV。依格式自動進入對應編輯器。</div>
-    </button>
-    <button class="tile" id="btn-sample">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.6" aria-hidden="true">
-        <path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>
-      </svg>
-      <div class="t">示範文件</div>
-      <div class="d">內建樣本（含表格），試探編輯器能力面。</div>
-    </button>
-    <button class="tile" id="btn-sheet-new">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#107c41" stroke-width="1.6" aria-hidden="true">
-        <path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/>
-      </svg>
-      <div class="t">新建試算表<span class="badge" style="color:#107c41;border-color:#b7dfc6">新開放</span></div>
-      <div class="d">空白試算表（Sheet），支援公式即時求值與 .xlsx 匯出。</div>
-    </button>
-    <button class="tile" id="btn-sheet-sample">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="#107c41" stroke-width="1.6" aria-hidden="true">
-        <path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11M14 9v11"/>
-      </svg>
-      <div class="t">示範試算表</div>
-      <div class="d">內建雙工作表預算範本（含跨表 SUMIF 與 INDEX/MATCH）。</div>
-    </button>
-  </div>
-  <div class="drop" id="drop">也可把檔案拖進此頁（DOCX／ODT／XLSX／CSV）</div>
-  <div class="error-banner" id="home-error" role="alert" hidden></div>
+  <div class="m365-main">
+    <header class="hub-header">
+      <div class="hub-brand">
+        <svg viewBox="0 0 256 256" aria-hidden="true">
+          <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+          <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+        </svg>
+        <span>Quire 編輯器</span>
+        <span class="hub-badge">技術預覽</span>
+      </div>
+      <div class="hub-search-wrap">
+        <svg class="hub-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+        </svg>
+        <input class="hub-search" id="home-search" type="search" placeholder="搜尋最近開啟的文件或試算表…" aria-label="搜尋最近開啟的檔案" />
+      </div>
+      <div class="hub-privacy-pill">
+        <span class="hub-privacy-dot" aria-hidden="true"></span>
+        <span>本機運算・零上傳</span>
+      </div>
+    </header>
 
-  <h2><span id="recent-title">最近</span><button id="btn-clear" hidden>清空紀錄</button></h2>
-  <div class="rows" id="rows"><div class="empty">讀取中…</div></div>
+    <main class="hub-content">
+      <h1 class="hub-greeting">開始使用 Quire</h1>
 
-  <div class="privacy">
-    <strong>隱私設計：</strong>最近清單與檔案內容只存在<strong>本機瀏覽器</strong>的 IndexedDB（本裝置本瀏覽器可見），
-    零上傳、零網路請求；引擎（WebAssembly）也在你的裝置上執行文件解析與排版。移除項目會真正刪除本機位元組，
-    清空即歸零。本頁是技術預覽：能編輯的欄位以編輯器內「即時生效」標示為準，其餘為開發中。
+      <div class="create-grid">
+        <button class="tile" id="btn-word-blank">
+          <div class="tile-top">
+            <div class="tile-icon-box word">
+              <svg viewBox="0 0 256 256" aria-hidden="true">
+                <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+                <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+              </svg>
+            </div>
+            <span class="pill word">DOCX</span>
+          </div>
+          <div class="t">空白文件</div>
+          <div class="d">建立全新 A4 空白文件，直接於瀏覽器排版與編輯。</div>
+        </button>
+
+        <button class="tile" id="btn-sheet-new">
+          <div class="tile-top">
+            <div class="tile-icon-box excel">
+              <svg viewBox="0 0 256 256" aria-hidden="true">
+                <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+                <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+              </svg>
+            </div>
+            <span class="pill excel">XLSX</span>
+          </div>
+          <div class="t">空白試算表</div>
+          <div class="d">建立空白活頁簿，支援公式即時求值與 .xlsx／.csv 匯出。</div>
+        </button>
+
+        <button class="tile" id="btn-ppt-new" aria-disabled="true" title="簡報功能於路線圖排程中，尚未開放">
+          <div class="tile-top">
+            <div class="tile-icon-box ppt">
+              <svg viewBox="0 0 256 256" aria-hidden="true">
+                <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+                <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+              </svg>
+            </div>
+            <span class="pill ppt">開發中</span>
+          </div>
+          <div class="t">空白簡報</div>
+          <div class="d">PPTX 投影片工作區規劃中，將沿用同一渲染契約。</div>
+        </button>
+
+        <button class="tile" id="btn-open">
+          <div class="tile-top">
+            <div class="tile-icon-box neutral">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#242424" stroke-width="1.8" aria-hidden="true">
+                <path d="M4 20V4h9l7 7v9H4z"/><path d="M13 4v7h7"/>
+              </svg>
+            </div>
+          </div>
+          <div class="t">開啟本機檔案</div>
+          <div class="d">支援 DOCX、ODT、XLSX、CSV，自動進入對應工作區。</div>
+        </button>
+      </div>
+
+      <div class="sample-strip">
+        <button class="sample-btn" id="btn-sample">
+          <svg viewBox="0 0 256 256" aria-hidden="true">
+            <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+            <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+          </svg>
+          <div>
+            <div class="st">體驗示範文件（Word）</div>
+            <div class="sd">內建含表格樣本，立即測試排版與編輯功能</div>
+          </div>
+        </button>
+        <button class="sample-btn" id="btn-sheet-sample">
+          <svg viewBox="0 0 256 256" aria-hidden="true">
+            <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+            <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+          </svg>
+          <div>
+            <div class="st">體驗示範試算表（Excel）</div>
+            <div class="sd">雙工作表 Q4 預算範本，內含跨表 SUMIF 與 INDEX/MATCH</div>
+          </div>
+        </button>
+      </div>
+
+      <div class="drop" id="drop">將本機檔案拖曳至此處即可開啟（DOCX／ODT／XLSX／CSV）</div>
+      <div class="error-banner" id="home-error" role="alert" hidden></div>
+
+      <h2 class="hub-section-title">
+        <span id="recent-title">最近使用的檔案</span>
+        <button id="btn-clear" hidden>清空紀錄</button>
+      </h2>
+      <div class="recent-card">
+        <div class="rows" id="rows"><div class="empty">讀取中…</div></div>
+      </div>
+
+      <div class="privacy">
+        <strong>隱私設計：</strong>最近清單與檔案內容只存在<strong>本機瀏覽器</strong>的 IndexedDB（本裝置本瀏覽器可見），
+        零上傳、零網路請求；引擎（WebAssembly）也在你的裝置上執行文件解析與排版。移除項目會真正刪除本機位元組，清空即歸零。
+      </div>
+    </main>
   </div>
-</main>
+</div>
 
 <input type="file" id="pick" accept=".docx,.odt,.xlsx,.csv" />
 <script type="module" src="./js/home.js"></script>
