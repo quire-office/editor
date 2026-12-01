@@ -595,6 +595,16 @@ export function exportCsvText(core, sheetIdx = core.activeSheetIndex) {
 
 export const SHEET_IMPORT_EXT_RE = /\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i;
 
+/**
+ * 檔名首尾正規化（與 vendor/renderer.js 同口徑）：剝除首尾空白與行動端不可見控制字元。
+ */
+export function normalizeSheetFileName(fileName) {
+  const raw = String(fileName || '');
+  const strip =
+    ' \\t\\n\\r\\f\\v\\u00a0\\u1680\\u2000-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u205f\\u2060-\\u2069\\u3000\\ufeff';
+  return raw.replace(new RegExp(`^[${strip}]+|[${strip}]+$`, 'g'), '');
+}
+
 export function importTsvText(text, sheetName = '工作表1') {
   const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const cells = new Map();
@@ -675,7 +685,8 @@ function arrayToSheetCells(arr) {
 }
 
 export function importJsonText(text, sheetName = '工作表1') {
-  const parsed = JSON.parse(text);
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const parsed = JSON.parse(clean);
   const sheets = [];
   if (Array.isArray(parsed)) {
     sheets.push({ name: sheetName, cells: arrayToSheetCells(parsed), colWidths: new Map(), rowHeights: new Map(), merges: [] });
@@ -721,16 +732,30 @@ export function exportJsonText(core) {
   return JSON.stringify(out, null, 2) + '\n';
 }
 
+const XML_NAMED_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
 function unescXmlText(s) {
-  return String(s || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#([0-9]+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)));
+  // 單次掃描解碼：避免先解 &amp; 致二次解碼，並以 try/range 防非法碼點 RangeError
+  return String(s || '').replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g, (match, hex, dec, name) => {
+    if (hex !== undefined || dec !== undefined) {
+      const cp = hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10);
+      if (!Number.isFinite(cp) || cp < 0 || cp > 0x10FFFF) return '\uFFFD';
+      try {
+        return String.fromCodePoint(cp);
+      } catch {
+        return '\uFFFD';
+      }
+    }
+    const mapped = XML_NAMED_ENTITIES[name.toLowerCase()];
+    return mapped !== undefined ? mapped : match;
+  });
 }
 
 function escXmlAttr(s) {
@@ -751,14 +776,15 @@ export function importHtmlTableText(text, sheetName = '工作表1') {
     let wm;
     while ((wm = wsRe.exec(text)) !== null) {
       const scells = new Map();
-      const rowRe = /<Row\b[^>]*>([\s\S]*?)<\/Row>/gi;
+      const rowRe = /<Row\b([^>]*)>([\s\S]*?)<\/Row>/gi;
       let rm, r = 0;
       while ((rm = rowRe.exec(wm[2])) !== null) {
-        r++;
+        const rIdxM = rm[1].match(/ss:Index="(\d+)"/i);
+        r = rIdxM ? Number(rIdxM[1]) : r + 1;
         let c = 0;
         const cellRe = /<Cell\b([^>]*)>([\s\S]*?)<\/Cell>/gi;
         let cm;
-        while ((cm = cellRe.exec(rm[1])) !== null) {
+        while ((cm = cellRe.exec(rm[2])) !== null) {
           const idxM = cm[1].match(/ss:Index="(\d+)"/i);
           c = idxM ? Number(idxM[1]) : c + 1;
           const fM = cm[1].match(/ss:Formula="([^"]+)"/i);
@@ -772,9 +798,14 @@ export function importHtmlTableText(text, sheetName = '工作表1') {
     if (sheets.length) return { sheets };
   }
 
+  // 先剝除 <script>/<style> 再解析 HTML <tr>，避免樣式或腳本中的字面量誤入表格
+  const cleanedHtml = String(text || '')
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style\s*>/gi, '');
+
   const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
   let rm, r = 0;
-  while ((rm = rowRe.exec(text)) !== null) {
+  while ((rm = rowRe.exec(cleanedHtml)) !== null) {
     r++;
     let c = 0;
     const cellRe = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
@@ -816,6 +847,61 @@ export function exportHtmlTableText(core, sheetIdx = core.activeSheetIndex) {
   );
 }
 
+/**
+ * H4：OpenFormula (of:=...) ↔ A1 公式雙向轉換（僅轉非字串字面量區域）
+ */
+function openFormulaToA1(formulaStr) {
+  let f = unescXmlText(formulaStr).replace(/^of:/i, '').trim();
+  if (!f.startsWith('=')) f = '=' + f;
+  // 依雙引號切分，只轉換引號外之參照與參數分隔符
+  const parts = f.split(/("(?:[^"]|"")*")/g);
+  for (let i = 0; i < parts.length; i += 2) {
+    let seg = parts[i];
+    // [Sheet2.$A$1:.$B$2] / ['Sheet 2'.A1:.B2] / [.$A$1:.$B$2] / [.A1]
+    // HIGH-3（覆核）：LibreOffice 輸出的跨表前綴是 [$Sheet2.$A$1]（前導 $ 在表名前），
+    // 表名與參照內 $ 皆可選，故一律先容許 \$；區間尾端的表名（:$S1.$A$2）必須捕捉，
+    // 否則跨表區間會被轉成丟尾端表名的半對照（實測缺陷：S1!$A$1:$A$2）。
+    seg = seg.replace(
+      /\[\$?(?:'([^']+)'|([A-Za-z0-9_\u4e00-\u9fff-]+))?\.(\$?[A-Z]+\$?[0-9]+)(?::\$?(?:'([^']+)'|([A-Za-z0-9_\u4e00-\u9fff-]+))?\.(\$?[A-Z]+\$?[0-9]+))?\]/gi,
+      (_, qSheet, uSheet, a, qSheetB, uSheetB, b) => {
+        const sheetQ = qSheet || (b ? qSheetB : undefined);
+        const sheetU = uSheet || (b ? uSheetB : undefined);
+        if (!b) return sheetQ ? `'${sheetQ}'!${a}` : sheetU ? `${sheetU}!${a}` : a;
+        const tail = sheetQ ? `'${sheetQ}'!${b}` : sheetU ? `${sheetU}!${b}` : b;
+        return sheetQ ? `'${sheetQ}'!${a}:${tail}` : sheetU ? `${sheetU}!${a}:${tail}` : `${a}:${b}`;
+      },
+    );
+    // OpenFormula 參數分隔符 ';' → 本倉求值器 ','
+    seg = seg.replace(/;/g, ',');
+    parts[i] = seg;
+  }
+  return parts.join('');
+}
+
+function a1ToOpenFormula(rawFormula) {
+  let f = String(rawFormula || '').trim();
+  if (!f.startsWith('=')) f = '=' + f;
+  const parts = f.split(/("(?:[^"]|"")*")/g);
+  for (let i = 0; i < parts.length; i += 2) {
+    let seg = parts[i];
+    // 先把函數參數 ',' 轉 OpenFormula ';'
+    seg = seg.replace(/,/g, ';');
+    // 包裝跨表或同表儲存格／區間參照：'Sheet 2'!A1:B2 / Sheet2!A1 / $A$1:$B$2 / A1
+    // 前後邊界守衛避免誤包函數名（LOG10(）或科學記號（1E5）
+    // HIGH-3（覆核）：加 i 旗標支援小寫參照（用戶手打 =sum(a1:a2)）；
+    // 函數名誤包仍由後視 (?<![A-Za-z0-9_]) 與前衛 (?![A-Za-z0-9_(]) 阻擋。
+    seg = seg.replace(
+      /(?<![A-Za-z0-9_])(?:('(?:[^']|'')+'|[A-Za-z0-9_\u4e00-\u9fff-]+)!)?(\$?[A-Z]{1,3}\$?[0-9]+)(?::(\$?[A-Z]{1,3}\$?[0-9]+))?(?![A-Za-z0-9_(])/gi,
+      (m, sh, a, b) => {
+        const prefix = sh ? `${sh}.` : '.';
+        return b ? `[${prefix}${a}:.${b}]` : `[${prefix}${a}]`;
+      },
+    );
+    parts[i] = seg;
+  }
+  return `of:${parts.join('')}`;
+}
+
 export async function importOdsBytes(bytes) {
   const entries = await readZipEntries(bytes);
   const contentBuf = entries.get('content.xml');
@@ -830,12 +916,14 @@ export async function importOdsBytes(bytes) {
     const name = nameM ? unescXmlText(nameM[1]) : `工作表${sheets.length + 1}`;
     const cells = new Map();
     let r = 0;
+    // H4：保留表內空白間隔列座標，延遲推進 r（尾端百萬空列不耗記憶體，表內空列零位移）
+    let pendingEmptyRows = 0;
 
     const rowRe = /<table:table-row\b([^>]*)>([\s\S]*?)<\/table:table-row>/g;
     let rm;
     while ((rm = rowRe.exec(tm[2])) !== null) {
       const rRepM = rm[1].match(/table:number-rows-repeated="(\d+)"/);
-      const rRep = rRepM ? Math.min(Number(rRepM[1]), 200) : 1;
+      const rawRRep = rRepM ? Math.max(1, Number(rRepM[1])) : 1;
       const cellRe = /<table:(?:table-cell|covered-table-cell)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:(?:table-cell|covered-table-cell)>)/g;
       const rowParsed = [];
       let cm;
@@ -843,27 +931,30 @@ export async function importOdsBytes(bytes) {
         const attrs = cm[1] || '';
         const body = cm[2] || '';
         const cRepM = attrs.match(/table:number-columns-repeated="(\d+)"/);
-        const cRep = cRepM ? Math.min(Number(cRepM[1]), 200) : 1;
+        const rawCRep = cRepM ? Math.max(1, Number(cRepM[1])) : 1;
         const formulaM = attrs.match(/table:formula="([^"]+)"/);
         const valM = attrs.match(/office:value="([^"]+)"/);
         const valTypeM = attrs.match(/office:value-type="([^"]+)"/);
         let raw = '';
         if (formulaM) {
-          let f = unescXmlText(formulaM[1]).replace(/^of:/i, '');
-          if (!f.startsWith('=')) f = '=' + f;
-          // 簡化 ODS 儲存格參照 [.A1:.B2] → A1:B2
-          f = f.replace(/\[\.?([A-Z]+[0-9]+)(?::\.?([A-Z]+[0-9]+))?\]/g, (_, a, b) => (b ? `${a}:${b}` : a));
-          raw = f;
+          raw = openFormulaToA1(formulaM[1]);
         } else if (valM && (valTypeM?.[1] === 'float' || valTypeM?.[1] === 'currency' || valTypeM?.[1] === 'percentage')) {
           raw = valM[1];
         } else if (body) {
           const ps = [...body.matchAll(/<text:p\b[^>]*>([\s\S]*?)<\/text:p>/g)].map((m) => unescXmlText(m[1].replace(/<[^>]+>/g, '')));
           raw = ps.join('\n');
         }
-        rowParsed.push({ raw, cRep });
+        rowParsed.push({ raw, cRep: raw !== '' ? Math.min(rawCRep, 1000) : rawCRep });
       }
       const hasAny = rowParsed.some((x) => x.raw !== '');
-      const repeatCount = hasAny ? rRep : Math.min(rRep, 1);
+      if (!hasAny) {
+        // 累積空白列數，若後續還有資料列則精準推進座標；若在表尾則自然忽略
+        pendingEmptyRows += rawRRep;
+        continue;
+      }
+      r += pendingEmptyRows;
+      pendingEmptyRows = 0;
+      const repeatCount = Math.min(rawRRep, 1000);
       for (let rr = 0; rr < repeatCount; rr++) {
         r++;
         let c = 0;
@@ -913,10 +1004,11 @@ export function exportOdsBytes(core) {
           cellsXml.push('<table:table-cell/>');
         } else if (raw.startsWith('=')) {
           const disp = valToDisplay(ev);
+          const ofFormula = a1ToOpenFormula(raw);
           const numAttr = ev && ev.type === 'number'
             ? ` office:value-type="float" office:value="${ev.value}"`
             : ' office:value-type="string"';
-          cellsXml.push(`<table:table-cell table:formula="of:${escXmlAttr(raw)}"${numAttr}><text:p>${escXmlAttr(disp)}</text:p></table:table-cell>`);
+          cellsXml.push(`<table:table-cell table:formula="${escXmlAttr(ofFormula)}"${numAttr}><text:p>${escXmlAttr(disp)}</text:p></table:table-cell>`);
         } else if (ev && ev.type === 'number') {
           cellsXml.push(`<table:table-cell office:value-type="float" office:value="${ev.value}"><text:p>${escXmlAttr(String(ev.value))}</text:p></table:table-cell>`);
         } else {
@@ -932,7 +1024,8 @@ export function exportOdsBytes(core) {
     '<?xml version="1.0" encoding="UTF-8"?>' +
     '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
     'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
-    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">' +
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" ' +
+    'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.2">' +
     `<office:body><office:spreadsheet>${tablesXml}</office:spreadsheet></office:body>` +
     '</office:document-content>';
 
@@ -944,8 +1037,9 @@ export function exportOdsBytes(core) {
 }
 
 export async function importSheetFileBytes(bytes, fileName = 'workbook.xlsx') {
-  const ext = String(fileName || '').split('.').pop().toLowerCase();
-  const baseName = String(fileName || '工作表1').replace(/\.[^.]+$/, '') || '工作表1';
+  const cleanName = normalizeSheetFileName(fileName);
+  const ext = cleanName.split('.').pop().toLowerCase();
+  const baseName = (cleanName || '工作表1').replace(/\.[^.]+$/, '') || '工作表1';
   if (ext === 'xlsx') return importXlsxBytes(bytes);
   if (ext === 'ods') return importOdsBytes(bytes);
   if (ext === 'csv') return importCsvText(new TextDecoder('utf-8').decode(bytes), baseName);

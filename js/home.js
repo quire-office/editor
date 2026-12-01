@@ -65,7 +65,9 @@ const drop = document.getElementById('drop');
 const errorBanner = document.getElementById('home-error');
 
 function targetPage(name) {
-  return SHEET_EXT_RE.test(name || '') ? './sheet.html' : './word.html';
+  // MEDIUM-2（覆核）：路由判斷必須先過 normalizeFileName（剝除零寬等不可見尾碼），
+  // 否則行動端帶尾碼的 .tsv 會誤導向 word.html（檔名比對與實際開檔不同源）。
+  return SHEET_EXT_RE.test(normalizeFileName(name || '')) ? './sheet.html' : './word.html';
 }
 
 function showError(msg) {
@@ -123,7 +125,7 @@ function setEmptyMessage(text) {
 }
 
 function createDocIcon(name = '') {
-  const isSheet = SHEET_EXT_RE.test(name);
+  const isSheet = SHEET_EXT_RE.test(normalizeFileName(name || ''));
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', '20');
   svg.setAttribute('height', '20');
@@ -148,7 +150,7 @@ function validateFile(file) {
   // 尾端附加零寬／雙向／BOM 字元，正則對 raw name 直測會把合法 .odt 硬擋在門外
   // （同 renderer.js normalizeFileName 處理過的 11-09 行動端缺陷，不得回退）。
   if (!ALLOWED_EXT_RE.test(normalizeFileName(file.name || ''))) {
-    showError('僅支援 .docx／.odt／.xlsx／.csv 格式的檔案。');
+    showError('僅支援 .docx／.doc／.odt／.rtf／.txt／.md／.html／.xlsx／.ods／.csv／.tsv／.json／.xls 格式的檔案。');
     return false;
   }
   if (!file.size || file.size <= 0) {

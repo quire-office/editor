@@ -23,6 +23,18 @@ const LATIN1_DECODER = new TextDecoder('windows-1252', { fatal: false });
 
 export const WORD_IMPORT_EXT_RE = /\.(docx|doc|odt|rtf|txt|md|markdown|html|htm)$/i;
 export const WORD_CONVERT_EXT_RE = /\.(doc|rtf|txt|md|markdown|html|htm)$/i;
+export const WORD_OPEN_ACCEPT = '.docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm';
+
+/**
+ * 檔名首尾正規化（與 vendor/renderer.js normalizeFileName 同口徑，零 import）：
+ * 去除首尾空白與行動端檔案 App 常附帶之零寬／雙向／BOM 不可見字元。
+ */
+export function normalizeImportFileName(fileName) {
+  const raw = String(fileName || '');
+  const strip =
+    ' \\t\\n\\r\\f\\v\\u00a0\\u1680\\u2000-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u205f\\u2060-\\u2069\\u3000\\ufeff';
+  return raw.replace(new RegExp(`^[${strip}]+|[${strip}]+$`, 'g'), '');
+}
 
 // ---------------------------------------------------------------------------
 // 1. 零依賴 ZIP (Store) 與標準 DOCX 建構器
@@ -221,20 +233,37 @@ function isOle2(bytes) {
     bytes[4] === 0xA1 && bytes[5] === 0xB1 && bytes[6] === 0x1A && bytes[7] === 0xE1;
 }
 
+const MAX_OLE2_CHAIN_STEPS = 1 << 20;
+
 function parseOle2Streams(bytes) {
+  if (!isOle2(bytes)) {
+    throw new Error('不是合法的 OLE2 檔案（缺少標準複合檔案標頭或長度不足 512 位元組）。');
+  }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const sectorShift = dv.getUint16(30, true);
   const miniSectorShift = dv.getUint16(32, true);
+  // 合法扇區大小：MS-CFB 支援 1<<7..1<<16（標準 v3=512、v4=4096）；
+  // 迷你扇區標準為 1<<6=64（允許 1<<4..sectorShift，不得大於主扇區）。
+  if (sectorShift < 7 || sectorShift > 16) {
+    throw new Error(`不是合法的 OLE2 檔案（無效的扇區位移 sectorShift=${sectorShift}）。`);
+  }
+  if (miniSectorShift < 4 || miniSectorShift > sectorShift || miniSectorShift > 16) {
+    throw new Error(`不是合法的 OLE2 檔案（無效的迷你扇區位移 miniSectorShift=${miniSectorShift}）。`);
+  }
   const sectorSize = 1 << sectorShift;
   const miniSectorSize = 1 << miniSectorShift;
   const firstDirSector = dv.getUint32(48, true);
-  const miniCutoff = dv.getUint32(56, true) || 4096;
+  const rawMiniCutoff = dv.getUint32(56, true) || 4096;
+  // MS-CFB v3 標準 miniCutoff=4096（大於 512 扇區）；鉗制於 <= Math.max(sectorSize, 4096) 且 <= bytes.length 防 DoS
+  const miniCutoff = Math.min(rawMiniCutoff, Math.max(sectorSize, 4096), bytes.length);
   const firstMiniFatSector = dv.getUint32(60, true);
   const firstDifatSector = dv.getUint32(68, true);
   const numDifatSectors = dv.getUint32(72, true);
+  const maxSectorIndex = Math.ceil(bytes.length / sectorSize);
 
   const sectorOffset = (sec) => (sec + 1) * sectorSize;
   const readSector = (sec) => {
+    if (!Number.isInteger(sec) || sec < 0 || sec >= maxSectorIndex) return null;
     const off = sectorOffset(sec);
     if (off < 0 || off >= bytes.length) return null;
     const end = Math.min(off + sectorSize, bytes.length);
@@ -246,43 +275,78 @@ function parseOle2Streams(bytes) {
   for (let i = 0; i < 109; i++) {
     const s = dv.getUint32(76 + i * 4, true);
     if (s !== FREESECT && s !== ENDOFCHAIN && s !== FATSECT && s !== DIFSECT) {
+      if (s >= maxSectorIndex) {
+        throw new Error(`OLE2 標頭 DIFAT 指向越界扇區 (${s})。`);
+      }
       fatSectors.push(s);
     }
   }
   let difSec = firstDifatSector;
-  let difGuard = 0;
+  let difSteps = 0;
+  const difVisited = new Set();
   const entriesPerSec = (sectorSize / 4) - 1;
-  while (difSec !== ENDOFCHAIN && difSec !== FREESECT && difGuard < numDifatSectors + 4) {
-    difGuard++;
+  const maxDifatSteps = Math.min(numDifatSectors + 4, maxSectorIndex + 1, MAX_OLE2_CHAIN_STEPS);
+  while (difSec !== ENDOFCHAIN && difSec !== FREESECT) {
+    if (difSteps >= MAX_OLE2_CHAIN_STEPS || difSteps >= maxDifatSteps || difVisited.has(difSec)) {
+      throw new Error('OLE2 DIFAT 扇區鏈異常（偵測到循環或超出上限）。');
+    }
+    if (difSec >= maxSectorIndex) {
+      throw new Error(`OLE2 DIFAT 扇區索引越界 (${difSec})。`);
+    }
+    difVisited.add(difSec);
+    difSteps++;
     const buf = readSector(difSec);
-    if (!buf || buf.length < sectorSize) break;
+    if (!buf || buf.length < sectorSize) {
+      throw new Error(`OLE2 DIFAT 扇區 ${difSec} 截斷或無法讀取。`);
+    }
     const sdv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     for (let i = 0; i < entriesPerSec; i++) {
       const s = sdv.getUint32(i * 4, true);
       if (s !== FREESECT && s !== ENDOFCHAIN && s !== FATSECT && s !== DIFSECT) {
+        if (s >= maxSectorIndex) {
+          throw new Error(`OLE2 DIFAT 指向越界 FAT 扇區 (${s})。`);
+        }
         fatSectors.push(s);
+        if (fatSectors.length > MAX_OLE2_CHAIN_STEPS) {
+          throw new Error('OLE2 FAT 扇區數量超出安全上限。');
+        }
       }
     }
     difSec = sdv.getUint32(entriesPerSec * 4, true);
   }
 
-  // 2. Build FAT table
+  // 2. Build FAT table（缺扇區直接報錯，不靜默略過以免後續索引位移）
   const fat = [];
   for (const fs of fatSectors) {
     const buf = readSector(fs);
-    if (!buf) continue;
+    if (!buf || buf.length < 4) {
+      throw new Error(`OLE2 FAT 扇區 ${fs} 無法讀取或檔案截斷。`);
+    }
     const sdv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const count = Math.floor(buf.length / 4);
-    for (let i = 0; i < count; i++) fat.push(sdv.getUint32(i * 4, true));
+    for (let i = 0; i < count; i++) {
+      fat.push(sdv.getUint32(i * 4, true));
+      if (fat.length > MAX_OLE2_CHAIN_STEPS) {
+        throw new Error('OLE2 FAT 條目數超出安全上限。');
+      }
+    }
   }
 
   const readChain = (startSec, maxLen = Infinity) => {
     const chunks = [];
     let total = 0;
     let cur = startSec;
+    let steps = 0;
     const visited = new Set();
-    while (cur !== ENDOFCHAIN && cur !== FREESECT && cur < fat.length && !visited.has(cur) && total < maxLen) {
+    while (cur !== ENDOFCHAIN && cur !== FREESECT && total < maxLen) {
+      if (cur >= fat.length || cur >= maxSectorIndex) {
+        throw new Error(`OLE2 扇區鏈索引越界 (${cur})。`);
+      }
+      if (visited.has(cur) || steps >= MAX_OLE2_CHAIN_STEPS) {
+        throw new Error('OLE2 扇區鏈異常（偵測到循環或步數超限）。');
+      }
       visited.add(cur);
+      steps++;
       const secBuf = readSector(cur);
       if (!secBuf) break;
       chunks.push(secBuf);
@@ -301,8 +365,11 @@ function parseOle2Streams(bytes) {
     return out;
   };
 
-  // 3. Parse Directory entries
-  const dirBytes = readChain(firstDirSector);
+  // 3. Parse Directory entries（檢查 size 不得超過檔案總長）
+  if (firstDirSector === ENDOFCHAIN || firstDirSector === FREESECT || firstDirSector >= fat.length) {
+    throw new Error('OLE2 目錄起始扇區無效。');
+  }
+  const dirBytes = readChain(firstDirSector, bytes.length);
   const entries = [];
   for (let off = 0; off + 128 <= dirBytes.length; off += 128) {
     const edv = new DataView(dirBytes.buffer, dirBytes.byteOffset + off, 128);
@@ -313,6 +380,9 @@ function parseOle2Streams(bytes) {
     const name = UTF16LE_DECODER.decode(rawName);
     const startSec = edv.getUint32(116, true);
     const size = edv.getUint32(120, true);
+    if ((objType === 2 || objType === 5) && size > bytes.length) {
+      throw new Error(`OLE2 目錄項「${name}」宣告大小 (${size}) 超出檔案長度 (${bytes.length})。`);
+    }
     entries.push({ name, objType, startSec, size });
   }
 
@@ -320,7 +390,7 @@ function parseOle2Streams(bytes) {
   const root = entries.find((e) => e.objType === 5);
   const miniStream = root && root.size > 0 ? readChain(root.startSec, root.size) : new Uint8Array(0);
   const miniFatBytes = (firstMiniFatSector !== ENDOFCHAIN && firstMiniFatSector !== FREESECT)
-    ? readChain(firstMiniFatSector)
+    ? readChain(firstMiniFatSector, bytes.length)
     : new Uint8Array(0);
   const miniFat = [];
   if (miniFatBytes.length >= 4) {
@@ -329,25 +399,36 @@ function parseOle2Streams(bytes) {
   }
 
   const readMiniChain = (startSec, size) => {
-    const out = new Uint8Array(size);
+    const safeSize = Math.min(size, miniStream.length);
+    const out = new Uint8Array(safeSize);
     let pos = 0;
     let cur = startSec;
+    let steps = 0;
     const visited = new Set();
-    while (cur !== ENDOFCHAIN && cur !== FREESECT && cur < miniFat.length && !visited.has(cur) && pos < size) {
+    while (cur !== ENDOFCHAIN && cur !== FREESECT && pos < safeSize) {
+      if (cur >= miniFat.length) {
+        throw new Error(`OLE2 迷你扇區鏈索引越界 (${cur})。`);
+      }
+      if (visited.has(cur) || steps >= MAX_OLE2_CHAIN_STEPS) {
+        throw new Error('OLE2 迷你扇區鏈異常（偵測到循環或步數超限）。');
+      }
       visited.add(cur);
+      steps++;
       const off = cur * miniSectorSize;
-      if (off >= miniStream.length) break;
-      const take = Math.min(miniSectorSize, size - pos, miniStream.length - off);
+      if (off < 0 || off >= miniStream.length) break;
+      const take = Math.min(miniSectorSize, safeSize - pos, miniStream.length - off);
       out.set(miniStream.subarray(off, off + take), pos);
       pos += take;
       cur = miniFat[cur];
     }
-    return out;
+    return out.subarray(0, pos);
   };
 
+  // C6：同名流保留第一個（根目錄順序優先，防 ObjectPool 內嵌 OLE 物件覆蓋主文件流）
   const streams = new Map();
   for (const e of entries) {
     if (e.objType !== 2) continue;
+    if (streams.has(e.name)) continue;
     const data = e.size < miniCutoff && miniStream.length > 0
       ? readMiniChain(e.startSec, e.size)
       : readChain(e.startSec, e.size);
@@ -358,9 +439,9 @@ function parseOle2Streams(bytes) {
 
 function stripWordControlText(rawText) {
   // 移除 Word 欄位控制字元（0x13 欄位起 / 0x14 欄位分隔 / 0x15 欄位迄），保留欄位顯示結果
-  let out = '';
+  const parts = [];
   let depth = 0;
-  let inResult = [];
+  const inResult = [];
   for (let i = 0; i < rawText.length; i++) {
     const code = rawText.charCodeAt(i);
     if (code === 0x13) {
@@ -371,22 +452,31 @@ function stripWordControlText(rawText) {
     } else if (code === 0x15) {
       if (depth > 0) depth--;
       if (inResult.length > 0) inResult.pop();
-    } else if (depth === 0 || inResult[inResult.length - 1]) {
+    } else if (depth === 0 || inResult.every(Boolean)) {
       if (code === 0x07) {
-        out += '\t';
+        // Word 表格：連續 0x07 0x07 為列尾（換段），單一 0x07 為格尾（Tab）
+        if (i + 1 < rawText.length && rawText.charCodeAt(i + 1) === 0x07) {
+          parts.push('\r');
+          i++;
+        } else {
+          parts.push('\t');
+        }
       } else if (code === 0x0B || code === 0x0C) {
-        out += '\r';
+        parts.push('\r');
       } else if (code === 0x01 || code === 0x08 || code === 0x02 || code === 0x05) {
         // 內嵌圖／註腳參考佔位字元
       } else if (code >= 0x20 || code === 0x0D || code === 0x09) {
-        out += rawText[i];
+        parts.push(rawText[i]);
       }
     }
   }
-  return out;
+  return parts.join('');
 }
 
 export function parseLegacyDocToParagraphs(bytes) {
+  if (!bytes || bytes.length === 0) {
+    throw new Error('檔案內容為空，無法解析 .doc。');
+  }
   // 先檢查偽裝副檔名的 RTF / HTML
   const headText = UTF8_DECODER.decode(bytes.subarray(0, Math.min(bytes.length, 256))).trimStart();
   if (headText.startsWith('{\\rtf')) {
@@ -397,13 +487,13 @@ export function parseLegacyDocToParagraphs(bytes) {
   }
 
   if (!isOle2(bytes)) {
-    throw new Error('非有效的 Word 97–2003 (.doc) OLE2 複合檔案格式。');
+    throw new Error('不是合法的 OLE2 檔案：非有效的 Word 97–2003 (.doc) 複合檔案格式。');
   }
 
   const streams = parseOle2Streams(bytes);
   const wordDoc = streams.get('WordDocument');
   if (!wordDoc || wordDoc.length < 0x1B0) {
-    throw new Error('此 OLE2 檔案缺少 WordDocument 資料流，非標準 .doc 文件。');
+    throw new Error('此 OLE2 檔案缺少 WordDocument 資料流或標頭截斷，非標準 .doc 文件。');
   }
 
   const wdv = new DataView(wordDoc.buffer, wordDoc.byteOffset, wordDoc.byteLength);
@@ -419,86 +509,98 @@ export function parseLegacyDocToParagraphs(bytes) {
     throw new Error('此 .doc 文件已加密（受密碼保護），目前不支援開啟加密檔案。');
   }
 
+  if (nFib < 0x00C1) {
+    throw new Error('此 .doc 為過舊之 Word 6.0／95 二進位格式（缺少 Unicode Piece Table），為避免亂碼已拒絕開啟，請先於 Word／LibreOffice 另存為 .docx。');
+  }
+
   const tableName = (flags & 0x0200) !== 0 ? '1Table' : '0Table';
   const tableStream = streams.get(tableName) || streams.get('1Table') || streams.get('0Table');
+  if (!tableStream || tableStream.length === 0) {
+    throw new Error(`此 .doc 缺少必要資料流（${tableName}），無法解析正文。`);
+  }
 
-  let fullText = '';
+  const ccpText = wdv.getUint32(0x004C, true);
+  const fcClx = wdv.getUint32(0x01A2, true);
+  const lcbClx = wdv.getUint32(0x01A6, true);
+  if (lcbClx === 0 || fcClx + lcbClx > tableStream.length) {
+    throw new Error('此 .doc 的 Clx／Piece Table 範圍無效或超出資料流長度，無法安全解析正文。');
+  }
 
-  // Word 97+ (nFib >= 0x00C1): 透過 Table Stream 內的 Clx -> PlcPcd (Piece Table) 萃取精準文字
-  if (nFib >= 0x00C1 && tableStream && wordDoc.length >= 0x1AA) {
-    const ccpText = wdv.getUint32(0x004C, true);
-    const fcClx = wdv.getUint32(0x01A2, true);
-    const lcbClx = wdv.getUint32(0x01A6, true);
+  let pos = fcClx;
+  const end = fcClx + lcbClx;
+  const tdv = new DataView(tableStream.buffer, tableStream.byteOffset, tableStream.byteLength);
 
-    if (lcbClx > 0 && fcClx + lcbClx <= tableStream.length) {
-      let pos = fcClx;
-      const end = fcClx + lcbClx;
-      const tdv = new DataView(tableStream.buffer, tableStream.byteOffset, tableStream.byteLength);
+  // 跳過前置 Prc (0x01) 區塊，定位 Pcdt (0x02)
+  let prcGuard = 0;
+  while (pos < end && tableStream[pos] === 0x01) {
+    if (pos + 3 > end || prcGuard++ > 65536) {
+      throw new Error('此 .doc 的 Clx Prc 區塊損毀。');
+    }
+    const cbGrpprl = tdv.getInt16(pos + 1, true);
+    if (cbGrpprl < 0 || pos + 3 + cbGrpprl > end) {
+      throw new Error('此 .doc 的 Clx Prc 長度越界。');
+    }
+    pos += 3 + cbGrpprl;
+  }
 
-      // 跳過前置 Prc (0x01) 區塊，定位 Pcdt (0x02)
-      while (pos < end && tableStream[pos] === 0x01) {
-        if (pos + 3 > end) break;
-        const cbGrpprl = tdv.getInt16(pos + 1, true);
-        pos += 3 + Math.max(0, cbGrpprl);
-      }
+  if (pos + 5 > end || tableStream[pos] !== 0x02) {
+    throw new Error('此 .doc 缺少有效的 Pcdt (Piece Table) 區塊，無法解析正文。');
+  }
 
-      if (pos + 5 <= end && tableStream[pos] === 0x02) {
-        const lcbPcdt = tdv.getUint32(pos + 1, true);
-        const pcdStart = pos + 5;
-        if (lcbPcdt >= 12 && pcdStart + lcbPcdt <= tableStream.length) {
-          // n pieces => (n+1)*4 bytes of CPs + n*8 bytes of PCDs = 12*n + 4
-          const n = Math.floor((lcbPcdt - 4) / 12);
-          const cpArr = [];
-          for (let i = 0; i <= n; i++) {
-            cpArr.push(tdv.getUint32(pcdStart + i * 4, true));
-          }
-          const pcdBase = pcdStart + (n + 1) * 4;
-          const pieces = [];
-          let collected = 0;
+  const lcbPcdt = tdv.getUint32(pos + 1, true);
+  const pcdStart = pos + 5;
+  if (lcbPcdt < 16 || (lcbPcdt - 4) % 12 !== 0 || pcdStart + lcbPcdt > end) {
+    throw new Error(`此 .doc 的 PlcPcd 長度不合法 (lcbPcdt=${lcbPcdt})。`);
+  }
 
-          for (let i = 0; i < n; i++) {
-            const cpStart = cpArr[i];
-            const cpEnd = cpArr[i + 1];
-            if (cpEnd <= cpStart) continue;
-            // 只收正文範圍（ccpText 之後為頁首／註腳／文字框）
-            if (ccpText > 0 && cpStart >= ccpText) break;
-            const charCount = ccpText > 0 ? Math.min(cpEnd, ccpText) - cpStart : (cpEnd - cpStart);
-            if (charCount <= 0) continue;
-
-            const rawFc = tdv.getUint32(pcdBase + i * 8 + 2, true);
-            const isCompressed = (rawFc & 0x40000000) !== 0;
-            if (isCompressed) {
-              const byteOff = (rawFc & ~0x40000000) >>> 1;
-              if (byteOff < wordDoc.length) {
-                const slice = wordDoc.subarray(byteOff, Math.min(wordDoc.length, byteOff + charCount));
-                pieces.push(LATIN1_DECODER.decode(slice));
-                collected += charCount;
-              }
-            } else {
-              const byteOff = rawFc;
-              if (byteOff < wordDoc.length) {
-                const slice = wordDoc.subarray(byteOff, Math.min(wordDoc.length, byteOff + charCount * 2));
-                pieces.push(UTF16LE_DECODER.decode(slice));
-                collected += charCount;
-              }
-            }
-            if (ccpText > 0 && collected >= ccpText) break;
-          }
-          fullText = pieces.join('');
-        }
-      }
+  // n pieces => (n+1)*4 bytes of CPs + n*8 bytes of PCDs = 12*n + 4
+  const n = (lcbPcdt - 4) / 12;
+  const cpArr = new Array(n + 1);
+  for (let i = 0; i <= n; i++) {
+    cpArr[i] = tdv.getUint32(pcdStart + i * 4, true);
+    if (i > 0 && cpArr[i] < cpArr[i - 1]) {
+      throw new Error(`此 .doc 的 Piece Table cp 陣列非單調遞增（index=${i}），檔案結構受損。`);
     }
   }
 
-  // Word 6.0 / 95 或無 Piece Table 退回：讀取 fcMin..fcMac
-  if (!fullText) {
-    const fcMin = wdv.getUint32(0x0018, true);
-    const fcMac = wdv.getUint32(0x001C, true);
-    if (fcMac > fcMin && fcMac <= wordDoc.length) {
-      fullText = LATIN1_DECODER.decode(wordDoc.subarray(fcMin, fcMac));
+  const pcdBase = pcdStart + (n + 1) * 4;
+  const pieces = [];
+  let collected = 0;
+
+  for (let i = 0; i < n; i++) {
+    const cpStart = cpArr[i];
+    const cpEnd = cpArr[i + 1];
+    if (cpEnd <= cpStart) continue;
+    // 只收正文範圍（ccpText 之後為頁首／註腳／文字框）
+    if (ccpText > 0 && cpStart >= ccpText) break;
+    const charCount = ccpText > 0 ? Math.min(cpEnd, ccpText) - cpStart : (cpEnd - cpStart);
+    if (charCount <= 0) continue;
+
+    const rawFc = tdv.getUint32(pcdBase + i * 8 + 2, true);
+    const isCompressed = (rawFc & 0x40000000) !== 0;
+    // MS-DOC §2.9.73：僅 bits 0..29 為有效 fc（bit 30=fCompressed、bit 31=保留位必須遮罩）
+    const fcVal = rawFc & 0x3FFFFFFF;
+    if (isCompressed) {
+      const byteOff = fcVal >>> 1;
+      if (byteOff >= wordDoc.length) {
+        throw new Error(`此 .doc 的壓縮 Piece 偏移越界 (fc=${byteOff} >= ${wordDoc.length})。`);
+      }
+      const slice = wordDoc.subarray(byteOff, Math.min(wordDoc.length, byteOff + charCount));
+      pieces.push(LATIN1_DECODER.decode(slice));
+      collected += charCount;
+    } else {
+      const byteOff = fcVal;
+      if (byteOff >= wordDoc.length) {
+        throw new Error(`此 .doc 的 Unicode Piece 偏移越界 (fc=${byteOff} >= ${wordDoc.length})。`);
+      }
+      const slice = wordDoc.subarray(byteOff, Math.min(wordDoc.length, byteOff + charCount * 2));
+      pieces.push(UTF16LE_DECODER.decode(slice));
+      collected += charCount;
     }
+    if (ccpText > 0 && collected >= ccpText) break;
   }
 
+  const fullText = pieces.join('');
   const cleaned = stripWordControlText(fullText);
   const lines = cleaned.split(/\r\n|\r|\n/);
   // 移除尾端多餘空白段，至少保留一段
@@ -517,21 +619,72 @@ const RTF_SKIP_DESTS = new Set([
   'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore',
 ]);
 
+const RTF_CODEPAGE_MAP = {
+  950: 'big5',
+  936: 'gbk',
+  932: 'shift-jis',
+  949: 'euc-kr',
+  65001: 'utf-8',
+  1252: 'windows-1252',
+};
+
+const RTF_DECODER_CACHE = new Map();
+
+function getRtfCodePageDecoder(codePage) {
+  const label = RTF_CODEPAGE_MAP[codePage] || 'windows-1252';
+  if (RTF_DECODER_CACHE.has(label)) return RTF_DECODER_CACHE.get(label);
+  let dec = LATIN1_DECODER;
+  try {
+    dec = new TextDecoder(label, { fatal: false });
+  } catch {
+    // 執行環境若未內建該字碼表（極少數瘦身 ICU），誠實退回 windows-1252
+    dec = LATIN1_DECODER;
+  }
+  RTF_DECODER_CACHE.set(label, dec);
+  return dec;
+}
+
+function isAsciiAlpha(code) {
+  return (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
+}
+
+function isAsciiDigit(code) {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function parseHexByte(s, pos) {
+  if (pos + 2 > s.length) return -1;
+  const h1 = s.charCodeAt(pos);
+  const h2 = s.charCodeAt(pos + 1);
+  const v1 = h1 >= 48 && h1 <= 57 ? h1 - 48 : h1 >= 65 && h1 <= 70 ? h1 - 55 : h1 >= 97 && h1 <= 102 ? h1 - 87 : -1;
+  const v2 = h2 >= 48 && h2 <= 57 ? h2 - 48 : h2 >= 65 && h2 <= 70 ? h2 - 55 : h2 >= 97 && h2 <= 102 ? h2 - 87 : -1;
+  return v1 >= 0 && v2 >= 0 ? (v1 << 4) | v2 : -1;
+}
+
 export function parseRtfToParagraphs(rtfText) {
   const s = String(rtfText || '');
   const paragraphs = [];
   let curRuns = [];
-  let curText = '';
+  const textChunks = [];
+  let hexBytes = [];
   let bold = false;
   let italic = false;
   let ucCount = 1;
+  let codePage = 1252;
   const stack = [];
   let skipDepth = 0;
 
+  const flushHex = () => {
+    if (hexBytes.length === 0) return;
+    const dec = getRtfCodePageDecoder(codePage);
+    textChunks.push(dec.decode(new Uint8Array(hexBytes)));
+    hexBytes = [];
+  };
   const flushRun = () => {
-    if (curText.length > 0) {
-      curRuns.push({ text: curText, bold, italic });
-      curText = '';
+    flushHex();
+    if (textChunks.length > 0) {
+      curRuns.push({ text: textChunks.join(''), bold, italic });
+      textChunks.length = 0;
     }
   };
   const flushPara = () => {
@@ -541,11 +694,12 @@ export function parseRtfToParagraphs(rtfText) {
   };
 
   let i = 0;
-  while (i < s.length) {
+  const len = s.length;
+  while (i < len) {
     const ch = s[i];
     if (ch === '{') {
       flushRun();
-      stack.push({ bold, italic, ucCount, skip: skipDepth > 0 });
+      stack.push({ bold, italic, ucCount });
       if (skipDepth > 0) skipDepth++;
       i++;
     } else if (ch === '}') {
@@ -560,85 +714,121 @@ export function parseRtfToParagraphs(rtfText) {
       i++;
     } else if (ch === '\\') {
       i++;
-      if (i >= s.length) break;
+      if (i >= len) break;
       const next = s[i];
-      if (next === '\\' || next === '{' || next === '}') {
-        if (skipDepth === 0) curText += next;
-        i++;
-      } else if (next === '*') {
-        if (skipDepth === 0) skipDepth = 1;
-        i++;
-      } else if (next === '~') {
-        if (skipDepth === 0) curText += ' ';
-        i++;
-      } else if (next === '-' || next === '_') {
-        if (skipDepth === 0) curText += '-';
-        i++;
-      } else if (next === "'") {
-        const hex = s.slice(i + 1, i + 3);
-        if (/^[0-9a-fA-F]{2}$/.test(hex)) {
-          if (skipDepth === 0) {
-            curText += LATIN1_DECODER.decode(new Uint8Array([parseInt(hex, 16)]));
-          }
+      if (next === "'") {
+        const b = parseHexByte(s, i + 1);
+        if (b >= 0) {
+          if (skipDepth === 0) hexBytes.push(b);
           i += 3;
         } else {
           i++;
         }
-      } else if (/[a-zA-Z]/.test(next)) {
-        let word = '';
-        while (i < s.length && /[a-zA-Z]/.test(s[i])) { word += s[i]; i++; }
-        let paramStr = '';
-        if (i < s.length && (s[i] === '-' || /[0-9]/.test(s[i]))) {
-          paramStr += s[i]; i++;
-          while (i < s.length && /[0-9]/.test(s[i])) { paramStr += s[i]; i++; }
-        }
-        if (i < s.length && s[i] === ' ') i++;
-        const param = paramStr ? parseInt(paramStr, 10) : null;
-
-        if (RTF_SKIP_DESTS.has(word)) {
+      } else {
+        flushHex();
+        if (next === '\\' || next === '{' || next === '}') {
+          if (skipDepth === 0) textChunks.push(next);
+          i++;
+        } else if (next === '*') {
           if (skipDepth === 0) skipDepth = 1;
-        } else if (skipDepth === 0) {
-          if (word === 'par' || word === 'line') {
-            flushPara();
-          } else if (word === 'tab') {
-            curText += '\t';
-          } else if (word === 'b') {
-            flushRun();
-            bold = param !== 0;
-          } else if (word === 'i') {
-            flushRun();
-            italic = param !== 0;
-          } else if (word === 'plain') {
-            flushRun();
-            bold = false;
-            italic = false;
-          } else if (word === 'uc' && param !== null) {
-            ucCount = Math.max(0, param);
-          } else if (word === 'u' && param !== null) {
-            const code = param < 0 ? param + 65536 : param;
-            curText += String.fromCharCode(code);
-            // 跳過緊接在 \uN 後的 ucCount 個替代字元
-            let skipped = 0;
-            while (skipped < ucCount && i < s.length) {
-              if (s[i] === '\\' && s[i + 1] === "'") {
-                i += 4;
-              } else if (s[i] === '{' || s[i] === '}') {
-                break;
+          i++;
+        } else if (next === '~') {
+          if (skipDepth === 0) textChunks.push(' ');
+          i++;
+        } else if (next === '-' || next === '_') {
+          if (skipDepth === 0) textChunks.push('-');
+          i++;
+        } else if (next === '\r' || next === '\n') {
+          // RTF 規格：反斜線緊接 CR/LF 等同 \par
+          if (skipDepth === 0) flushPara();
+          i++;
+          if (next === '\r' && i < len && s[i] === '\n') i++;
+        } else if (isAsciiAlpha(s.charCodeAt(i))) {
+          const wStart = i;
+          while (i < len && isAsciiAlpha(s.charCodeAt(i))) i++;
+          const word = s.slice(wStart, i);
+          let paramStr = '';
+          if (i < len && (s[i] === '-' || isAsciiDigit(s.charCodeAt(i)))) {
+            const pStart = i;
+            i++;
+            while (i < len && isAsciiDigit(s.charCodeAt(i))) i++;
+            paramStr = s.slice(pStart, i);
+          }
+          if (i < len && s[i] === ' ') i++;
+          const param = paramStr ? parseInt(paramStr, 10) : null;
+
+          if (word === 'ansicpg' && param !== null) {
+            codePage = param;
+          } else if (RTF_SKIP_DESTS.has(word)) {
+            if (skipDepth === 0) skipDepth = 1;
+          } else if (skipDepth === 0) {
+            if (word === 'par' || word === 'line' || word === 'sect' || word === 'row') {
+              flushPara();
+            } else if (word === 'tab' || word === 'cell') {
+              textChunks.push('\t');
+            } else if (word === 'b') {
+              flushRun();
+              bold = param !== 0;
+            } else if (word === 'i') {
+              flushRun();
+              italic = param !== 0;
+            } else if (word === 'plain') {
+              flushRun();
+              bold = false;
+              italic = false;
+            } else if (word === 'uc' && param !== null) {
+              ucCount = Math.max(0, param);
+            } else if (word === 'u' && param !== null) {
+              if (param > 0xFFFF && param <= 0x10FFFF) {
+                textChunks.push(String.fromCodePoint(param));
               } else {
-                i++;
+                const code = param < 0 ? param + 65536 : (param & 0xFFFF);
+                textChunks.push(String.fromCharCode(code));
               }
-              skipped++;
+              // 跳過緊接在 \uN 後的 ucCount 個替代字元：略過 CR/LF 折行、遇控制字（如 \par）或群組界中斷
+              let skipped = 0;
+              while (skipped < ucCount && i < len) {
+                const c = s[i];
+                if (c === '\r' || c === '\n') {
+                  i++;
+                  continue;
+                }
+                if (c === '{' || c === '}') break;
+                if (c === '\\') {
+                  if (i + 1 >= len) break;
+                  const nx = s[i + 1];
+                  if (nx === "'" && parseHexByte(s, i + 2) >= 0) {
+                    i += 4;
+                    skipped++;
+                  } else if (isAsciiAlpha(s.charCodeAt(i + 1))) {
+                    // 控制字（如 \par / \u / \b）中斷替代字元跳過，保留交由外層主迴圈解析
+                    break;
+                  } else {
+                    i += 2;
+                    skipped++;
+                  }
+                } else {
+                  i++;
+                  skipped++;
+                }
+              }
             }
           }
+        } else {
+          i++;
         }
-      } else {
-        i++;
       }
     } else if (ch === '\r' || ch === '\n') {
       i++;
     } else {
-      if (skipDepth === 0) curText += ch;
-      i++;
+      flushHex();
+      const start = i;
+      while (i < len) {
+        const c = s[i];
+        if (c === '{' || c === '}' || c === '\\' || c === '\r' || c === '\n') break;
+        i++;
+      }
+      if (skipDepth === 0) textChunks.push(s.slice(start, i));
     }
   }
 
@@ -704,40 +894,150 @@ export function parseMarkdownToParagraphs(mdText) {
   return out.length ? out : [{ text: '' }];
 }
 
+const HTML_NAMED_ENTITIES = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
 function decodeHtmlEntities(str) {
-  return String(str || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#([0-9]+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)));
+  // 單次掃描解碼：避免先解 &amp; 導致 &amp;lt; 二次解碼，並以 try/range 防非法碼點 RangeError
+  return String(str || '').replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g, (match, hex, dec, name) => {
+    if (hex !== undefined || dec !== undefined) {
+      const cp = hex !== undefined ? parseInt(hex, 16) : parseInt(dec, 10);
+      if (!Number.isFinite(cp) || cp < 0 || cp > 0x10FFFF) return '\uFFFD';
+      try {
+        return String.fromCodePoint(cp);
+      } catch {
+        return '\uFFFD';
+      }
+    }
+    const mapped = HTML_NAMED_ENTITIES[name.toLowerCase()];
+    return mapped !== undefined ? mapped : match;
+  });
 }
 
+const HTML_BLOCK_TAGS = new Set([
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'p', 'div', 'li', 'tr', 'blockquote', 'pre',
+  'section', 'article', 'main', 'header', 'footer', 'aside', 'nav', 'ul', 'ol', 'table', 'hr',
+]);
+
 export function parseHtmlToParagraphs(htmlText) {
+  // 先剝除不可執行／非正文區段與註解（支援結束標籤前含空白），全程不碰 innerHTML，零 DOM XSS 面
   const cleaned = String(htmlText || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<head[\s\S]*?<\/head>/gi, '');
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style\s*>/gi, '')
+    .replace(/<head\b[\s\S]*?<\/head\s*>/gi, '')
+    .replace(/<noscript\b[\s\S]*?<\/noscript\s*>/gi, '')
+    .replace(/<template\b[\s\S]*?<\/template\s*>/gi, '');
 
   const out = [];
-  const blockRe = /<(h[1-3]|p|li|div|tr)[^>]*>([\s\S]*?)<\/\1>/gi;
+  const blockStack = []; // [{ tag, style?, prefix?, isPre? }]
+  let buf = '';
+  let inCellCount = 0;
+
+  const currentCtx = () => {
+    let style;
+    let prefix = '';
+    let isPre = false;
+    for (let k = blockStack.length - 1; k >= 0; k--) {
+      const ctx = blockStack[k];
+      if (!style && ctx.style) style = ctx.style;
+      if (!prefix && ctx.prefix) prefix = ctx.prefix;
+      if (ctx.isPre) isPre = true;
+    }
+    return { style, prefix, isPre };
+  };
+
+  const flushBuf = (forceEmpty = false) => {
+    const ctx = currentCtx();
+    const raw = decodeHtmlEntities(buf);
+    buf = '';
+    // HIGH-2（覆核）：<br> 寫入的 \n 與 <td>/<th> 寫入的 \t 是有意義的結構字元，
+    // 不得被空白歸一壓掉；先以佔位符保護，歸一再還原。
+    const NL = '\u0000N\u0000', TB = '\u0000T\u0000';
+    let text = ctx.isPre
+      ? raw.replace(/\r\n?/g, '\n')
+      : raw.replace(/\n/g, NL).replace(/\t/g, TB).replace(/[ \r\n]+/g, ' ').replace(new RegExp(NL, 'g'), '\n').replace(new RegExp(TB, 'g'), '\t').trim();
+    if (!text && !forceEmpty) return;
+    // 若 li 已被首段消耗，清掉前綴免重複
+    if (ctx.prefix) {
+      for (let k = blockStack.length - 1; k >= 0; k--) {
+        if (blockStack[k].prefix) {
+          blockStack[k].prefix = '';
+          break;
+        }
+      }
+    }
+    const segs = text.split('\n');
+    for (let sIdx = 0; sIdx < segs.length; sIdx++) {
+      const line = (sIdx === 0 ? ctx.prefix : '') + segs[sIdx];
+      out.push(ctx.style ? { style: ctx.style, text: line } : { text: line });
+    }
+  };
+
+  const tokenRe = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^>]*)>|([^<]+)/g;
   let m;
-  while ((m = blockRe.exec(cleaned)) !== null) {
-    const tag = m[1].toLowerCase();
-    const inner = decodeHtmlEntities(m[2].replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).trim();
-    if (!inner && tag === 'div') continue;
-    const style = tag === 'h1' ? 'Heading1' : tag === 'h2' ? 'Heading2' : tag === 'h3' ? 'Heading3' : undefined;
-    const prefix = tag === 'li' ? '• ' : '';
-    for (const seg of inner.split('\n')) {
-      out.push(style ? { style, text: prefix + seg } : { text: prefix + seg });
+  while ((m = tokenRe.exec(cleaned)) !== null) {
+    if (m[4] !== undefined) {
+      buf += m[4];
+      continue;
+    }
+    const isClose = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const isSelfClosing = /\/\s*$/.test(m[3] || '');
+
+    if (tag === 'br') {
+      buf += '\n';
+      continue;
+    }
+    if (tag === 'td' || tag === 'th') {
+      if (!isClose) {
+        if (inCellCount > 0 && buf.length > 0 && !buf.endsWith('\t')) buf += '\t';
+        inCellCount++;
+      }
+      continue;
+    }
+    if (!HTML_BLOCK_TAGS.has(tag)) continue;
+
+    if (!isClose) {
+      // 進入任何子塊級標籤前先沖出前一段殘留文字（確保 div/p/h1-6/li 混排不壓扁）
+      flushBuf(false);
+      if (tag === 'tr') inCellCount = 0;
+      if (!isSelfClosing && tag !== 'hr') {
+        let style;
+        if (tag === 'h1') style = 'Heading1';
+        else if (tag === 'h2') style = 'Heading2';
+        else if (tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') style = 'Heading3';
+        blockStack.push({
+          tag,
+          style,
+          prefix: tag === 'li' ? '• ' : '',
+          isPre: tag === 'pre',
+        });
+      }
+    } else {
+      flushBuf(false);
+      if (tag === 'tr') inCellCount = 0;
+      for (let k = blockStack.length - 1; k >= 0; k--) {
+        if (blockStack[k].tag === tag) {
+          blockStack.splice(k, 1);
+          break;
+        }
+      }
     }
   }
+  flushBuf(false);
+
   if (out.length === 0) {
     const plain = decodeHtmlEntities(cleaned.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''));
-    return plain.split(/\r?\n/).map((line) => ({ text: line.trimEnd() }));
+    const lines = plain.split(/\r?\n/).map((line) => ({ text: line.trimEnd() }));
+    return lines.length ? lines : [{ text: '' }];
   }
   return out;
 }
@@ -746,7 +1046,8 @@ export function parseHtmlToParagraphs(htmlText) {
  * 統一匯入入口：將 .doc / .rtf / .txt / .md / .html 轉為標準 DOCX 位元組
  */
 export function convertToDocxBytes(bytes, fileName) {
-  const ext = String(fileName || '').split('.').pop().toLowerCase();
+  const cleanName = normalizeImportFileName(fileName);
+  const ext = cleanName.split('.').pop().toLowerCase();
   let paragraphs;
   let label = ext.toUpperCase();
 
@@ -769,7 +1070,7 @@ export function convertToDocxBytes(bytes, fileName) {
     throw new Error(`不支援轉換的副檔名: .${ext}`);
   }
 
-  const baseName = String(fileName || 'document').replace(/\.[^.]+$/, '');
+  const baseName = (cleanName || 'document').replace(/\.[^.]+$/, '') || 'document';
   return {
     docxBytes: buildDocxFromParagraphs(paragraphs),
     convertedFrom: label,
@@ -779,22 +1080,50 @@ export function convertToDocxBytes(bytes, fileName) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Word 另存新檔多格式匯出（TXT / MD / HTML / RTF）
+// 4. Word 另存新檔多格式匯出（TXT / MD / HTML / RTF；僅文字內容，不含格式／表格／圖片）
 // ---------------------------------------------------------------------------
 
+function paragraphPlainText(item) {
+  if (typeof item === 'string') return item;
+  if (!item || typeof item !== 'object') return '';
+  if (Array.isArray(item.runs)) return item.runs.map((r) => String(r?.text ?? '')).join('');
+  return String(item.text ?? '');
+}
+
 export function exportWordToTxt(paragraphs) {
-  return TEXT_ENCODER.encode((paragraphs || []).join('\n'));
+  return TEXT_ENCODER.encode((paragraphs || []).map(paragraphPlainText).join('\n'));
 }
 
 export function exportWordToMarkdown(paragraphs, title = 'Document') {
-  const lines = (paragraphs || []).map((p) => String(p ?? ''));
-  const md = lines.join('\n\n') + '\n';
+  const lines = (paragraphs || []).map((item) => {
+    if (item && typeof item === 'object') {
+      const text = paragraphPlainText(item);
+      const hm = String(item.style || '').match(/^Heading([1-6])$/i);
+      if (hm) return `${'#'.repeat(Number(hm[1]))} ${text}`;
+      return text;
+    }
+    return String(item ?? '');
+  });
+  const hasExplicitHeading = lines.some((l) => /^#{1,6}\s+/.test(l));
+  const cleanTitle = String(title || '').trim();
+  const header = (!hasExplicitHeading && cleanTitle && cleanTitle !== 'Document')
+    ? `# ${cleanTitle}\n\n`
+    : '';
+  const md = header + lines.join('\n\n') + '\n';
   return TEXT_ENCODER.encode(md);
 }
 
 export function exportWordToHtml(paragraphs, title = 'Document') {
   const safeTitle = xmlEsc(title);
-  const body = (paragraphs || []).map((p) => `<p>${xmlEsc(p) || '&nbsp;'}</p>`).join('\n  ');
+  const body = (paragraphs || []).map((item) => {
+    const text = paragraphPlainText(item);
+    const hm = item && typeof item === 'object' ? String(item.style || '').match(/^Heading([1-6])$/i) : null;
+    if (hm) {
+      const lv = Number(hm[1]);
+      return `<h${lv}>${xmlEsc(text) || '&nbsp;'}</h${lv}>`;
+    }
+    return `<p>${xmlEsc(text) || '&nbsp;'}</p>`;
+  }).join('\n  ');
   const html =
     '<!DOCTYPE html>\n<html lang="zh-Hant">\n<head>\n' +
     '  <meta charset="UTF-8">\n' +
@@ -806,23 +1135,27 @@ export function exportWordToHtml(paragraphs, title = 'Document') {
 
 export function exportWordToRtf(paragraphs) {
   const encodeRtfText = (str) => {
-    let out = '';
+    const out = [];
     for (let i = 0; i < str.length; i++) {
       const code = str.charCodeAt(i);
       if (code === 0x5C || code === 0x7B || code === 0x7D) {
-        out += '\\' + str[i];
+        out.push('\\' + str[i]);
       } else if (code === 0x09) {
-        out += '\\tab ';
+        out.push('\\tab ');
+      } else if (code === 0x0A) {
+        out.push('\\line ');
+      } else if (code === 0x0D) {
+        // 忽略段內 CR
       } else if (code >= 0x20 && code < 0x7F) {
-        out += str[i];
+        out.push(str[i]);
       } else {
         const signed = code > 32767 ? code - 65536 : code;
-        out += `\\u${signed}?`;
+        out.push(`\\u${signed}?`);
       }
     }
-    return out;
+    return out.join('');
   };
-  const body = (paragraphs || []).map((p) => encodeRtfText(String(p || ''))).join('\\par\n');
+  const body = (paragraphs || []).map((p) => encodeRtfText(paragraphPlainText(p))).join('\\par\n');
   const rtf = `{\\rtf1\\ansi\\ansicpg65001\\deff0{\\fonttbl{\\f0\\fnil\\fcharset136 Microsoft JhengHei;}}\\uc1\\pard\\f0\\fs24 ${body}\\par}\n`;
   return TEXT_ENCODER.encode(rtf);
 }

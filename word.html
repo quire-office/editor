@@ -8,6 +8,63 @@
   <title>Quire 文件 — 編輯器</title>
   <link rel="stylesheet" href="css/m365-shell.css">
   <link rel="stylesheet" href="css/style.css">
+  <style>
+    /* C4：列印／瀏覽器另存 PDF 樣式——隱藏外殼工具列與側欄，僅留文件頁面並解除 100vh 裁切 */
+    @media print {
+      .m365-rail,
+      .qword-qat,
+      .qword-ribbon,
+      .qword-ruler-container,
+      .qword-vruler,
+      .qword-statusbar,
+      .qword-popover,
+      .qword-modal-backdrop,
+      .qword-tooltip,
+      .qword-caret-layer,
+      .qword-selection-layer,
+      .qword-indent-guideline,
+      #qword-saveas-dialog,
+      #qword-input-sink {
+        display: none !important;
+      }
+      html,
+      body,
+      .m365-shell,
+      .m365-main,
+      .qword-app,
+      .qword-workspace,
+      .qword-workspace-viewport,
+      .qword-page-container {
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
+        transform: none !important;
+      }
+      .qword-real-page,
+      .qword-page {
+        margin: 0 auto !important;
+        box-shadow: none !important;
+        border: none !important;
+        break-after: page;
+        page-break-after: always;
+      }
+      .qword-real-page:last-child,
+      .qword-page:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
+      .qword-page-canvas {
+        display: block !important;
+        max-width: 100% !important;
+        height: auto !important;
+      }
+    }
+  </style>
 </head>
 <body>
 
@@ -325,7 +382,7 @@
       <button type="button" class="qword-qat-btn" data-command="file:save" data-requirement="live" aria-label="儲存 (Ctrl+S)" title="儲存 (Ctrl+S)">
         <svg class="qword-icon" style="width:16px;height:16px;"><use href="#icon-save"></use></svg>
       </button>
-      <button type="button" class="qword-qat-btn" data-command="file:save-as" data-requirement="live" aria-label="另存新檔 (Ctrl+Shift+S)" title="另存新檔（支援 .docx / .rtf / .txt / .md / .html / PDF）" style="width:auto;padding:0 8px;font-size:12px;gap:4px;">
+      <button type="button" class="qword-qat-btn" data-command="file:save-as" data-requirement="live" aria-label="另存新檔 (Ctrl+Shift+S)" title="另存新檔（Ctrl+Shift+S；.docx 原生無損；.rtf/.txt/.md/.html 僅文字內容；PDF 呼叫瀏覽器列印）" style="width:auto;padding:0 8px;font-size:12px;gap:4px;">
         <span>另存新檔</span>
       </button>
       <button type="button" class="qword-qat-btn" data-command="edit:undo" data-requirement="live" aria-label="復原 (Ctrl+Z)" title="復原 (Ctrl+Z)">
