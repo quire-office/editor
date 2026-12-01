@@ -155,6 +155,22 @@ export class QSlidesCore {
     return this.state.slides[this.state.activeSlideIndex] || this.state.slides[0];
   }
 
+  /**
+   * 誠實記帳：整段編輯丟失 run 級混排（粗體／斜體／run 超連結）時，
+   * 把該頁標進 unsupported 並開啟 lossyImport（驅動橫幅＋另存 -quirified 確認閘）。
+   */
+  _markFormatLoss(slide) {
+    if (!this.state.lossyImport) this.state.lossyImport = true;
+    const idx = this.state.slides.indexOf(slide);
+    if (idx < 0) return;
+    let entry = this.state.unsupported.find((u) => u.slideIndex === idx);
+    if (!entry) {
+      entry = { slideIndex: idx, kinds: [] };
+      this.state.unsupported.push(entry);
+    }
+    if (!entry.kinds.includes('run-formatting')) entry.kinds.push('run-formatting');
+  }
+
   getSelectedElement() {
     const s = this.getActiveSlide();
     if (!s || !this.state.selectedElementId) return null;
@@ -276,7 +292,10 @@ export class QSlidesCore {
     if (!el || el.readonly) return false;
     if (recordUndo) this._pushUndo();
     if (patch && patch.text !== undefined && patch.text !== el.text && el.paragraphs) {
+      // 改整段文字必丟 run 級混排（粗體／斜體／連結）：這是不可逆降級，
+      // 必須誠實記帳（列進未支援清單＋開啟另存確認閘），不得靜默遺失。
       delete el.paragraphs;
+      this._markFormatLoss(slide);
     }
     Object.assign(el, patch);
     this.state.dirty = true;
@@ -289,6 +308,9 @@ export class QSlidesCore {
     if (!slide || !id) return false;
     const idx = slide.elements.findIndex((e) => e.id === id);
     if (idx < 0) return false;
+    // 唯讀投影（表格／不支援佔位框）與 updateElement 同款守門：
+    // 單鍵刪除等於匯出後該物件永久不存在，與 is-readonly 誠實語意矛盾。
+    if (slide.elements[idx].readonly) return false;
     this._pushUndo();
     slide.elements.splice(idx, 1);
     if (this.state.selectedElementId === id) this.state.selectedElementId = null;

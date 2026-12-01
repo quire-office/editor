@@ -532,6 +532,11 @@ async function openPptxFile(bytes, name) {
     } else {
       showToast(`已開啟 ${v.norm}（共 ${doc.slides.length} 張投影片）`);
     }
+    // zipWarnings 偵測到了就必須上報（半截誠實管線補齊）：中央目錄與本地標頭
+    // 不一致等異常即便已按中央目錄處理，也要讓使用者知道檔案本身不健康。
+    if (Array.isArray(doc.zipWarnings) && doc.zipWarnings.length > 0) {
+      showToast(`ZIP 結構警告 ${doc.zipWarnings.length} 則：${doc.zipWarnings[0]}`);
+    }
     if (typeof recordOpen === 'function') {
       try { await recordOpen(v.norm, u8); } catch {}
     }

@@ -25,6 +25,9 @@ export const UNSUPPORTED_KIND_LABELS = Object.freeze({
   group: '群組結構（已展平座標）',
   'group-transform': '群組旋轉／翻轉',
   'background-effect': '背景漸層／圖片',
+  'image-format': '白名單外圖片格式（EMF/WMF/TIFF 等）',
+  'shape-effect': '漸層／圖片填滿裝飾形狀',
+  'run-formatting': 'run 級混排（整段編輯後粗體／斜體／連結降級）',
   hyperlink: '超連結',
 });
 
@@ -67,10 +70,32 @@ async function inflateRaw(compressed, maxOutputBytes = MAX_ZIP_ENTRY_BYTES) {
     if (ds) {
       try {
         const w = ds.writable.getWriter();
-        const readPromise = new Response(ds.readable).arrayBuffer();
-        await w.write(compressed);
-        await w.close();
-        const out = new Uint8Array(await readPromise);
+        const writePromise = w.write(compressed).then(() => w.close());
+        // 串流計數提前中止：舊寫法 new Response(ds.readable).arrayBuffer() 整塊進
+        // 記憶體，中央目錄 uncompressedSize 可被謊報，64MiB 上限只在解壓「完成後」
+        // 才檢查——122KB 對抗檔即可放大數百 MB。改為邊讀邊累計，越界立即中止。
+        const reader = ds.readable.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          if (received > maxOutputBytes) {
+            try { await reader.cancel(); } catch { /* 忽略中止失敗 */ }
+            const err = new Error(`ZIP 單一壓縮成員解壓後超過上限（${Math.round(maxOutputBytes / (1024 * 1024))} MiB）。`);
+            err.code = 'ZIP_SIZE_LIMIT';
+            throw err;
+          }
+          chunks.push(value);
+        }
+        await writePromise;
+        const out = new Uint8Array(received);
+        let off = 0;
+        for (const c of chunks) {
+          out.set(c, off);
+          off += c.byteLength;
+        }
         if (out.byteLength > maxOutputBytes) {
           const err = new Error(`ZIP 單一壓縮成員解壓後超過上限（${Math.round(maxOutputBytes / (1024 * 1024))} MiB）。`);
           err.code = 'ZIP_SIZE_LIMIT';
@@ -349,7 +374,7 @@ function unescXml(s) {
 
 function escXml(s) {
   return String(s || '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -505,17 +530,30 @@ function extractColorFromFill(fillXml, themeColors) {
   return null;
 }
 
+function attrNum(tagInner, name) {
+  // XML 屬性順序任意：<a:off y=".." x=".."/> 合法，必須逐屬性獨立取數，
+  // 不可寫死 x 在 y 前的串接正則（否則合法檔案靜默錯位）。
+  const m = tagInner.match(new RegExp(`\\b${name}="(-?\\d+)"`, 'i'));
+  return m ? Number(m[1]) : null;
+}
+
 function parseXfrmRect(xml) {
-  const offM = xml.match(/<a:off\b[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"/i);
-  const extM = xml.match(/<a:ext\b[^>]*\bcx="(-?\d+)"[^>]*\bcy="(-?\d+)"/i);
-  if (!offM && !extM) return null;
+  const offTag = xml.match(/<a:off\b[^>]*\/?>/i);
+  const extTag = xml.match(/<a:ext\b[^>]*\/?>/i);
+  const x = offTag ? attrNum(offTag[0], 'x') : null;
+  const y = offTag ? attrNum(offTag[0], 'y') : null;
+  const cx = extTag ? attrNum(extTag[0], 'cx') : null;
+  const cy = extTag ? attrNum(extTag[0], 'cy') : null;
+  const hasOff = x !== null && y !== null;
+  const hasExt = cx !== null && cy !== null;
+  if (!hasOff && !hasExt) return null;
   return {
-    hasOff: Boolean(offM),
-    hasExt: Boolean(extM),
-    x: offM ? Number(offM[1]) : 0,
-    y: offM ? Number(offM[2]) : 0,
-    cx: extM ? Number(extM[1]) : 0,
-    cy: extM ? Number(extM[2]) : 0,
+    hasOff,
+    hasExt,
+    x: hasOff ? x : 0,
+    y: hasOff ? y : 0,
+    cx: hasExt ? cx : 0,
+    cy: hasExt ? cy : 0,
   };
 }
 
@@ -528,21 +566,26 @@ function composeGroupTransform(parent, grpSpPrInner, unsupportedKinds) {
   if ((rotM && Number(rotM[1]) !== 0) || flipH || flipV) {
     unsupportedKinds.add('group-transform');
   }
-  const offM = xfrmTag.inner.match(/<a:off\b[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"/i);
-  const extM = xfrmTag.inner.match(/<a:ext\b[^>]*\bcx="(-?\d+)"[^>]*\bcy="(-?\d+)"/i);
-  const chOffM = xfrmTag.inner.match(/<a:chOff\b[^>]*\bx="(-?\d+)"[^>]*\by="(-?\d+)"/i);
-  const chExtM = xfrmTag.inner.match(/<a:chExt\b[^>]*\bcx="(-?\d+)"[^>]*\bcy="(-?\d+)"/i);
-  if (!offM || !extM || !chOffM || !chExtM) return parent;
-
-  const gx = Number(offM[1]);
-  const gy = Number(offM[2]);
-  const gw = Number(extM[1]);
-  const gh = Number(extM[2]);
-  const cx = Number(chOffM[1]);
-  const cy = Number(chOffM[2]);
-  const cw = Number(chExtM[1]);
-  const ch = Number(chExtM[2]);
-  if (cw <= 0 || ch <= 0 || gw <= 0 || gh <= 0) return parent;
+  const offTag = xfrmTag.inner.match(/<a:off\b[^>]*\/?>/i);
+  const extTag = xfrmTag.inner.match(/<a:ext\b[^>]*\/?>/i);
+  const chOffTag = xfrmTag.inner.match(/<a:chOff\b[^>]*\/?>/i);
+  const chExtTag = xfrmTag.inner.match(/<a:chExt\b[^>]*\/?>/i);
+  const gx = offTag ? attrNum(offTag[0], 'x') : null;
+  const gy = offTag ? attrNum(offTag[0], 'y') : null;
+  const gw = extTag ? attrNum(extTag[0], 'cx') : null;
+  const gh = extTag ? attrNum(extTag[0], 'cy') : null;
+  if (gx === null || gy === null || gw === null || gh === null) return parent;
+  // OOXML：缺 chOff/chExt（或非法≤0）時依規格預設為 off/ext，即等比 1:1，
+  // 但群組平移 (gx,gy) 仍必須套上——舊實作直接回傳 parent 會讓整個群組錯位且零警告。
+  let cx = chOffTag ? attrNum(chOffTag[0], 'x') : null;
+  let cy = chOffTag ? attrNum(chOffTag[0], 'y') : null;
+  let cw = chExtTag ? attrNum(chExtTag[0], 'cx') : null;
+  let ch = chExtTag ? attrNum(chExtTag[0], 'cy') : null;
+  if (cx === null) cx = gx;
+  if (cy === null) cy = gy;
+  if (cw === null || cw <= 0) cw = gw;
+  if (ch === null || ch <= 0) ch = gh;
+  if (gw <= 0 || gh <= 0) return parent;
 
   const csx = gw / cw;
   const csy = gh / ch;
@@ -695,12 +738,20 @@ function parseShapeElement(blk, xform, ctx) {
         const rItalic = /\bi="1"/i.test(rAttrs);
 
         let hyperlink = null;
+        let hyperlinkInternal = false;
         const hlM = rInner.match(/<a:hlinkClick\b[^>]*\br:id="([^"]+)"/i);
         if (hlM) {
           const rid = hlM[1];
           const extRel = ctx.srels.externalById.get(rid);
           const intRel = ctx.srels.byId.get(rid);
-          hyperlink = extRel?.target || intRel?.target || null;
+          if (extRel) {
+            hyperlink = extRel.target;
+          } else if (intRel) {
+            // 跳頁連結（Target="slide3.xml" 無 TargetMode）：必須記住它是「內部」目標，
+            // 否則匯出會被寫成 TargetMode="External" 的本機檔路徑，PowerPoint 語義錯誤。
+            hyperlink = intRel.target;
+            hyperlinkInternal = true;
+          }
           if (hyperlink) hasHyperlink = true;
         }
 
@@ -716,6 +767,7 @@ function parseShapeElement(blk, xform, ctx) {
             fontSize: rSize,
             color: rColor,
             hyperlink,
+            hyperlinkInternal,
           });
           lineText += runText;
         }
@@ -727,8 +779,25 @@ function parseShapeElement(blk, xform, ctx) {
     }
   }
 
+  // 形狀層 <p:cNvPr><a:hlinkClick/>（PowerPoint 對整個方框／圖片設連結的常見寫法）：
+  // 目前不投影也必須記帳——UNSUPPORTED_KIND_LABELS.hyperlink 已定義，接上管線，
+  // 不得靜默消失（第一原則：偵測到未支援就得讓匯出確認閘看見）。
+  {
+    const nvPrTag = findMatchingTag(blk, 'p:nvSpPr');
+    const cnvTag = nvPrTag ? findMatchingTag(nvPrTag.inner, 'p:cNvPr') : null;
+    if (cnvTag && /<a:hlinkClick\b/i.test(cnvTag.full || cnvTag.inner)) {
+      ctx.unsupportedKinds.add('hyperlink');
+    }
+  }
+
   const text = plainLines.join('\n');
-  if (!text && !fillColor) return null;
+  if (!text && !fillColor) {
+    // 漸層／圖片填滿／色票幾何等解析不到實色的純裝飾形狀：丟棄前誠實記帳，
+    // 否則「漸層色塊＋文字框」匯出後色塊整個不見且零警告。
+    const hasAnyFill = /<a:gradFill\b|<a:blipFill\b|<a:pattFill\b|<a:prstGeom\b/i.test(spPrInner);
+    if (hasAnyFill) ctx.unsupportedKinds.add('shape-effect');
+    return null;
+  }
 
   const kind = prst === 'ellipse' ? 'ellipse' : (!text ? 'rect' : 'text');
   const el = {
@@ -758,7 +827,25 @@ function parsePicElement(blk, xform, ctx) {
   const imgPath = rid && ctx.srels.byId.get(rid)?.target;
   const imgBuf = imgPath && ctx.entries.get(imgPath);
   const mime = mimeFromExt(imgPath);
-  if (!imgBuf || !mime) return null;
+  if (!imgBuf || !mime) {
+    // emf/wmf/tiff/bmp/ico 等白名單外圖片：丟棄前必須誠實記帳（不進 unsupported
+    // 就等于匯出後無預警遺失，違背第一原則），並留佔位框讓使用者看得見。
+    if (imgPath) {
+      ctx.unsupportedKinds.add('image-format');
+      ctx.elements.push({
+        id: `imp_${ctx.nextElId()}`,
+        kind: 'unsupported',
+        readonly: true,
+        unsupportedKind: 'image-format',
+        x: 100,
+        y: 100 + ctx.elements.length * 36,
+        w: 280,
+        h: 160,
+        text: '不支援的圖片格式（無法顯示或編輯）',
+      });
+    }
+    return null;
+  }
   const spPrTag = findMatchingTag(blk, 'p:spPr');
   const xfrmTag = findMatchingTag(spPrTag ? spPrTag.inner : blk, 'a:xfrm');
   const rawRect = parseXfrmRect(xfrmTag ? xfrmTag.inner : '');
@@ -1227,8 +1314,14 @@ export function exportPptxBytes(core) {
             let hlXml = '';
             if (r.hyperlink) {
               const hlRid = `rIdHl${hlinkSeq++}`;
+              // 內部跳頁目標（importPptxBytes 標記 hyperlinkInternal）寫回時不得帶
+              // TargetMode="External"，否則跳頁連結變成指向本機檔案路徑的外部連結。
+              const target = String(r.hyperlink);
+              const internal = r.hyperlinkInternal === true
+                || /^ppt\/slides\/slide\d+\.xml$/i.test(target)
+                || /^#/.test(target);
               slideRels.push(
-                `<Relationship Id="${hlRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escXml(r.hyperlink)}" TargetMode="External"/>`
+                `<Relationship Id="${hlRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escXml(target)}"${internal ? '' : ' TargetMode="External"'}/>`
               );
               hlXml = `<a:hlinkClick r:id="${hlRid}"/>`;
             }
