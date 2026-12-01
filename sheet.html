@@ -1,11 +1,10 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quire 試算表 — 本機離線試算表編輯器</title>
   <link rel="icon" type="image/svg+xml" href="./icons/quire-mark.svg" />
-  <title>Quire 試算表 — 編輯器</title>
   <link rel="stylesheet" href="./css/m365-shell.css" />
   <link rel="stylesheet" href="./css/sheet.css" />
 </head>
@@ -20,7 +19,7 @@
       <span>首頁</span>
     </a>
     <div class="m365-rail-divider" role="separator"></div>
-    <a class="m365-rail-item app-word" href="./word.html?blank=1" title="Quire 文件（Word / DOCX）">
+    <a class="m365-rail-item app-word" href="./index.html?app=word" title="Quire 文件（Word / DOCX）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -34,7 +33,7 @@
       </svg>
       <span>試算表</span>
     </a>
-    <a class="m365-rail-item app-ppt" href="./slides.html" title="Quire 簡報（PPTX）">
+    <a class="m365-rail-item app-ppt" href="./index.html?app=slides" title="Quire 簡報（PPTX）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
@@ -44,32 +43,36 @@
   </aside>
   <div class="m365-main">
 <div class="qsheet-app" id="qsheet-app">
-  <!-- 1. 快速存取工具列 -->
-  <header class="qs-qat">
+  <!-- 1. Excel 經典深綠標題列與快速存取工具列 -->
+  <header class="qs-titlebar">
     <div class="qs-qat-left">
-      <a class="qs-home-link" href="./index.html" title="返回文件庫">
-        <svg viewBox="0 0 256 256" aria-hidden="true">
-          <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-          <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-        </svg>
-        <span>Quire 試算表</span>
-      </a>
+      <button class="qs-qat-ico" id="btn-save-xlsx" data-cmd="file.saveXlsx" data-requirement="live" title="儲存為 .xlsx (Ctrl+S)" aria-label="匯出 XLSX 檔案">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M2.5 2.5h8.5l2.5 2.5v8.5h-11z"/><path d="M5 2.5v4h5v-4M5 13.5v-4h6v4"/></svg>
+      </button>
+      <button class="qs-qat-ico" id="btn-undo" data-cmd="edit.undo" data-requirement="live" title="復原 (Ctrl+Z)" aria-label="復原">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 6H2V3"/><path d="M2 6a6 6 0 1 1 1.5 6.5"/></svg>
+      </button>
+      <button class="qs-qat-ico" id="btn-redo" data-cmd="edit.redo" data-requirement="live" title="重做 (Ctrl+Y)" aria-label="重做">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M11 6h3V3"/><path d="M14 6a6 6 0 1 0-1.5 6.5"/></svg>
+      </button>
+      <span class="qs-qat-sep" aria-hidden="true"></span>
       <button class="qs-qat-btn" id="btn-open" data-cmd="file.open" data-requirement="live" aria-label="開啟試算表檔案">開啟</button>
-      <button class="qs-qat-btn primary" id="btn-save-xlsx" data-cmd="file.saveXlsx" data-requirement="live" aria-label="匯出 XLSX 檔案">存為 .xlsx</button>
-      <button class="qs-qat-btn" id="btn-save-csv" data-cmd="file.saveCsv" data-requirement="live" aria-label="匯出 CSV 檔案">匯出 .csv</button>
       <button class="qs-qat-btn" id="btn-save-as" data-cmd="file.saveAs" data-requirement="live" aria-label="另存新檔（可選多種格式）">另存新檔</button>
-      <button class="qs-qat-btn" id="btn-undo" data-cmd="edit.undo" data-requirement="live" aria-label="復原">復原</button>
-      <button class="qs-qat-btn" id="btn-redo" data-cmd="edit.redo" data-requirement="live" aria-label="重做">重做</button>
+      <button class="qs-qat-btn" id="btn-save-csv" data-cmd="file.saveCsv" data-requirement="live" aria-label="匯出 CSV 檔案">匯出 .csv</button>
+    </div>
+    <div class="qs-title-center">
       <input class="qs-filename" id="qs-filename" type="text" value="未命名試算表.xlsx" aria-label="檔案名稱" />
+      <span class="qs-title-app">— Quire 試算表</span>
     </div>
     <div class="qs-qat-right">
       <span class="qs-badge" id="qs-save-state">本機編輯中</span>
     </div>
   </header>
 
-  <!-- 2. Ribbon 工具列 -->
+  <!-- 2. Excel 經典分頁列與多列功能區 (Ribbon) -->
   <nav class="qs-ribbon" aria-label="功能區">
     <div class="qs-tabs" role="tablist">
+      <a class="qs-tab-file" href="./index.html?app=sheet" title="返回試算表檔案頁">檔案</a>
       <button class="qs-tab-btn active" role="tab" aria-selected="true" data-tab="tab-home" data-cmd="tab.switch" data-requirement="live" aria-label="常用分頁">常用</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-insert" data-cmd="tab.switch" data-requirement="live" aria-label="插入分頁">插入</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-formulas" data-cmd="tab.switch" data-requirement="live" aria-label="公式分頁">公式</button>
@@ -80,62 +83,140 @@
     <div class="qs-panels">
       <!-- 常用 -->
       <div class="qs-panel active" id="tab-home" role="tabpanel">
+        <!-- 剪貼簿：左大貼上＋右堆疊剪下／複製 -->
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="edit.copy" data-requirement="live" aria-label="複製選區">複製</button>
-            <button class="qs-btn" data-cmd="edit.cut" data-requirement="live" aria-label="剪下選區">剪下</button>
-            <button class="qs-btn" data-cmd="edit.paste" data-requirement="live" aria-label="貼上選區">貼上</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="edit.paste" data-requirement="live" aria-label="貼上選區">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#c88a2b" stroke-width="1.8" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2" fill="#fdf3d7"/><path d="M9 4V2.5h6V4" stroke="#605e5c"/><path d="M8 10h8M8 14h8M8 18h5" stroke="#605e5c"/></svg>
+              <span>貼上</span>
+            </button>
+            <div class="qs-stack">
+              <button class="qs-btn qs-btn-sm" data-cmd="edit.cut" data-requirement="live" aria-label="剪下選區">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 9.8L11 2.5M10.2 9.8L5 2.5"/></svg>
+                <span>剪下</span>
+              </button>
+              <button class="qs-btn qs-btn-sm" data-cmd="edit.copy" data-requirement="live" aria-label="複製選區">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1"/><path d="M3 11V3h8"/></svg>
+                <span>複製</span>
+              </button>
+            </div>
           </div>
           <div class="qs-group-label">剪貼簿</div>
         </div>
 
+        <!-- 字型：上排字級＋下排 B I U 與色彩 -->
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" id="btn-bold" data-cmd="format.bold" data-requirement="live" aria-label="粗體"><strong>B</strong></button>
-            <button class="qs-btn" id="btn-italic" data-cmd="format.italic" data-requirement="live" aria-label="斜體"><em>I</em></button>
-            <button class="qs-btn" id="btn-underline" data-cmd="format.underline" data-requirement="live" aria-label="底線"><u>U</u></button>
-            <select class="qs-select" id="sel-fontsize" aria-label="字體大小">
-              <option value="10">10</option>
-              <option value="11" selected>11</option>
-              <option value="12">12</option>
-              <option value="14">14</option>
-              <option value="16">16</option>
-              <option value="18">18</option>
-            </select>
-            <label class="qs-color-wrap" title="文字色彩">字<input type="color" id="inp-color" value="#201f1e" aria-label="文字色彩" /></label>
-            <label class="qs-color-wrap" title="填滿色彩">底<input type="color" id="inp-bg" value="#e6f4ea" aria-label="填滿色彩" /></label>
+          <div class="qs-group-body qs-col">
+            <div class="qs-row">
+              <span class="qs-font-pill" title="字型">新細明體 / 系統</span>
+              <select class="qs-select" id="sel-fontsize" aria-label="字體大小">
+                <option value="10">10</option>
+                <option value="11" selected>11</option>
+                <option value="12">12</option>
+                <option value="14">14</option>
+                <option value="16">16</option>
+                <option value="18">18</option>
+              </select>
+            </div>
+            <div class="qs-row">
+              <button class="qs-btn qs-btn-ico" id="btn-bold" data-cmd="format.bold" data-requirement="live" title="粗體 (Ctrl+B)" aria-label="粗體"><strong>B</strong></button>
+              <button class="qs-btn qs-btn-ico" id="btn-italic" data-cmd="format.italic" data-requirement="live" title="斜體 (Ctrl+I)" aria-label="斜體"><em>I</em></button>
+              <button class="qs-btn qs-btn-ico" id="btn-underline" data-cmd="format.underline" data-requirement="live" title="底線 (Ctrl+U)" aria-label="底線"><u>U</u></button>
+              <span class="qs-mini-sep" aria-hidden="true"></span>
+              <label class="qs-color-wrap" title="填滿色彩">
+                <span class="qs-color-ico">底</span>
+                <input type="color" id="inp-bg" value="#fff2cc" aria-label="填滿色彩" />
+              </label>
+              <label class="qs-color-wrap" title="文字色彩">
+                <span class="qs-color-ico qs-color-text">A</span>
+                <input type="color" id="inp-color" value="#201f1e" aria-label="文字色彩" />
+              </label>
+            </div>
           </div>
-          <div class="qs-group-label">字型與色彩</div>
+          <div class="qs-group-label">字型</div>
         </div>
 
+        <!-- 對齊方式：上排靠左/置中/靠右＋下排跨欄置中 -->
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="format.align" data-payload="left" data-requirement="live" aria-label="靠左對齊">靠左</button>
-            <button class="qs-btn" data-cmd="format.align" data-payload="center" data-requirement="live" aria-label="置中對齊">置中</button>
-            <button class="qs-btn" data-cmd="format.align" data-payload="right" data-requirement="live" aria-label="靠右對齊">靠右</button>
-            <button class="qs-btn" data-cmd="format.merge" data-requirement="live" aria-label="合併或取消合併儲存格">合併格</button>
+          <div class="qs-group-body qs-col">
+            <div class="qs-row">
+              <button class="qs-btn qs-btn-ico" data-cmd="format.align" data-payload="left" data-requirement="live" title="靠左對齊" aria-label="靠左對齊">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h12M2 8h8M2 12h11"/></svg>
+              </button>
+              <button class="qs-btn qs-btn-ico" data-cmd="format.align" data-payload="center" data-requirement="live" title="置中對齊" aria-label="置中對齊">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h12M4 8h8M3 12h10"/></svg>
+              </button>
+              <button class="qs-btn qs-btn-ico" data-cmd="format.align" data-payload="right" data-requirement="live" title="靠右對齊" aria-label="靠右對齊">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h12M6 8h8M3 12h11"/></svg>
+              </button>
+            </div>
+            <div class="qs-row">
+              <button class="qs-btn qs-btn-sm" data-cmd="format.merge" data-requirement="live" aria-label="合併或取消合併儲存格">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4.5 8h7M6 6.5L4.5 8 6 9.5M10 6.5L11.5 8 10 9.5"/></svg>
+                <span>跨欄置中</span>
+              </button>
+            </div>
           </div>
-          <div class="qs-group-label">對齊與合併</div>
+          <div class="qs-group-label">對齊方式</div>
         </div>
 
+        <!-- 數值：上排格式下拉＋下排快捷符號 -->
         <div class="qs-group">
-          <div class="qs-group-row">
-            <select class="qs-select" id="sel-numfmt" aria-label="數值格式">
-              <option value="general">一般</option>
-              <option value="int">整數 (#,##0)</option>
-              <option value="number">小數 (#,##0.00)</option>
-              <option value="currency">貨幣 (NT$)</option>
-              <option value="percent">百分比 (0.0%)</option>
-            </select>
+          <div class="qs-group-body qs-col">
+            <div class="qs-row">
+              <select class="qs-select qs-select-num" id="sel-numfmt" aria-label="數值格式">
+                <option value="general">通用格式</option>
+                <option value="int">整數 (#,##0)</option>
+                <option value="number">小數 (#,##0.00)</option>
+                <option value="currency">貨幣 (NT$)</option>
+                <option value="percent">百分比 (0.0%)</option>
+              </select>
+            </div>
+            <div class="qs-row">
+              <button class="qs-btn qs-btn-ico" data-cmd="format.numFmt" data-payload="currency" data-requirement="live" title="貨幣格式" aria-label="貨幣格式">$</button>
+              <button class="qs-btn qs-btn-ico" data-cmd="format.numFmt" data-payload="percent" data-requirement="live" title="百分比樣式" aria-label="百分比樣式">%</button>
+              <button class="qs-btn qs-btn-ico" data-cmd="format.numFmt" data-payload="int" data-requirement="live" title="千分位樣式" aria-label="千分位樣式">,</button>
+              <button class="qs-btn qs-btn-ico" data-cmd="format.numFmt" data-payload="number" data-requirement="live" title="兩位小數" aria-label="兩位小數">.00</button>
+            </div>
           </div>
-          <div class="qs-group-label">數字格式</div>
+          <div class="qs-group-label">數值</div>
         </div>
 
+        <!-- 儲存格：直排插入／刪除 -->
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="formula.autosum" data-requirement="live" aria-label="自動加總">Σ 加總</button>
-            <button class="qs-btn" data-cmd="edit.clear" data-requirement="live" aria-label="清除內容">清除值</button>
-            <button class="qs-btn" data-cmd="edit.clearAll" data-requirement="live" aria-label="清除值與格式">清除全部</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.insertRow" data-requirement="live" aria-label="插入列">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#217346" stroke-width="1.7" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 14h16M12 10v4"/></svg>
+              <span>插入列</span>
+            </button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.deleteRow" data-requirement="live" aria-label="刪除列">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#c43120" stroke-width="1.7" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M9 10l6 4M15 10l-6 4"/></svg>
+              <span>刪除列</span>
+            </button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.insertCol" data-requirement="live" aria-label="插入欄">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#185abd" stroke-width="1.7" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M10 5v14M14 5v14"/></svg>
+              <span>插入欄</span>
+            </button>
+          </div>
+          <div class="qs-group-label">儲存格</div>
+        </div>
+
+        <!-- 編輯：自動加總／清除／排序／尋找 -->
+        <div class="qs-group">
+          <div class="qs-group-body">
+            <div class="qs-stack">
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.autosum" data-requirement="live" aria-label="自動加總"><strong>Σ</strong><span>自動加總</span></button>
+              <button class="qs-btn qs-btn-sm" data-cmd="edit.clear" data-requirement="live" aria-label="清除內容"><span>清除值</span></button>
+              <button class="qs-btn qs-btn-sm" data-cmd="edit.clearAll" data-requirement="live" aria-label="清除值與格式"><span>清除全部</span></button>
+            </div>
+            <button class="qs-btn qs-btn-lg" data-cmd="data.sortAsc" data-requirement="live" aria-label="升冪排序">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#185abd" stroke-width="1.8" aria-hidden="true"><path d="M7 4v16M4 17l3 3 3-3M14 6h6M14 12h4M14 18h2"/></svg>
+              <span>排序</span>
+            </button>
+            <button class="qs-btn qs-btn-lg" data-cmd="data.find" data-requirement="live" aria-label="尋找與取代">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#185abd" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg>
+              <span>尋找</span>
+            </button>
           </div>
           <div class="qs-group-label">編輯</div>
         </div>
@@ -144,54 +225,60 @@
       <!-- 插入 -->
       <div class="qs-panel" id="tab-insert" role="tabpanel">
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="sheet.insertRow" data-requirement="live" aria-label="插入列">插入列</button>
-            <button class="qs-btn" data-cmd="sheet.deleteRow" data-requirement="live" aria-label="刪除列">刪除列</button>
-            <button class="qs-btn" data-cmd="sheet.insertCol" data-requirement="live" aria-label="插入欄">插入欄</button>
-            <button class="qs-btn" data-cmd="sheet.deleteCol" data-requirement="live" aria-label="刪除欄">刪除欄</button>
-            <button class="qs-btn" data-cmd="sheet.addSheet" data-requirement="live" aria-label="新增工作表">新增工作表</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.insertRow" data-requirement="live" aria-label="插入列"><span>插入列</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.deleteRow" data-requirement="live" aria-label="刪除列"><span>刪除列</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.insertCol" data-requirement="live" aria-label="插入欄"><span>插入欄</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.deleteCol" data-requirement="live" aria-label="刪除欄"><span>刪除欄</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="sheet.addSheet" data-requirement="live" aria-label="新增工作表"><span>新增工作表</span></button>
           </div>
           <div class="qs-group-label">儲存格與工作表</div>
         </div>
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" disabled data-cmd="insert.chart" data-requirement="pending:X4-charts" title="待實現（路線圖：圖表於網格成熟後推進）" aria-label="插入圖表">圖表</button>
-            <button class="qs-btn" disabled data-cmd="insert.pivot" data-requirement="pending:X4-pivot" title="待實現（樞紐分析表）" aria-label="樞紐分析表">樞紐分析</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" disabled data-cmd="insert.chart" data-requirement="pending:X4-charts" title="待實現（路線圖：圖表於網格成熟後推進）" aria-label="插入圖表"><span>圖表</span></button>
+            <button class="qs-btn qs-btn-lg" disabled data-cmd="insert.pivot" data-requirement="pending:X4-pivot" title="待實現（樞紐分析表）" aria-label="樞紐分析表"><span>樞紐分析</span></button>
           </div>
-          <div class="qs-group-label">視覺化（開發中）</div>
+          <div class="qs-group-label">圖表與樞紐（開發中）</div>
         </div>
       </div>
 
       <!-- 公式 -->
       <div class="qs-panel" id="tab-formulas" role="tabpanel">
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="formula.autosum" data-requirement="live" aria-label="自動加總">Σ SUM</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=AVERAGE()" data-requirement="live" aria-label="插入 AVERAGE 公式">AVERAGE</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=IF(, , )" data-requirement="live" aria-label="插入 IF 公式">IF</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=VLOOKUP(, , 2, FALSE)" data-requirement="live" aria-label="插入 VLOOKUP 公式">VLOOKUP</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=SUMIF(, , )" data-requirement="live" aria-label="插入 SUMIF 公式">SUMIF</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=COUNTIF(, )" data-requirement="live" aria-label="插入 COUNTIF 公式">COUNTIF</button>
-            <button class="qs-btn" data-cmd="formula.insert" data-payload="=IFERROR(, 0)" data-requirement="live" aria-label="插入 IFERROR 公式">IFERROR</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="formula.autosum" data-requirement="live" aria-label="自動加總"><strong>Σ</strong><span>SUM</span></button>
+            <div class="qs-stack">
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=AVERAGE()" data-requirement="live" aria-label="插入 AVERAGE 公式">AVERAGE</button>
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=IF(, , )" data-requirement="live" aria-label="插入 IF 公式">IF</button>
+            </div>
+            <div class="qs-stack">
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=VLOOKUP(, , 2, FALSE)" data-requirement="live" aria-label="插入 VLOOKUP 公式">VLOOKUP</button>
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=SUMIF(, , )" data-requirement="live" aria-label="插入 SUMIF 公式">SUMIF</button>
+            </div>
+            <div class="qs-stack">
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=COUNTIF(, )" data-requirement="live" aria-label="插入 COUNTIF 公式">COUNTIF</button>
+              <button class="qs-btn qs-btn-sm" data-cmd="formula.insert" data-payload="=IFERROR(, 0)" data-requirement="live" aria-label="插入 IFERROR 公式">IFERROR</button>
+            </div>
           </div>
-          <div class="qs-group-label">常用函式（支援 50+ Excel 函式與跨表參照）</div>
+          <div class="qs-group-label">函數庫（支援 50+ Excel 函式與跨表參照）</div>
         </div>
       </div>
 
       <!-- 資料 -->
       <div class="qs-panel" id="tab-data" role="tabpanel">
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="data.sortAsc" data-requirement="live" aria-label="升冪排序">升冪 A→Z</button>
-            <button class="qs-btn" data-cmd="data.sortDesc" data-requirement="live" aria-label="降冪排序">降冪 Z→A</button>
-            <button class="qs-btn" data-cmd="data.find" data-requirement="live" aria-label="尋找與取代">尋找與取代</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="data.sortAsc" data-requirement="live" aria-label="升冪排序"><span>升冪 A→Z</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="data.sortDesc" data-requirement="live" aria-label="降冪排序"><span>降冪 Z→A</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="data.find" data-requirement="live" aria-label="尋找與取代"><span>尋找與取代</span></button>
           </div>
           <div class="qs-group-label">排序與搜尋</div>
         </div>
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" disabled data-cmd="data.filter" data-requirement="pending:X4-filter" title="待實現（自動篩選）" aria-label="自動篩選">自動篩選</button>
-            <button class="qs-btn" disabled data-cmd="data.validation" data-requirement="pending:X4-validation" title="待實現（資料驗證）" aria-label="資料驗證">資料驗證</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" disabled data-cmd="data.filter" data-requirement="pending:X4-filter" title="待實現（自動篩選）" aria-label="自動篩選"><span>自動篩選</span></button>
+            <button class="qs-btn qs-btn-lg" disabled data-cmd="data.validation" data-requirement="pending:X4-validation" title="待實現（資料驗證）" aria-label="資料驗證"><span>資料驗證</span></button>
           </div>
           <div class="qs-group-label">進階資料（開發中）</div>
         </div>
@@ -200,22 +287,25 @@
       <!-- 檢視 -->
       <div class="qs-panel" id="tab-view" role="tabpanel">
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn active" id="btn-gridlines" data-cmd="view.gridlines" data-requirement="live" aria-label="切換格線顯示">顯示格線</button>
-            <button class="qs-btn" id="btn-freeze" data-cmd="view.freezeTopRow" data-requirement="live" aria-label="凍結首列">凍結首列</button>
-            <select class="qs-select" id="sel-zoom" aria-label="顯示縮放比例">
-              <option value="75">75%</option>
-              <option value="100" selected>100%</option>
-              <option value="125">125%</option>
-              <option value="150">150%</option>
-            </select>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg active" id="btn-gridlines" data-cmd="view.gridlines" data-requirement="live" aria-label="切換格線顯示"><span>顯示格線</span></button>
+            <button class="qs-btn qs-btn-lg" id="btn-freeze" data-cmd="view.freezeTopRow" data-requirement="live" aria-label="凍結首列"><span>凍結首列</span></button>
+            <div class="qs-stack">
+              <span style="font-size:11px;color:#605e5c;">縮放比例</span>
+              <select class="qs-select" id="sel-zoom" aria-label="顯示縮放比例">
+                <option value="75">75%</option>
+                <option value="100" selected>100%</option>
+                <option value="125">125%</option>
+                <option value="150">150%</option>
+              </select>
+            </div>
           </div>
-          <div class="qs-group-label">視窗與顯示</div>
+          <div class="qs-group-label">顯示與視窗</div>
         </div>
         <div class="qs-group">
-          <div class="qs-group-row">
-            <button class="qs-btn" data-cmd="file.new" data-requirement="live" aria-label="新建空白活頁簿">新建空白</button>
-            <button class="qs-btn" data-cmd="file.sample" data-requirement="live" aria-label="載入示範活頁簿">載入示範活頁簿</button>
+          <div class="qs-group-body">
+            <button class="qs-btn qs-btn-lg" data-cmd="file.new" data-requirement="live" aria-label="新建空白試算表"><span>空白活頁簿</span></button>
+            <button class="qs-btn qs-btn-lg" data-cmd="file.sample" data-requirement="live" aria-label="載入示範活頁簿"><span>示範活頁簿</span></button>
           </div>
           <div class="qs-group-label">活頁簿</div>
         </div>
@@ -223,40 +313,44 @@
     </div>
   </nav>
 
-  <!-- 3. 公式列 -->
+  <!-- 3. Excel 經典公式列（名稱方塊 + ✕ ✓ fx + 公式輸入） -->
   <div class="qs-formula-bar">
-    <input class="qs-name-box" id="qs-name-box" type="text" value="A1" aria-label="儲存格座標" />
-    <span class="qs-fx-tag" aria-hidden="true">fx</span>
-    <input class="qs-formula-input" id="qs-formula-input" type="text" placeholder="輸入數值、文字或以 = 開頭的公式（例如 =SUM(B3:B6)）" aria-label="公式輸入列" />
+    <input class="qs-name-box" id="qs-name-box" type="text" value="A1" aria-label="儲存格參照位置" title="輸入儲存格位址（如 B5）並按 Enter 跳轉" />
+    <div class="qs-fx-actions">
+      <button type="button" class="qs-fx-btn" id="qs-fx-cancel" data-cmd="formula.cancel" data-requirement="live" title="取消編輯 (Esc)" aria-label="取消公式編輯">✕</button>
+      <button type="button" class="qs-fx-btn" id="qs-fx-ok" data-cmd="formula.commit" data-requirement="live" title="確認輸入 (Enter)" aria-label="確認公式輸入">✓</button>
+      <span class="qs-fx-tag" aria-hidden="true">fx</span>
+    </div>
+    <input class="qs-formula-input" id="qs-formula-input" type="text" placeholder="輸入數值、文字或以 = 開頭的 Excel 公式（例如 =SUM(B2:B10)）" aria-label="公式編輯列" />
   </div>
 
   <!-- 尋找與取代列 -->
-  <div class="qs-find-bar" id="qs-find-bar">
-    <input type="text" id="qs-find-q" placeholder="尋找內容…" aria-label="尋找內容" />
-    <input type="text" id="qs-find-rep" placeholder="取代為…" aria-label="取代內容" />
-    <button class="qs-btn" id="btn-find-next" data-cmd="find.next" data-requirement="live" aria-label="尋找下一個">尋找</button>
-    <button class="qs-btn" id="btn-find-rep" data-cmd="find.replaceAll" data-requirement="live" aria-label="全部取代">全部取代</button>
-    <span id="qs-find-status" style="color:var(--qs-text-muted);font-size:11px;"></span>
-    <button class="qs-btn" id="btn-find-close" data-cmd="find.close" data-requirement="live" aria-label="關閉搜尋列">關閉</button>
+  <div class="qs-find-bar" id="qs-find-bar" role="search">
+    <input id="qs-find-q" type="text" placeholder="尋找內容…" aria-label="尋找內容" />
+    <input id="qs-find-rep" type="text" placeholder="取代為…" aria-label="取代內容" />
+    <button class="qs-btn qs-btn-sm" data-cmd="find.next" data-requirement="live" aria-label="尋找下一個">尋找下一個</button>
+    <button class="qs-btn qs-btn-sm" data-cmd="find.replaceAll" data-requirement="live" aria-label="全部取代">全部取代</button>
+    <span id="qs-find-status" style="color:#605e5c;font-size:11px;"></span>
+    <button class="qs-btn qs-btn-sm" data-cmd="find.close" data-requirement="live" aria-label="關閉尋找列">關閉</button>
   </div>
 
-  <!-- 4. 網格工作區 -->
-  <main class="qs-grid-wrap" id="qs-grid-wrap" tabindex="0" aria-label="試算表網格">
+  <!-- 4. 試算表網格區 -->
+  <main class="qs-grid-wrap" id="qs-grid-wrap" tabindex="0" aria-label="試算表工作區">
     <table class="qs-grid" id="qs-grid" role="grid"></table>
-    <input class="qs-cell-editor" id="qs-cell-editor" type="text" aria-label="儲存格編輯框" />
+    <input class="qs-cell-editor" id="qs-cell-editor" type="text" autocomplete="off" spellcheck="false" aria-label="儲存格行內編輯器" />
   </main>
 
   <!-- 5. 工作表分頁列 -->
-  <footer class="qs-sheet-bar">
-    <button class="qs-sheet-add" id="btn-add-sheet" data-cmd="sheet.addSheet" data-requirement="live" title="新增工作表" aria-label="新增工作表">+</button>
-    <div class="qs-sheet-tabs" id="qs-sheet-tabs" role="tablist" aria-label="工作表分頁"></div>
-  </footer>
-
-  <!-- 6. 狀態列 -->
-  <div class="qs-status" id="qs-status">
-    <div id="qs-status-msg">就緒（所有計算皆於本機瀏覽器執行，零上傳）</div>
-    <div class="qs-status-stats" id="qs-status-stats"></div>
+  <div class="qs-sheet-bar">
+    <div class="qs-sheet-tabs" id="qs-sheet-tabs" role="tablist"></div>
+    <button class="qs-sheet-add" data-cmd="sheet.addSheet" data-requirement="live" title="新增工作表" aria-label="新增工作表">+</button>
   </div>
+
+  <!-- 6. Excel 經典底部狀態列 -->
+  <footer class="qs-status">
+    <span id="qs-status-msg">就緒</span>
+    <div class="qs-status-stats" id="qs-status-stats"></div>
+  </footer>
 </div>
   </div>
 </div>

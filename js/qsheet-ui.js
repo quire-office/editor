@@ -112,9 +112,9 @@ function renderGrid() {
 
   for (let c = 1; c <= st.visibleCols; c++) {
     const th = document.createElement('th');
+    th.dataset.col = String(c);
     th.textContent = colToLetters(c);
     th.style.width = `${sheet.colWidths.get(c) || 96}px`;
-    if (c >= sel.c1 && c <= sel.c2) th.classList.add('hl');
     th.addEventListener('click', (e) => {
       if (e.target.classList.contains('qs-col-resizer')) return;
       commitEdit();
@@ -122,7 +122,13 @@ function renderGrid() {
     });
     const resizer = document.createElement('div');
     resizer.className = 'qs-col-resizer';
+    resizer.title = '拖曳調整欄寬，雙擊自動最適欄寬';
     resizer.addEventListener('mousedown', (e) => startColResize(e, c, th));
+    resizer.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      autoFitColumnWidth(c);
+    });
     th.appendChild(resizer);
     htr.appendChild(th);
   }
@@ -137,8 +143,8 @@ function renderGrid() {
 
     const rth = document.createElement('th');
     rth.className = 'qs-row-hdr';
+    rth.dataset.row = String(r);
     rth.textContent = String(r);
-    if (r >= sel.r1 && r <= sel.r2) rth.classList.add('hl');
     rth.addEventListener('click', () => {
       commitEdit();
       core.setSelection(r, 1, r, st.visibleCols, r, 1);
@@ -180,8 +186,6 @@ function renderGrid() {
       }
 
       const inSel = r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2;
-      if (inSel && !(sel.r1 === sel.r2 && sel.c1 === sel.c2)) td.classList.add('in-sel');
-      if (r === sel.anchorR && c === sel.anchorC) td.classList.add('active-cell');
 
       tr.appendChild(td);
     }
@@ -256,12 +260,58 @@ function renderChrome() {
   statusStatsEl.textContent = parts.join('　｜　');
 }
 
+let prevSelNodes = [];
+let prevHlHeaders = [];
+
+function syncSelectionClasses() {
+  for (const el of prevSelNodes) {
+    el.classList.remove('active-cell', 'in-sel', 'range-top', 'range-bottom', 'range-left', 'range-right');
+  }
+  for (const th of prevHlHeaders) th.classList.remove('hl');
+  prevSelNodes = [];
+  prevHlHeaders = [];
+
+  const sel = core.state.selection;
+  const colThs = gridTable.querySelectorAll('thead th[data-col]');
+  for (const th of colThs) {
+    const c = Number(th.dataset.col);
+    if (c >= sel.c1 && c <= sel.c2) { th.classList.add('hl'); prevHlHeaders.push(th); }
+  }
+  const rowThs = gridTable.querySelectorAll('tbody th.qs-row-hdr[data-row]');
+  for (const th of rowThs) {
+    const r = Number(th.dataset.row);
+    if (r >= sel.r1 && r <= sel.r2) { th.classList.add('hl'); prevHlHeaders.push(th); }
+  }
+  const isMulti = sel.r1 !== sel.r2 || sel.c1 !== sel.c2;
+  for (let r = sel.r1; r <= sel.r2; r++) {
+    for (let c = sel.c1; c <= sel.c2; c++) {
+      const td = gridTable.querySelector(`td.qs-cell[data-r="${r}"][data-c="${c}"]`);
+      if (!td) continue;
+      if (isMulti) td.classList.add('in-sel');
+      if (r === sel.r1) td.classList.add('range-top');
+      if (r === sel.r2) td.classList.add('range-bottom');
+      if (c === sel.c1) td.classList.add('range-left');
+      if (c === sel.c2) td.classList.add('range-right');
+      if (r === sel.anchorR && c === sel.anchorC) td.classList.add('active-cell');
+      prevSelNodes.push(td);
+    }
+  }
+}
+
 function renderAll() {
   renderGrid();
+  syncSelectionClasses();
   renderChrome();
 }
 
-core.subscribe(() => renderAll());
+core.subscribe((reason) => {
+  if (reason === 'selection' && gridTable.childElementCount > 0) {
+    syncSelectionClasses();
+    renderChrome();
+    return;
+  }
+  renderAll();
+});
 
 // ---------------------------------------------------------------- Inline Editor (IME-safe)
 
@@ -273,8 +323,10 @@ function startEdit(r, c, initialText = null) {
   const wrapRect = gridWrap.getBoundingClientRect();
   cellEditor.style.left = `${rect.left - wrapRect.left + gridWrap.scrollLeft}px`;
   cellEditor.style.top = `${rect.top - wrapRect.top + gridWrap.scrollTop}px`;
-  cellEditor.style.minWidth = `${Math.max(rect.width, 96)}px`;
-  cellEditor.style.height = `${Math.max(rect.height, 24)}px`;
+  cellEditor.style.width = `${rect.width}px`;
+  cellEditor.style.minWidth = `${rect.width}px`;
+  cellEditor.style.maxWidth = `${Math.max(rect.width, 320)}px`;
+  cellEditor.style.height = `${rect.height}px`;
   cellEditor.value = initialText !== null ? initialText : core.getCellRaw(core.activeSheetIndex, r, c);
   cellEditor.classList.add('open');
   cellEditor.focus();
@@ -334,7 +386,9 @@ gridTable.addEventListener('mousedown', (e) => {
   commitEdit();
   const r = Number(td.dataset.r);
   const c = Number(td.dataset.c);
+  e.preventDefault();
   isDragging = true;
+  gridWrap.classList.add('is-dragging');
   if (e.shiftKey) {
     const a = core.state.selection;
     core.setSelection(a.anchorR, a.anchorC, r, c, a.anchorR, a.anchorC);
@@ -354,13 +408,26 @@ gridTable.addEventListener('mouseover', (e) => {
   core.setSelection(dragAnchor.r, dragAnchor.c, r, c, dragAnchor.r, dragAnchor.c);
 });
 
-window.addEventListener('mouseup', () => { isDragging = false; });
+window.addEventListener('mouseup', () => { isDragging = false; gridWrap.classList.remove('is-dragging'); });
 
 gridTable.addEventListener('dblclick', (e) => {
   const td = e.target.closest('td.qs-cell');
   if (!td) return;
   startEdit(Number(td.dataset.r), Number(td.dataset.c));
 });
+
+function autoFitColumnWidth(col) {
+  const sheet = core.getActiveSheet();
+  if (!sheet) return;
+  let maxChars = 4;
+  for (let r = 1; r <= core.state.visibleRows; r++) {
+    const v = String(core.getCellDisplay(core.activeSheetIndex, r, col) || '');
+    if (v.length > maxChars) maxChars = v.length;
+  }
+  const px = Math.max(72, Math.min(420, Math.round(maxChars * 9 + 24)));
+  core.setColWidth(col, px);
+  showToast(`已將第 ${colToLetters(col)} 欄調整至最適寬度 (${px}px)`);
+}
 
 function startColResize(e, col, th) {
   e.preventDefault();
@@ -397,6 +464,8 @@ gridWrap.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'x') { e.preventDefault(); core.onCommand('edit.cut'); showToast('已剪下選區'); return; }
   if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); core.onCommand('edit.paste'); return; }
   if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openFindBar(); return; }
+  if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); core.setSelection(1, 1, core.state.visibleRows, core.state.visibleCols, 1, 1); return; }
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleCommand(e.shiftKey ? 'file.saveAs' : 'file.saveXlsx'); return; }
 
   const move = (dr, dc) => {
     e.preventDefault();
@@ -413,6 +482,10 @@ gridWrap.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') return move(1, 0);
   if (e.key === 'ArrowLeft') return move(0, -1);
   if (e.key === 'ArrowRight') return move(0, 1);
+  if (e.key === 'PageUp') return move(-15, 0);
+  if (e.key === 'PageDown') return move(15, 0);
+  if (e.key === 'Home') { e.preventDefault(); core.setSelection(sel.anchorR, 1); return; }
+  if (e.key === 'End') { e.preventDefault(); core.setSelection(sel.anchorR, core.state.visibleCols); return; }
   if (e.key === 'Tab') return move(0, e.shiftKey ? -1 : 1);
   if (e.key === 'Enter') { e.preventDefault(); startEdit(sel.anchorR, sel.anchorC); return; }
   if (e.key === 'F2') { e.preventDefault(); startEdit(sel.anchorR, sel.anchorC); return; }
@@ -457,9 +530,18 @@ nameBox.addEventListener('keydown', (e) => {
   nameBox.value = core.getSelectionLabel();
 });
 
+function persistRecentWorkbook() {
+  try {
+    const bytes = exportXlsxBytes(core);
+    const nm = (core.state.fileName || '未命名試算表.xlsx').replace(SHEET_EXT_RE, '') + '.xlsx';
+    recordOpen(nm, bytes).catch(() => {});
+  } catch {}
+}
+
 fileNameInput.addEventListener('change', () => {
   const nm = fileNameInput.value.trim();
   if (nm) core.state.fileName = SHEET_EXT_RE.test(nm) ? nm : `${nm}.xlsx`;
+  persistRecentWorkbook();
   renderChrome();
 });
 
@@ -608,6 +690,7 @@ function handleCommand(cmdId, payload, requirement = 'live') {
     const outName = `${base || '未命名試算表'}.xlsx`;
     downloadBlob(bytes, outName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     core.state.dirty = false;
+    persistRecentWorkbook();
     renderChrome();
     showToast(`已匯出 ${outName}`);
     return core.onCommand(cmdId, outName, requirement);
@@ -626,8 +709,25 @@ function handleCommand(cmdId, payload, requirement = 'live') {
   }
   if (cmdId === 'file.new') {
     core.loadWorkbook({ fileName: '未命名試算表.xlsx', sheets: [createEmptySheet('工作表1')] });
+    persistRecentWorkbook();
     showToast('已建立空白試算表');
     return core.onCommand(cmdId, payload, requirement);
+  }
+  if (cmdId === 'formula.cancel') {
+    cancelEdit();
+    formulaInput.value = core.getCellRaw(core.activeSheetIndex, core.state.selection.anchorR, core.state.selection.anchorC);
+    gridWrap.focus();
+    return;
+  }
+  if (cmdId === 'formula.commit') {
+    if (editingCell) {
+      commitEdit();
+    } else {
+      const { anchorR, anchorC } = core.state.selection;
+      core.setCellRaw(anchorR, anchorC, formulaInput.value);
+    }
+    gridWrap.focus();
+    return;
   }
   if (cmdId === 'file.sample') {
     core.loadWorkbook(createSampleWorkbook());
@@ -721,6 +821,7 @@ async function bootstrap() {
     return;
   }
   renderAll();
+  if (!params.get('sample')) persistRecentWorkbook();
 }
 
 bootstrap();
