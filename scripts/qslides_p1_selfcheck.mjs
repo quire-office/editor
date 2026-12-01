@@ -311,6 +311,146 @@ if (!govDir) {
   }
 }
 
+// ============ 修復二輪回退鎖（覆核子代理對抗實測坐實的缺陷，逐條釘死） ============
+const SLIDE_WRAP = (inner) =>
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+  `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:spTree></p:cSld></p:sld>`;
+
+// 帶媒體變體：media 檔以 entry 直接入 ZIP（export 用 STORE，import 端可直接讀）。
+function makeSyntheticPptxWithMedia({ slideXml, slideRelsXml, mediaName, mediaBytes }) {
+  const base = makeSyntheticPptx({ slideXml, slideRelsXml });
+  const extra = pptxMod.writeZipStore([
+    [mediaName, mediaBytes],
+  ]);
+  // 重新整體打包：解出 base 的 STORE 條目太侵入，改走完整重建。
+  const ct =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Default Extension="emf" ContentType="image/x-emf"/>' +
+    '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>' +
+    '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>' +
+    '</Types>';
+  void base; void extra;
+  return pptxMod.writeZipStore([
+    ['[Content_Types].xml', ct],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>'],
+    ['ppt/presentation.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>'],
+    ['ppt/_rels/presentation.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>'],
+    ['ppt/slides/slide1.xml', slideXml],
+    ['ppt/slides/_rels/slide1.xml.rels', slideRelsXml],
+    [mediaName, mediaBytes],
+  ]);
+}
+
+{
+  // R2-A：xfrm 屬性順序任意（<a:off y=.. x=..>）必須照樣解析，不得退回硬編預設座標。
+  const revDoc = await pptxMod.importPptxBytes(makeSyntheticPptx({
+    slideXml: SLIDE_WRAP(
+      '<p:sp><p:nvSpPr><p:cNvPr id="2" name="r"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off y="914400" x="1828800"/><a:ext cy="1828800" cx="3657600"/></a:xfrm>'
+      + '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>'
+      + '<p:txBody><a:bodyPr/><a:p><a:r><a:t>反序座標</a:t></a:r></a:p></p:txBody></p:sp>'),
+  }), 'rev.pptx');
+  const revEl = revDoc.slides[0].elements[0];
+  assert(revEl && Math.abs(revEl.x - 144) < 1 && Math.abs(revEl.y - 72) < 1
+    && Math.abs(revEl.w - 288) < 1 && Math.abs(revEl.h - 144) < 1,
+    `R2-A 反序 xfrm 屬性精確解析 (${revEl?.x},${revEl?.y},${revEl?.w},${revEl?.h}) 預期 (144,72,288,144)`);
+}
+{
+  // R2-B：缺 chOff/chExt → ECMA-376 預設 chOff=off、chExt=ext → 映射恆等（規格行為）；
+  // 舊實作同點回傳 parent 得同值，故此案例只釘「不得拋錯／錯位」，判別力交給 R2-B2。
+  const gDoc = await pptxMod.importPptxBytes(makeSyntheticPptx({
+    slideXml: SLIDE_WRAP(
+      '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+      + '<p:grpSpPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="1828800"/></a:xfrm></p:grpSpPr>'
+      + '<p:sp><p:nvSpPr><p:cNvPr id="6" name="c"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="317500"/></a:xfrm>'
+      + '<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></p:spPr>'
+      + '<p:txBody><a:bodyPr/><a:p><a:r><a:t>群內</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp>'),
+  }), 'g.pptx');
+  const gel = gDoc.slides[0].elements.find((e) => e.text === '群內');
+  assert(gel && Math.abs(gel.x - 0) < 1 && Math.abs(gel.y - 0) < 1,
+    `R2-B 缺 chOff/chExt 依規格恆等映射 (${gel?.x},${gel?.y}) 預期 (0,0)`);
+}
+{
+  // R2-B2（判別力案例）：chOff≠off（PowerPoint 縮放群組常見）→ 子元素必須經
+  // scale＋平移映射。舊實作缺任一標籤才回退，本案例標籤齊全但需正確算 (gx-cx·csx)。
+  const g2 = await pptxMod.importPptxBytes(makeSyntheticPptx({
+    slideXml: SLIDE_WRAP(
+      '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g2"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+      + '<p:grpSpPr><a:xfrm><a:off x="1828800" y="914400"/><a:ext cx="7315200" cy="3657600"/>'
+      + '<a:chOff x="914400" y="457200"/><a:chExt cx="3657600" cy="1828800"/></a:xfrm></p:grpSpPr>'
+      + '<p:sp><p:nvSpPr><p:cNvPr id="6" name="c"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="635000" cy="317500"/></a:xfrm>'
+      + '<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></p:spPr>'
+      + '<p:txBody><a:bodyPr/><a:p><a:r><a:t>縮放群內</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp>'),
+  }), 'g2.pptx');
+  const g2el = g2.slides[0].elements.find((e) => e.text === '縮放群內');
+  assert(g2el && Math.abs(g2el.x - 144) < 1 && Math.abs(g2el.y - 72) < 1
+    && Math.abs(g2el.w - 100) < 1 && Math.abs(g2el.h - 50) < 1,
+    `R2-B2 chOff≠off 群組 scale×2＋平移映射 (${g2el?.x},${g2el?.y},${g2el?.w},${g2el?.h}) 預期 (144,72,100,50)`);
+}
+{
+  // R2-C：白名單外圖片格式（emf）必須進 unsupported＋lossy，不得靜默消失。
+  const emfDoc = await pptxMod.importPptxBytes(makeSyntheticPptxWithMedia({
+    slideXml: SLIDE_WRAP(
+      '<p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm>'
+      + '<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></p:spPr>'
+      + '<p:txBody><a:bodyPr/><a:p><a:r><a:t>文字底</a:t></a:r></a:p></p:txBody></p:sp>'
+      + '<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+      + '<p:blipFill><a:blip r:embed="rIdImg"/></p:blipFill>'
+      + '<p:spPr><a:xfrm><a:off x="127000" y="127000"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr></p:pic>'),
+    slideRelsXml: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.emf"/></Relationships>',
+    mediaName: 'ppt/media/image1.emf',
+    mediaBytes: new Uint8Array([1, 2, 3]),
+  }), 'emf.pptx');
+  assert(emfDoc.lossyImport === true && emfDoc.unsupported.some((u) => u.kinds.includes('image-format')),
+    'R2-C EMF 圖片記帳 image-format＋lossy（不得靜默丟棄）');
+}
+{
+  // R2-D：整段編輯丟 run 混排必須誠實記帳（core._markFormatLoss → lossy＋run-formatting）。
+  const core2 = new coreMod.QSlidesCore();
+  core2.loadPresentation({ fileName: 'x.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 'e1', kind: 'text', x: 10, y: 10, w: 200, h: 40, text: '原文', bold: false,
+      paragraphs: [{ runs: [{ text: '原文', bold: true, hyperlink: 'https://x.test' }] }] },
+  ] }], widthPt: 960, heightPt: 540 });
+  core2.updateElement('e1', { text: '改後' });
+  const st2 = core2.getState();
+  assert(st2.lossyImport === true && st2.unsupported.some((u) => u.kinds.includes('run-formatting')),
+    'R2-D 改整段文字→run 混排降級誠實記帳（lossyImport＋run-formatting）');
+  // R2-E：唯讀投影不得被 deleteElement 單鍵刪除。
+  const core3 = new coreMod.QSlidesCore();
+  core3.loadPresentation({ fileName: 'y.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 't1', kind: 'table', readonly: true, x: 0, y: 0, w: 100, h: 50, rows: [['a']], text: 'a' },
+  ] }], widthPt: 960, heightPt: 540 });
+  assert(core3.deleteElement('t1') === false && core3.getState().slides[0].elements.length === 1,
+    'R2-E deleteElement 唯讀守門（與 updateElement 一致）');
+}
+{
+  // R2-F：內部跳頁連結匯出不得帶 TargetMode="External"。
+  const linkDoc = await pptxMod.importPptxBytes(makeSyntheticPptx({
+    slideXml: SLIDE_WRAP(
+      '<p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+      + '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm>'
+      + '<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></p:spPr>'
+      + '<p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:hlinkClick r:id="rIdGo"/></a:rPr><a:t>跳頁</a:t></a:r></a:p></p:txBody></p:sp>'),
+    slideRelsXml: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdGo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide2.xml"/></Relationships>',
+  }), 'link.pptx');
+  const run0 = linkDoc.slides[0].elements[0].paragraphs?.[0]?.runs?.[0];
+  assert(run0 && run0.hyperlink && run0.hyperlinkInternal === true, 'R2-F 內部跳頁連結標記 hyperlinkInternal');
+  const core4 = new coreMod.QSlidesCore();
+  core4.loadPresentation(linkDoc);
+  const outTxt = new TextDecoder().decode(pptxMod.exportPptxBytes(core4));
+  assert(outTxt.includes('Target="ppt/slides/slide2.xml"')
+    && !/Target="ppt\/slides\/slide2\.xml"[^>]*TargetMode="External"/.test(outTxt)
+    && !/TargetMode="External"[^>]*Target="ppt\/slides\/slide2\.xml"/.test(outTxt),
+    'R2-F 內部跳頁連結匯出不帶 TargetMode="External"');
+}
+
 console.log('======================================================================');
 if (skipped > 0) {
   console.log(` 自檢結果: PASS（跳過 ${skipped} 項）— Quire Slides (P1) 已通過其餘全部檢查。`);

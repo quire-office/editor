@@ -1163,6 +1163,9 @@ export class QWordUI {
         userMsg = '所選檔案缺少 ZIP (PK) 封裝標頭，非合規 DOCX 容器。';
       }
       this.showErrorModal('開啟檔案失敗', userMsg, err.message);
+      // 失敗路徑必須收掉載入佔位白頁：否則錯誤框關閉後使用者對著一張
+      // 「正在準備文件頁面…」的假 A4——假成功換了張臉而已。
+      if (this.loadingSheetEl) this.loadingSheetEl.style.display = 'none';
       return false;
     }
   }
@@ -1178,6 +1181,7 @@ export class QWordUI {
       : (docFormats && typeof docFormats.buildBlankDocxBytes === 'function' ? docFormats.buildBlankDocxBytes() : null);
     if (!bytes) {
       this.showErrorModal('無法建立空白文件', '請重新整理頁面（Ctrl+Shift+R）以載入最新模組。');
+      if (this.loadingSheetEl) this.loadingSheetEl.style.display = 'none';
       return;
     }
     const ok = await this.loadFile(bytes, '未命名文件.docx');
@@ -3413,23 +3417,23 @@ if (typeof window !== 'undefined') {
     if (params.get('sample') === '1') {
       ui.loadDefaultSample();
     } else if (params.get('blank') === '1') {
-      ui.loadBlankDocument();
+      void ui.loadBlankDocument().catch((err) => console.warn('[QWordUI] 空白文件啟動失敗:', err));
     } else if (pendingToken) {
       // H1：僅明確帶 ?pending=<token> 才取交接檔；與使用者主動開檔單飛互斥，逾時或錯誤自動退回空白頁免灰底黑洞
       recentStore.takePending(pendingToken).then((rec) => {
         if (ui._bootLoadClaimed) return;
         if (rec && rec.bytes) {
-          ui.loadFile(rec.bytes, rec.name || 'document.docx');
+          void ui.loadFile(rec.bytes, rec.name || 'document.docx').catch((err) => console.warn('[QWordUI] pending 開檔失敗:', err));
         } else {
-          ui.loadBlankDocument();
+          void ui.loadBlankDocument().catch((err) => console.warn('[QWordUI] 空白退路失敗:', err));
           ui.showFormatHint('暫存交接檔已逾時或已被取用，已為您開啟空白文件');
         }
       }).catch((err) => {
         console.warn('[QWordUI] 讀取 pending 文件失敗:', err);
-        if (!ui._bootLoadClaimed) ui.loadBlankDocument();
+        if (!ui._bootLoadClaimed) void ui.loadBlankDocument().catch(() => {});
       });
     } else {
-      ui.loadBlankDocument();
+      void ui.loadBlankDocument().catch((err) => console.warn("[QWordUI] 空白啟動失敗:", err));
     }
   });
 }

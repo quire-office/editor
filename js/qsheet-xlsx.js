@@ -34,21 +34,53 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-async function inflateRaw(compressed) {
+const MAX_XLSX_ENTRY_BYTES = 64 * 1024 * 1024;   // 單檔解壓上限
+const MAX_XLSX_TOTAL_BYTES = 256 * 1024 * 1024;  // 累計解壓上限
+const MAX_XLSX_MEMBERS = 4096;                   // 成員數上限
+
+async function inflateRaw(compressed, maxOutputBytes = MAX_XLSX_ENTRY_BYTES) {
   if (typeof DecompressionStream !== 'undefined') {
     try {
       const ds = new DecompressionStream('deflate-raw');
       const writer = ds.writable.getWriter();
-      writer.write(compressed);
-      writer.close();
-      const buf = await new Response(ds.readable).arrayBuffer();
-      return new Uint8Array(buf);
-    } catch {
+      const writePromise = writer.write(compressed).then(() => writer.close());
+      // 串流計數提前中止：整塊 arrayBuffer() 前檢查不可信（central header 可謊報）。
+      const reader = ds.readable.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        if (received > maxOutputBytes) {
+          try { await reader.cancel(); } catch { /* 忽略中止失敗 */ }
+          const err = new Error(`ZIP 成員解壓後超過單檔上限（${Math.round(maxOutputBytes / (1024 * 1024))} MiB）。`);
+          err.code = 'ZIP_SIZE_LIMIT';
+          throw err;
+        }
+        chunks.push(value);
+      }
+      await writePromise;
+      const out = new Uint8Array(received);
+      let off = 0;
+      for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+      return out;
+    } catch (err) {
+      if (err && err.code === 'ZIP_SIZE_LIMIT') throw err;
       // Node 18 等舊執行期 DecompressionStream 尚未支援 deflate-raw → 退回 node:zlib
     }
   }
   const zlib = await import('node:zlib');
-  return new Uint8Array(zlib.inflateRawSync(compressed));
+  try {
+    return new Uint8Array(zlib.inflateRawSync(compressed, { maxOutputLength: maxOutputBytes }));
+  } catch (err) {
+    if (err && (err.code === 'ENOBUFS' || err.code === 'ERR_BUFFER_TOO_LARGE')) {
+      const limErr = new Error(`ZIP 成員解壓後超過單檔上限（${Math.round(maxOutputBytes / (1024 * 1024))} MiB）。`);
+      limErr.code = 'ZIP_SIZE_LIMIT';
+      throw limErr;
+    }
+    throw err;
+  }
 }
 
 async function readZipEntries(bytes) {
@@ -60,7 +92,27 @@ async function readZipEntries(bytes) {
     if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
   if (eocd < 0) throw new Error('無效的 ZIP / XLSX 檔案（找不到 EOCD）');
-  const cdCount = dv.getUint16(eocd + 10, true);
+  // ZIP64（EOCD64 locator 0x07064B50 或 0xFFFF/0xFFFFFFFF 哨兵）：誤解析會靜默錯亂，誠實拒絕。
+  for (let i = Math.max(0, eocd - 32); i < eocd; i++) {
+    if (dv.getUint32(i, true) === 0x07064b50) {
+      const err = new Error('不支援 ZIP64 格式的 XLSX 檔案，請以 LibreOffice 另存為標準 .xlsx 後再開啟。');
+      err.code = 'ZIP64_UNSUPPORTED';
+      throw err;
+    }
+  }
+  const cdCountRaw = dv.getUint16(eocd + 10, true);
+  if (cdCountRaw === 0xffff || dv.getUint32(eocd + 16, true) === 0xffffffff) {
+    const err = new Error('不支援 ZIP64 格式的 XLSX 檔案，請以 LibreOffice 另存為標準 .xlsx 後再開啟。');
+    err.code = 'ZIP64_UNSUPPORTED';
+    throw err;
+  }
+  const cdCount = cdCountRaw;
+  if (cdCount > MAX_XLSX_MEMBERS) {
+    const err = new Error(`ZIP 成員數超過上限（${MAX_XLSX_MEMBERS}），檔案異常。`);
+    err.code = 'ZIP_SIZE_LIMIT';
+    throw err;
+  }
+  let totalUncompressed = 0;
   const cdOffset = dv.getUint32(eocd + 16, true);
   const entries = new Map();
   let off = cdOffset;
@@ -75,12 +127,34 @@ async function readZipEntries(bytes) {
     const name = dec.decode(u8.subarray(off + 46, off + 46 + nameLen));
     off += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/')) continue;
+    // 路徑穿越／絕對路徑抵禦：xlsx 內部 part 只允許包內相對路徑。
+    if (name.startsWith('/') || /(^|[/\\])\.\.([/\\]|$)/.test(name)) {
+      const err = new Error(`ZIP 成員路徑不合法（${name}），已拒絕。`);
+      err.code = 'ZIP_UNSAFE_PATH';
+      throw err;
+    }
     const lNameLen = dv.getUint16(localOff + 26, true);
     const lExtraLen = dv.getUint16(localOff + 28, true);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > u8.length) {
+      throw new Error(`ZIP 成員資料越界（${name}），檔案可能已截斷。`);
+    }
     const slice = u8.subarray(dataStart, dataStart + compSize);
-    if (method === 0) entries.set(name, slice);
-    else if (method === 8) entries.set(name, await inflateRaw(slice));
+    let data;
+    if (method === 0) data = slice;
+    else if (method === 8) data = await inflateRaw(slice);
+    else {
+      const err = new Error(`不支援的 ZIP 壓縮演算法（method=${method}，成員：${name}）。`);
+      err.code = 'ZIP_UNSUPPORTED_METHOD';
+      throw err;
+    }
+    totalUncompressed += data.byteLength;
+    if (totalUncompressed > MAX_XLSX_TOTAL_BYTES) {
+      const err = new Error(`ZIP 累計解壓大小超過上限（${Math.round(MAX_XLSX_TOTAL_BYTES / (1024 * 1024))} MiB），已停止解壓。`);
+      err.code = 'ZIP_SIZE_LIMIT';
+      throw err;
+    }
+    entries.set(name, data);
   }
   return entries;
 }
