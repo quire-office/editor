@@ -591,7 +591,7 @@ function openSheetSaveAsDialog() {
     '<input id="qs-saveas-name" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">',
     '<label for="qs-saveas-fmt" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
     '<select id="qs-saveas-fmt" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:16px;background:#fff;">',
-    '  <option value="xlsx">Excel 活頁簿 (.xlsx) — 完整多工作表與公式</option>',
+    '  <option value="xlsx">Sheets 活頁簿 (.xlsx) — 完整多工作表與公式</option>',
     '  <option value="ods">OpenDocument 試算表 (.ods) — 資料與公式（不含樣式／合併格）</option>',
     '  <option value="csv">CSV 逗號分隔 (.csv) — 目前工作表（僅計算結果）</option>',
     '  <option value="tsv">TSV Tab 分隔 (.tsv) — 目前工作表（僅計算結果）</option>',

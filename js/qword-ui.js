@@ -1230,7 +1230,7 @@ export class QWordUI {
       '<input id="qword-saveas-name" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">',
       '<label for="qword-saveas-fmt" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
       '<select id="qword-saveas-fmt" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:10px;background:#fff;">',
-      '  <option value="docx">Word 文件 (.docx) — 原生無損格式</option>',
+      '  <option value="docx">Docs 文件 (.docx) — 原生無損格式</option>',
       '  <option value="rtf">Rich Text 格式 (.rtf) — 僅文字內容，不含格式／表格／圖片</option>',
       '  <option value="txt">純文字文件 (.txt) — UTF-8（僅文字內容，不含格式／表格／圖片）</option>',
       '  <option value="md">Markdown 文件 (.md) — 僅文字內容，不含格式／表格／圖片</option>',
@@ -3059,15 +3059,16 @@ export class QWordUI {
     if (cbNav) cbNav.checked = Boolean(state.navPaneVisible);
   }
 
-  renderRulerTicks() {
+  renderRulerTicks(totalCm = 16) {
     const ticksContainer = document.querySelector('.qword-ruler-ticks');
     if (!ticksContainer) return;
 
+    const cmCount = Math.max(6, Math.round(totalCm || 16));
+    this._renderedRulerCm = cmCount;
     ticksContainer.textContent = '';
-    // A4 頁寬為 21cm，兩邊留白各約 2.5cm，中間編輯區為 16cm
-    const totalCm = 16;
-    for (let cm = 0; cm <= totalCm; cm++) {
-      const pct = (cm / totalCm) * 100;
+    const totalCmVal = cmCount;
+    for (let cm = 0; cm <= totalCmVal; cm++) {
+      const pct = (cm / totalCmVal) * 100;
 
       const majorTick = document.createElement('div');
       majorTick.className = 'qword-ruler-tick major';
@@ -3080,10 +3081,10 @@ export class QWordUI {
       num.textContent = cm.toString();
       ticksContainer.appendChild(num);
 
-      if (cm < totalCm) {
+      if (cm < totalCmVal) {
         const minorTick = document.createElement('div');
         minorTick.className = 'qword-ruler-tick minor';
-        minorTick.style.left = `${pct + (100 / totalCm / 2)}%`;
+        minorTick.style.left = `${pct + (100 / totalCmVal / 2)}%`;
         ticksContainer.appendChild(minorTick);
       }
     }
@@ -3102,17 +3103,21 @@ export class QWordUI {
     if (trackRect.width <= 0 || pageRect.width <= 0) return;
 
     let widthPt = 595.3;
-    let marginPt = 72; // 預設標準 1 英吋（2.54 cm）邊界
+    const marginMap = { normal: 72, narrow: 36, moderate: 54, wide: 108 };
+    const marginPreset = this.core?.state?.margins || 'normal';
+    const marginPt = marginMap[marginPreset] || 72;
     try {
       if (this.adapter && this.adapter.engine) {
         const dl = this.adapter.getPageDisplayList(0);
         if (dl && dl.width_pt > 0) widthPt = dl.width_pt;
-        const cRect = this.adapter.caretRect(0, 0);
-        if (cRect && Number.isFinite(cRect.x_pt) && cRect.x_pt >= 18 && cRect.x_pt < widthPt / 3) {
-          marginPt = cRect.x_pt;
-        }
       }
     } catch {}
+
+    this._rulerContentWidthPt = Math.max(144, widthPt - marginPt * 2);
+    this._rulerTotalCm = Math.max(6, Math.round(this._rulerContentWidthPt / 28.3465));
+    if (this._renderedRulerCm !== this._rulerTotalCm) {
+      this.renderRulerTicks(this._rulerTotalCm);
+    }
 
     const pxPerPt = pageRect.width / widthPt;
     const marginPx = marginPt * pxPerPt;
@@ -3124,20 +3129,36 @@ export class QWordUI {
   }
 
   initRulerDrag() {
-    const markers = document.querySelectorAll('.qword-ruler-marker');
+    const firstEl = document.querySelector('.qword-ruler-marker-first');
+    const hangingEl = document.querySelector('.qword-ruler-marker-hanging');
+    const leftEl = document.querySelector('.qword-ruler-marker-left');
+    const rightEl = document.querySelector('.qword-ruler-marker-right');
+    const markers = [firstEl, hangingEl, leftEl, rightEl].filter(Boolean);
+
+    const getPct = (el, fallback) => {
+      if (!el) return fallback;
+      const v = parseFloat(el.style.left);
+      return Number.isFinite(v) ? v : fallback;
+    };
+
     markers.forEach(marker => {
       marker.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        marker.setPointerCapture(e.pointerId);
+        try { marker.setPointerCapture(e.pointerId); } catch {}
         const markerType = marker.getAttribute('data-marker-type');
-        const startX = e.clientX;
         const rect = this.rulerBody.getBoundingClientRect();
+        const initFirstPct = getPct(firstEl, 0);
+        const initLeftPct = getPct(leftEl, 0);
+        const initRightPct = getPct(rightEl, 100);
 
         this.rulerDragState = {
           marker,
           markerType,
-          startX,
-          trackRect: rect
+          trackRect: rect,
+          initFirstPct,
+          initLeftPct,
+          initRightPct,
+          firstDeltaPct: initFirstPct - initLeftPct,
         };
 
         if (this.guidelineEl) {
@@ -3146,21 +3167,46 @@ export class QWordUI {
 
         const onPointerMove = (moveEvt) => {
           if (!this.rulerDragState) return;
-          const currentX = moveEvt.clientX;
-          const offset = currentX - rect.left;
-          const ratio = Math.max(0, Math.min(1, offset / rect.width));
-          const cm = ratio * 16;
+          const totalCm = this._rulerTotalCm || 16;
+          const offset = moveEvt.clientX - rect.left;
+          const ratio = Math.max(0, Math.min(1, offset / Math.max(1, rect.width)));
+          const pct = ratio * 100;
 
-          marker.style.left = `${ratio * 100}%`;
+          if (markerType === 'left') {
+            const clampedLeft = Math.max(0, Math.min(getPct(rightEl, 100) - 5, pct));
+            const nextFirst = Math.max(0, Math.min(100, clampedLeft + this.rulerDragState.firstDeltaPct));
+            if (leftEl) leftEl.style.left = `${clampedLeft}%`;
+            if (hangingEl) hangingEl.style.left = `${clampedLeft}%`;
+            if (firstEl) firstEl.style.left = `${nextFirst}%`;
+            this.core.setIndent('left', (clampedLeft / 100) * totalCm);
+            this.core.setIndent('hanging', (clampedLeft / 100) * totalCm);
+            this.core.setIndent('firstLine', (nextFirst / 100) * totalCm);
+          } else if (markerType === 'hanging') {
+            const clampedHang = Math.max(0, Math.min(getPct(rightEl, 100) - 5, pct));
+            if (hangingEl) hangingEl.style.left = `${clampedHang}%`;
+            if (leftEl) leftEl.style.left = `${clampedHang}%`;
+            this.core.setIndent('hanging', (clampedHang / 100) * totalCm);
+            this.core.setIndent('left', (clampedHang / 100) * totalCm);
+          } else if (markerType === 'firstLine') {
+            const clampedFirst = Math.max(0, Math.min(getPct(rightEl, 100) - 2, pct));
+            if (firstEl) firstEl.style.left = `${clampedFirst}%`;
+            this.core.setIndent('firstLine', (clampedFirst / 100) * totalCm);
+          } else if (markerType === 'right') {
+            const clampedRight = Math.max(getPct(leftEl, 0) + 5, Math.min(100, pct));
+            if (rightEl) rightEl.style.left = `${clampedRight}%`;
+            this.core.setIndent('right', (clampedRight / 100) * totalCm);
+          }
+
           if (this.guidelineEl) {
             const ws = document.querySelector('.qword-workspace');
             const wsLeft = ws ? ws.getBoundingClientRect().left : 0;
             this.guidelineEl.style.left = `${Math.round(rect.left + ratio * rect.width - wsLeft)}px`;
           }
-          this.core.setIndent(markerType, cm);
         };
 
         const cleanup = (endEvt) => {
+          if (!this.rulerDragState) return;
+          this.rulerDragState = null;
           if (endEvt && endEvt.pointerId !== undefined && marker.hasPointerCapture && marker.hasPointerCapture(endEvt.pointerId)) {
             try { marker.releasePointerCapture(endEvt.pointerId); } catch {}
           }
@@ -3171,29 +3217,30 @@ export class QWordUI {
           if (this.guidelineEl) {
             this.guidelineEl.style.display = 'none';
           }
+          const contentPt = this._rulerContentWidthPt || 451.3;
+          const leftPt = (getPct(leftEl, 0) / 100) * contentPt;
+          const firstPt = (getPct(firstEl, 0) / 100) * contentPt;
+          const rightPct = getPct(rightEl, 100);
+          const rightIndentPt = Math.max(0, ((100 - rightPct) / 100) * contentPt);
+
           const labelMap = { firstLine: '首行縮排', hanging: '懸掛縮排', left: '左縮排', right: '右縮排' };
           const nm = labelMap[markerType] || '縮排';
-          const cmNum = this.core.state.indents ? Number(this.core.state.indents[markerType] || 0) : 0;
-          const ptPerCm = 28.3465;
-          const indentArg = markerType === 'left'
-            ? { indentLeftPt: cmNum * ptPerCm }
-            : markerType === 'firstLine'
-              ? { firstLineIndentPt: cmNum * ptPerCm }
-              : markerType === 'hanging'
-                ? { firstLineIndentPt: -(cmNum * ptPerCm) }
-                : markerType === 'right'
-                  ? { indentRightPt: Math.max(0, (16 - cmNum) * ptPerCm) }
-                  : null;
-          this.rulerDragState = null;
-          if (indentArg && this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
+          const indentArg = markerType === 'right'
+            ? { indentRightPt: rightIndentPt }
+            : { indentLeftPt: leftPt, firstLineIndentPt: firstPt - leftPt };
+
+          if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
             const res = this.adapter.setParagraphIndent(indentArg);
             if (res && res.ok) {
               this.renderDocument({ passive: true }).then(() => {
                 this.syncEngineStats();
                 this.syncRulerGeometry();
               }).catch(() => {});
+              const shownCm = markerType === 'right'
+                ? (rightIndentPt / 28.3465)
+                : (markerType === 'firstLine' ? (firstPt / 28.3465) : (leftPt / 28.3465));
               if (typeof this.showFormatHint === 'function') {
-                this.showFormatHint(`已套用${nm} ${cmNum.toFixed(1)} cm`);
+                this.showFormatHint(`已套用${nm} ${shownCm.toFixed(1)} cm`);
               }
             } else if (typeof this.showFormatHint === 'function') {
               this.showFormatHint(`${nm}套用失敗：${(res && res.error) || '請確認引擎 WASM 版本支援縮排欄位'}`);
