@@ -396,3 +396,62 @@
     margin: 0 auto !important;
   }
 }
+
+/* === Slides 右鍵選單＋迷你格式工具列 === */
+.qp-ctx-wrap {
+  position: fixed;
+  z-index: 3200;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  user-select: none;
+}
+.qp-ctx-mini {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.qp-ctx-mini button {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: #242424;
+}
+.qp-ctx-mini button:hover { background: #f3f2f1; border-color: #e1dfdd; }
+.qp-ctx-menu {
+  min-width: 196px;
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  padding: 5px;
+}
+.qp-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: #242424;
+  text-align: left;
+  font-family: inherit;
+}
+.qp-ctx-item:hover:not(:disabled) { background: #f3f2f1; }
+.qp-ctx-item:disabled { color: #a19f9d; cursor: default; }
+.qp-ctx-sep { height: 1px; background: #edebe9; margin: 4px 6px; }

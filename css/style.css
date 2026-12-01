@@ -621,6 +621,7 @@ body, html {
 
 /* 頁面紙張容器 */
 .qword-page-container {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1488,4 +1489,204 @@ body, html {
 }
 .qword-btn.is-pending svg {
   opacity: 0.55;
+}
+
+/* === 水平／垂直尺標灰區頁邊界、垂直尺標刻度與右鍵選單 === */
+.qword-ruler-margin-gray {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: #d9d8d6;
+  border-top: 1px solid #c8c6c4;
+  border-bottom: 1px solid #c8c6c4;
+  pointer-events: none;
+  z-index: 1;
+}
+.qword-ruler-margin-gray.left {
+  border-left: 1px solid #c8c6c4;
+}
+.qword-ruler-margin-gray.right {
+  border-right: 1px solid #c8c6c4;
+}
+.qword-ruler-margin-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  background: #797775;
+}
+.qword-ruler-margin-tick.major { height: 7px; }
+.qword-ruler-margin-tick.minor { height: 4px; }
+.qword-ruler-margin-num {
+  position: absolute;
+  top: 1px;
+  font-size: 9px;
+  color: #605e5c;
+  transform: translateX(-50%);
+  user-select: none;
+}
+.qword-ruler-margin-handle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 7px;
+  cursor: ew-resize;
+  z-index: 4;
+  touch-action: none;
+}
+.qword-ruler-margin-handle.left { left: -4px; }
+.qword-ruler-margin-handle.right { right: -4px; }
+.qword-ruler-margin-handle:hover {
+  background: rgba(24, 90, 189, 0.22);
+}
+
+/* 垂直尺標（側邊） */
+.qword-vruler {
+  position: sticky;
+  left: 0;
+  z-index: 9;
+  overflow: hidden;
+  user-select: none;
+}
+.qword-vruler-body {
+  margin: 0;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #edebe9;
+  border: none;
+  overflow: hidden;
+}
+.qword-vruler-page {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  background: #ffffff;
+  border: 1px solid #d0d0d0;
+  overflow: visible;
+}
+.qword-vruler-margin {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: #d9d8d6;
+  pointer-events: none;
+}
+.qword-vruler-margin.top { top: 0; border-bottom: 1px solid #c8c6c4; }
+.qword-vruler-margin.bottom { bottom: 0; border-top: 1px solid #c8c6c4; }
+.qword-vruler-tick {
+  position: absolute;
+  right: 0;
+  height: 1px;
+  background: #8a8886;
+}
+.qword-vruler-tick.major { width: 7px; }
+.qword-vruler-tick.minor { width: 4px; }
+.qword-vruler-num {
+  position: absolute;
+  left: 2px;
+  font-size: 8px;
+  line-height: 1;
+  color: #605e5c;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.qword-vruler-handle {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 7px;
+  cursor: ns-resize;
+  z-index: 5;
+  touch-action: none;
+}
+.qword-vruler-handle:hover {
+  background: rgba(24, 90, 189, 0.25);
+}
+.qword-hmargin-guideline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  border-top: 1px dashed var(--qw-primary);
+  display: none;
+  pointer-events: none;
+  z-index: 12;
+}
+
+/* 通用浮動右鍵選單＋迷你工具列 */
+.qword-ctx-wrap {
+  position: fixed;
+  z-index: 3200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  user-select: none;
+}
+.qword-ctx-mini {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+}
+.qword-ctx-mini button {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: #242424;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.qword-ctx-mini button:hover {
+  background: #f3f2f1;
+  border-color: #e1dfdd;
+}
+.qword-ctx-menu {
+  min-width: 210px;
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  padding: 5px;
+}
+.qword-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  color: #242424;
+  text-align: left;
+  font-family: inherit;
+}
+.qword-ctx-item:hover:not(:disabled) {
+  background: #f3f2f1;
+}
+.qword-ctx-item:disabled {
+  color: #a19f9d;
+  cursor: default;
+}
+.qword-ctx-shortcut {
+  font-size: 11px;
+  color: #797775;
+}
+.qword-ctx-sep {
+  height: 1px;
+  background: #edebe9;
+  margin: 4px 6px;
 }

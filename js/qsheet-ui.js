@@ -296,6 +296,7 @@ function syncSelectionClasses() {
       prevSelNodes.push(td);
     }
   }
+  positionFillHandle();
 }
 
 function renderAll() {
@@ -683,6 +684,10 @@ function handleCommand(cmdId, payload, requirement = 'live') {
     document.querySelectorAll('.qs-panel').forEach((p) => p.classList.toggle('active', p.id === payload));
     return core.onCommand(cmdId, payload, requirement);
   }
+  if (cmdId === 'formula.insertPicker') {
+    openFunctionPicker();
+    return core.onCommand(cmdId, payload, requirement);
+  }
   if (cmdId === 'file.open') { filePick.click(); return core.onCommand(cmdId, payload, requirement); }
   if (cmdId === 'file.saveXlsx') {
     const bytes = exportXlsxBytes(core);
@@ -778,6 +783,551 @@ filePick.addEventListener('change', async () => {
   if (!f) return;
   await openFileBytes(new Uint8Array(await f.arrayBuffer()), f.name);
   filePick.value = '';
+});
+
+// ---------------------------------------------------------------- Fill Handle, AutoFill, fx Picker & Context Menu
+
+const QS_FX_CATALOG = [
+  { name: 'SUM', cat: '常用', sig: 'SUM(數值1, [數值2], ...)', desc: '計算儲存格範圍或數值的總和' },
+  { name: 'AVERAGE', cat: '常用', sig: 'AVERAGE(數值1, [數值2], ...)', desc: '計算算術平均值' },
+  { name: 'COUNT', cat: '統計', sig: 'COUNT(值1, [值2], ...)', desc: '計算包含數字的儲存格數量' },
+  { name: 'COUNTA', cat: '統計', sig: 'COUNTA(值1, [值2], ...)', desc: '計算非空白儲存格數量' },
+  { name: 'COUNTIF', cat: '統計', sig: 'COUNTIF(範圍, 條件)', desc: '計算符合單一條件的儲存格數量' },
+  { name: 'SUMIF', cat: '數學', sig: 'SUMIF(範圍, 條件, [加總範圍])', desc: '依單一條件加總儲存格' },
+  { name: 'SUMIFS', cat: '數學', sig: 'SUMIFS(加總範圍, 條件範圍1, 條件1, ...)', desc: '依多重條件加總儲存格' },
+  { name: 'SUMPRODUCT', cat: '數學', sig: 'SUMPRODUCT(陣列1, [陣列2], ...)', desc: '傳回對應陣列乘積的總和' },
+  { name: 'IF', cat: '常用', sig: 'IF(條件, 真值, 假值)', desc: '依條件成立與否傳回不同結果' },
+  { name: 'IFS', cat: '邏輯', sig: 'IFS(條件1, 值1, 條件2, 值2, ...)', desc: '檢查多個條件並傳回第一個成立的結果' },
+  { name: 'IFERROR', cat: '邏輯', sig: 'IFERROR(公式, 錯誤替代值)', desc: '若公式出錯則傳回指定替代值' },
+  { name: 'AND', cat: '邏輯', sig: 'AND(邏輯1, [邏輯2], ...)', desc: '所有引數皆為 TRUE 時傳回 TRUE' },
+  { name: 'OR', cat: '邏輯', sig: 'OR(邏輯1, [邏輯2], ...)', desc: '任一引數為 TRUE 時傳回 TRUE' },
+  { name: 'VLOOKUP', cat: '查閱', sig: 'VLOOKUP(搜尋值, 資料表, 欄序號, [精確比對])', desc: '在資料表首欄搜尋並傳回同列指定欄的值' },
+  { name: 'HLOOKUP', cat: '查閱', sig: 'HLOOKUP(搜尋值, 資料表, 列序號, [精確比對])', desc: '在資料表首列搜尋並傳回同欄指定列的值' },
+  { name: 'INDEX', cat: '查閱', sig: 'INDEX(陣列, 列號, [欄號])', desc: '依列欄索引傳回範圍內的值' },
+  { name: 'MATCH', cat: '查閱', sig: 'MATCH(搜尋值, 搜尋範圍, [比對類型])', desc: '傳回搜尋值在範圍中的相對位置' },
+  { name: 'MAX', cat: '常用', sig: 'MAX(數值1, [數值2], ...)', desc: '傳回一組數值中的最大值' },
+  { name: 'MIN', cat: '常用', sig: 'MIN(數值1, [數值2], ...)', desc: '傳回一組數值中的最小值' },
+  { name: 'ROUND', cat: '數學', sig: 'ROUND(數值, 位數)', desc: '將數值四捨五入至指定小數位數' },
+  { name: 'ABS', cat: '數學', sig: 'ABS(數值)', desc: '傳回數值的絕對值' },
+  { name: 'MOD', cat: '數學', sig: 'MOD(被除數, 除數)', desc: '傳回兩數相除的餘數' },
+  { name: 'CONCAT', cat: '文字', sig: 'CONCAT(文字1, [文字2], ...)', desc: '將多個文字字串串接為一' },
+  { name: 'LEFT', cat: '文字', sig: 'LEFT(文字, [字元數])', desc: '從文字左側擷取指定字元數' },
+  { name: 'RIGHT', cat: '文字', sig: 'RIGHT(文字, [字元數])', desc: '從文字右側擷取指定字元數' },
+  { name: 'MID', cat: '文字', sig: 'MID(文字, 起始位置, 字元數)', desc: '從文字指定位置擷取字元' },
+  { name: 'LEN', cat: '文字', sig: 'LEN(文字)', desc: '傳回文字字串的字元長度' },
+  { name: 'TRIM', cat: '文字', sig: 'TRIM(文字)', desc: '移除文字前後多餘空白' },
+  { name: 'DATE', cat: '日期', sig: 'DATE(年, 月, 日)', desc: '建立標準日期序號' },
+  { name: 'YEAR', cat: '日期', sig: 'YEAR(日期)', desc: '傳回日期的年份' },
+  { name: 'MONTH', cat: '日期', sig: 'MONTH(日期)', desc: '傳回日期的月份' },
+  { name: 'DAY', cat: '日期', sig: 'DAY(日期)', desc: '傳回日期的日數' },
+];
+
+const fillHandleEl = document.createElement('div');
+fillHandleEl.className = 'qs-fill-handle';
+fillHandleEl.title = '拖曳自動填滿（或雙擊快速向下填滿）';
+fillHandleEl.setAttribute('aria-label', '自動填滿控制點');
+gridWrap.appendChild(fillHandleEl);
+
+const fillBadgeEl = document.createElement('div');
+fillBadgeEl.className = 'qs-fill-badge';
+document.body.appendChild(fillBadgeEl);
+
+const autoFillBtnEl = document.createElement('button');
+autoFillBtnEl.type = 'button';
+autoFillBtnEl.className = 'qs-autofill-btn';
+autoFillBtnEl.title = '自動填滿選項';
+autoFillBtnEl.innerHTML = '<span>自動填滿</span><span>▾</span>';
+gridWrap.appendChild(autoFillBtnEl);
+
+let lastFillMeta = null; // { src, dst, dir, mode }
+let fillDragState = null;
+
+function positionFillHandle() {
+  if (!gridWrap || !gridTable) return;
+  const sel = core.state.selection;
+  const td = gridTable.querySelector(`td.qs-cell[data-r="${sel.r2}"][data-c="${sel.c2}"]`);
+  if (!td || editingCell) {
+    fillHandleEl.style.display = 'none';
+    return;
+  }
+  const wrapRect = gridWrap.getBoundingClientRect();
+  const tdRect = td.getBoundingClientRect();
+  const x = (tdRect.right - wrapRect.left) + gridWrap.scrollLeft - 4;
+  const y = (tdRect.bottom - wrapRect.top) + gridWrap.scrollTop - 4;
+  fillHandleEl.style.left = `${Math.round(x)}px`;
+  fillHandleEl.style.top = `${Math.round(y)}px`;
+  fillHandleEl.style.display = 'block';
+}
+
+function shiftFormulaRefsForFill(raw, dr, dc) {
+  if (typeof raw !== 'string' || !raw.startsWith('=')) return raw;
+  return raw.replace(/(\$?)([A-Z]{1,3})(\$?)([0-9]+)/g, (m, colAbs, colLtr, rowAbs, rowNum) => {
+    const parsed = parseCellRef(`${colLtr}${rowNum}`);
+    if (!parsed) return m;
+    const nextCol = colAbs ? parsed.c : Math.max(1, parsed.c + dc);
+    const nextRow = rowAbs ? parsed.r : Math.max(1, parsed.r + dr);
+    return `${colAbs}${colToLetters(nextCol)}${rowAbs}${nextRow}`;
+  });
+}
+
+function computeSeriesValue(sourceCells, stepIdx, mode) {
+  // sourceCells: array of { raw, style } along fill axis
+  const n = sourceCells.length;
+  const baseCell = sourceCells[((stepIdx % n) + n) % n];
+  const raw = baseCell?.raw ?? '';
+  if (mode === 'formats') return null; // caller keeps destination raw
+  if (mode === 'copy' || String(raw).startsWith('=')) {
+    return raw;
+  }
+  const nums = sourceCells.map((c) => Number(c?.raw));
+  const allNumeric = sourceCells.every((c) => c?.raw !== '' && c?.raw !== undefined && Number.isFinite(Number(c.raw)));
+  if (allNumeric) {
+    if (n >= 2) {
+      const diffs = [];
+      for (let i = 1; i < n; i++) diffs.push(nums[i] - nums[i - 1]);
+      const avgStep = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+      const val = nums[n - 1] + avgStep * (stepIdx - n + 1);
+      return String(Number(val.toPrecision(12)));
+    }
+    if (mode === 'series') {
+      return String(Number((nums[0] + stepIdx).toPrecision(12)));
+    }
+    return String(nums[0]);
+  }
+  // 文字尾數遞增（如 Item 1 -> Item 2）
+  const m = String(raw).match(/^(.*?)(\d+)$/);
+  if (m && (mode === 'series' || n >= 2)) {
+    const baseNum = parseInt(m[2], 10);
+    const step = n >= 2 ? 1 : 1;
+    return `${m[1]}${baseNum + Math.floor(stepIdx / n) * n + (stepIdx % n) * step}`;
+  }
+  return raw;
+}
+
+function executeAutoFill(src, dst, dir, requestedMode = null) {
+  const sheet = core.activeSheet;
+  if (!sheet) return;
+  const srcRows = src.r2 - src.r1 + 1;
+  const srcCols = src.c2 - src.c1 + 1;
+
+  // 預設模式：多個數字時自動以數列填滿，單格數字複製（並可透過自動填滿選項一鍵切換）
+  let mode = requestedMode;
+  if (!mode) {
+    if (dir === 'down' || dir === 'up') {
+      const col0 = [];
+      for (let r = src.r1; r <= src.r2; r++) col0.push(core.getCell(core.activeSheetIndex, r, src.c1));
+      const allNum = col0.length >= 2 && col0.every((c) => c?.raw !== '' && Number.isFinite(Number(c?.raw)));
+      mode = allNum ? 'series' : 'copy';
+    } else {
+      const row0 = [];
+      for (let c = src.c1; c <= src.c2; c++) row0.push(core.getCell(core.activeSheetIndex, src.r1, c));
+      const allNum = row0.length >= 2 && row0.every((c) => c?.raw !== '' && Number.isFinite(Number(c?.raw)));
+      mode = allNum ? 'series' : 'copy';
+    }
+  }
+
+  core._pushUndo();
+  let lastPreviewVal = '';
+
+  if (dir === 'down' || dir === 'up') {
+    for (let c = src.c1; c <= src.c2; c++) {
+      const series = [];
+      for (let r = src.r1; r <= src.r2; r++) {
+        const cell = core.getCell(core.activeSheetIndex, r, c);
+        series.push({ raw: cell?.raw ?? '', style: { ...(cell?.style || {}) } });
+      }
+      const startR = dir === 'down' ? src.r2 + 1 : src.r2;
+      const endR = dir === 'down' ? dst.r2 : dst.r1;
+      const stepDir = dir === 'down' ? 1 : -1;
+      let k = 0;
+      for (let r = dir === 'down' ? src.r2 + 1 : src.r1 - 1; dir === 'down' ? r <= dst.r2 : r >= dst.r1; r += stepDir) {
+        k++;
+        const srcIdx = dir === 'down' ? (srcRows + k - 1) : (-k);
+        const modIdx = ((srcIdx % srcRows) + srcRows) % srcRows;
+        const srcCell = series[modIdx];
+        const srcRowActual = src.r1 + modIdx;
+        let nextRaw;
+        if (mode === 'formats') {
+          nextRaw = core.getCell(core.activeSheetIndex, r, c)?.raw ?? '';
+        } else if (String(srcCell.raw).startsWith('=')) {
+          nextRaw = shiftFormulaRefsForFill(srcCell.raw, r - srcRowActual, 0);
+        } else if (dir === 'down') {
+          nextRaw = computeSeriesValue(series, srcRows + k - 1, mode);
+        } else {
+          const revSeries = [...series].reverse();
+          nextRaw = computeSeriesValue(revSeries, srcRows + k - 1, mode);
+        }
+        const prevDest = core.getCell(core.activeSheetIndex, r, c);
+        const nextStyle = mode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
+        if (nextRaw === '' && Object.keys(nextStyle).length === 0) {
+          sheet.cells.delete(`${r},${c}`);
+        } else {
+          sheet.cells.set(`${r},${c}`, { raw: String(nextRaw ?? ''), style: nextStyle });
+        }
+        lastPreviewVal = String(nextRaw ?? '');
+      }
+    }
+  } else {
+    for (let r = src.r1; r <= src.r2; r++) {
+      const series = [];
+      for (let c = src.c1; c <= src.c2; c++) {
+        const cell = core.getCell(core.activeSheetIndex, r, c);
+        series.push({ raw: cell?.raw ?? '', style: { ...(cell?.style || {}) } });
+      }
+      const stepDir = dir === 'right' ? 1 : -1;
+      let k = 0;
+      for (let c = dir === 'right' ? src.c2 + 1 : src.c1 - 1; dir === 'right' ? c <= dst.c2 : c >= dst.c1; c += stepDir) {
+        k++;
+        const modIdx = ((k - 1) % srcCols + srcCols) % srcCols;
+        const srcCell = series[modIdx];
+        const srcColActual = src.c1 + modIdx;
+        let nextRaw;
+        if (mode === 'formats') {
+          nextRaw = core.getCell(core.activeSheetIndex, r, c)?.raw ?? '';
+        } else if (String(srcCell.raw).startsWith('=')) {
+          nextRaw = shiftFormulaRefsForFill(srcCell.raw, 0, c - srcColActual);
+        } else if (dir === 'right') {
+          nextRaw = computeSeriesValue(series, srcCols + k - 1, mode);
+        } else {
+          const revSeries = [...series].reverse();
+          nextRaw = computeSeriesValue(revSeries, srcCols + k - 1, mode);
+        }
+        const prevDest = core.getCell(core.activeSheetIndex, r, c);
+        const nextStyle = mode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
+        if (nextRaw === '' && Object.keys(nextStyle).length === 0) {
+          sheet.cells.delete(`${r},${c}`);
+        } else {
+          sheet.cells.set(`${r},${c}`, { raw: String(nextRaw ?? ''), style: nextStyle });
+        }
+        lastPreviewVal = String(nextRaw ?? '');
+      }
+    }
+  }
+
+  lastFillMeta = { src, dst, dir, mode };
+  core.recalc();
+  core.setSelection(dst.r1, dst.c1, dst.r2, dst.c2, src.anchorR, src.anchorC);
+  core.notify('edit');
+  showAutoFillButton(dst);
+  showToast(`已填滿範圍（${mode === 'series' ? '以數列填滿' : mode === 'formats' ? '僅以格式填滿' : mode === 'valuesOnly' ? '填滿但不填入格式' : '複製儲存格'}）`);
+  return lastPreviewVal;
+}
+
+function showAutoFillButton(dst) {
+  const td = gridTable.querySelector(`td.qs-cell[data-r="${dst.r2}"][data-c="${dst.c2}"]`);
+  if (!td) { autoFillBtnEl.style.display = 'none'; return; }
+  const wrapRect = gridWrap.getBoundingClientRect();
+  const tdRect = td.getBoundingClientRect();
+  autoFillBtnEl.style.left = `${Math.round((tdRect.right - wrapRect.left) + gridWrap.scrollLeft + 4)}px`;
+  autoFillBtnEl.style.top = `${Math.round((tdRect.bottom - wrapRect.top) + gridWrap.scrollTop + 4)}px`;
+  autoFillBtnEl.style.display = 'inline-flex';
+}
+
+function closeFloatingMenus() {
+  document.querySelectorAll('.qs-float-menu, .qs-fx-picker, #qs-ctx-wrap').forEach((el) => el.remove());
+}
+
+autoFillBtnEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!lastFillMeta) return;
+  closeFloatingMenus();
+  const menu = document.createElement('div');
+  menu.className = 'qs-float-menu';
+  const opts = [
+    { key: 'copy', label: '複製儲存格 (C)' },
+    { key: 'series', label: '以數列填滿 (S)' },
+    { key: 'formats', label: '僅以格式填滿 (F)' },
+    { key: 'valuesOnly', label: '填滿但不填入格式 (O)' },
+  ];
+  for (const o of opts) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'qs-float-item' + (lastFillMeta.mode === o.key ? ' is-active' : '');
+    b.textContent = o.label;
+    b.addEventListener('click', () => {
+      closeFloatingMenus();
+      // 先還原成填滿前（undo 一次）再套用新模式
+      core.undo();
+      executeAutoFill(lastFillMeta.src, lastFillMeta.dst, lastFillMeta.dir, o.key);
+    });
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  const br = autoFillBtnEl.getBoundingClientRect();
+  menu.style.left = `${Math.min(br.left, window.innerWidth - 210)}px`;
+  menu.style.top = `${Math.min(br.bottom + 4, window.innerHeight - 170)}px`;
+  setTimeout(() => {
+    const off = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('pointerdown', off, true); } };
+    document.addEventListener('pointerdown', off, true);
+  }, 0);
+});
+
+fillHandleEl.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  commitEdit();
+  closeFloatingMenus();
+  autoFillBtnEl.style.display = 'none';
+  const sel = core.state.selection;
+  fillDragState = {
+    src: { r1: sel.r1, c1: sel.c1, r2: sel.r2, c2: sel.c2, anchorR: sel.anchorR, anchorC: sel.anchorC },
+    dst: { r1: sel.r1, c1: sel.c1, r2: sel.r2, c2: sel.c2 },
+    dir: null,
+  };
+});
+
+fillHandleEl.addEventListener('dblclick', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  commitEdit();
+  fillDragState = null;
+  const sel = core.state.selection;
+  const st = core.state;
+  const hasVal = (r, c) => {
+    const cell = core.getCell(core.activeSheetIndex, r, c);
+    return cell && cell.raw !== '' && cell.raw !== undefined;
+  };
+  let endR = sel.r2;
+  const probeCols = [sel.c1 - 1, sel.c2 + 1].filter((c) => c >= 1 && c <= st.visibleCols);
+  for (const pc of probeCols) {
+    let r = sel.r2 + 1;
+    while (r <= st.visibleRows && hasVal(r, pc)) {
+      if (r > endR) endR = r;
+      r++;
+    }
+    if (endR > sel.r2) break;
+  }
+  if (endR <= sel.r2) {
+    showToast('相鄰欄下方無連續資料列可供快速填滿');
+    return;
+  }
+  const src = { r1: sel.r1, c1: sel.c1, r2: sel.r2, c2: sel.c2, anchorR: sel.anchorR, anchorC: sel.anchorC };
+  const dst = { r1: sel.r1, c1: sel.c1, r2: endR, c2: sel.c2 };
+  executeAutoFill(src, dst, 'down', null);
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!fillDragState) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const td = el && el.closest ? el.closest('td.qs-cell') : null;
+  if (!td) return;
+  const tr = Number(td.dataset.r);
+  const tc = Number(td.dataset.c);
+  const { src } = fillDragState;
+
+  let dir = null;
+  let dst = { r1: src.r1, c1: src.c1, r2: src.r2, c2: src.c2 };
+  if (tr > src.r2) { dir = 'down'; dst.r2 = tr; }
+  else if (tr < src.r1) { dir = 'up'; dst.r1 = tr; }
+  else if (tc > src.c2) { dir = 'right'; dst.c2 = tc; }
+  else if (tc < src.c1) { dir = 'left'; dst.c1 = tc; }
+
+  fillDragState.dir = dir;
+  fillDragState.dst = dst;
+
+  gridTable.querySelectorAll('td.qs-cell.fill-preview').forEach((n) => n.classList.remove('fill-preview'));
+  if (dir) {
+    for (let r = dst.r1; r <= dst.r2; r++) {
+      for (let c = dst.c1; c <= dst.c2; c++) {
+        if (r >= src.r1 && r <= src.r2 && c >= src.c1 && c <= src.c2) continue;
+        const cellEl = gridTable.querySelector(`td.qs-cell[data-r="${r}"][data-c="${c}"]`);
+        if (cellEl) cellEl.classList.add('fill-preview');
+      }
+    }
+    fillBadgeEl.textContent = `${dst.r2 - dst.r1 + 1}列 × ${dst.c2 - dst.c1 + 1}欄`;
+    fillBadgeEl.style.left = `${e.clientX + 14}px`;
+    fillBadgeEl.style.top = `${e.clientY + 14}px`;
+    fillBadgeEl.style.display = 'block';
+  } else {
+    fillBadgeEl.style.display = 'none';
+  }
+});
+
+window.addEventListener('mouseup', () => {
+  if (!fillDragState) return;
+  const { src, dst, dir } = fillDragState;
+  fillDragState = null;
+  fillBadgeEl.style.display = 'none';
+  gridTable.querySelectorAll('td.qs-cell.fill-preview').forEach((n) => n.classList.remove('fill-preview'));
+  if (dir) {
+    executeAutoFill(src, dst, dir, null);
+  }
+});
+
+// ---------------------------------------------------------------- fx 插入函式選擇器
+function openFunctionPicker() {
+  closeFloatingMenus();
+  const picker = document.createElement('div');
+  picker.className = 'qs-fx-picker';
+  picker.setAttribute('role', 'dialog');
+  picker.setAttribute('aria-label', '插入函式');
+
+  const hdr = document.createElement('div');
+  hdr.className = 'qs-fx-picker-hdr';
+  hdr.innerHTML = '<span>插入函式 (fx)</span>';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.textContent = '✕';
+  closeBtn.style.cssText = 'border:none;background:transparent;cursor:pointer;font-size:14px;color:#605e5c;';
+  closeBtn.addEventListener('click', () => picker.remove());
+  hdr.appendChild(closeBtn);
+
+  const search = document.createElement('input');
+  search.type = 'text';
+  search.placeholder = '搜尋函式（例如 SUM、VLOOKUP、IF…）';
+
+  const catsWrap = document.createElement('div');
+  catsWrap.className = 'qs-fx-cats';
+  const cats = ['全部', '常用', '數學', '統計', '邏輯', '查閱', '文字', '日期'];
+  let activeCat = '全部';
+
+  const list = document.createElement('div');
+  list.className = 'qs-fx-list';
+
+  const renderList = () => {
+    list.textContent = '';
+    const q = search.value.trim().toLowerCase();
+    const matched = QS_FX_CATALOG.filter((f) => {
+      if (activeCat !== '全部' && f.cat !== activeCat) return false;
+      if (!q) return true;
+      return f.name.toLowerCase().includes(q) || f.desc.toLowerCase().includes(q);
+    });
+    for (const f of matched) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'qs-fx-row';
+      row.innerHTML = `<strong>${f.sig}</strong><span>${f.desc}</span>`;
+      row.addEventListener('click', () => {
+        picker.remove();
+        formulaInput.focus();
+        const cur = formulaInput.value || '';
+        formulaInput.value = cur.startsWith('=') ? `${cur}${f.name}(` : `=${f.name}(`;
+        const len = formulaInput.value.length;
+        formulaInput.setSelectionRange(len, len);
+        showToast(`已帶入 ${f.name}()，請輸入儲存格範圍後按 Enter`);
+      });
+      list.appendChild(row);
+    }
+  };
+
+  for (const c of cats) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'qs-fx-cat' + (c === activeCat ? ' active' : '');
+    btn.textContent = c;
+    btn.addEventListener('click', () => {
+      activeCat = c;
+      catsWrap.querySelectorAll('.qs-fx-cat').forEach((x) => x.classList.toggle('active', x === btn));
+      renderList();
+    });
+    catsWrap.appendChild(btn);
+  }
+
+  search.addEventListener('input', renderList);
+  picker.append(hdr, search, catsWrap, list);
+  document.body.appendChild(picker);
+
+  const fxBtn = document.getElementById('qs-fx-insert');
+  const r = fxBtn ? fxBtn.getBoundingClientRect() : { left: 220, bottom: 160 };
+  picker.style.left = `${Math.min(Math.max(12, r.left), window.innerWidth - 400)}px`;
+  picker.style.top = `${Math.min(r.bottom + 6, window.innerHeight - 360)}px`;
+  renderList();
+  search.focus();
+
+  setTimeout(() => {
+    const off = (ev) => { if (!picker.contains(ev.target) && ev.target !== fxBtn) { picker.remove(); document.removeEventListener('pointerdown', off, true); } };
+    const esc = (ev) => { if (ev.key === 'Escape') { picker.remove(); document.removeEventListener('keydown', esc, true); } };
+    document.addEventListener('pointerdown', off, true);
+    document.addEventListener('keydown', esc, true);
+  }, 0);
+}
+
+// ---------------------------------------------------------------- Sheets 右鍵選單＋迷你工具列
+gridWrap.addEventListener('contextmenu', (e) => {
+  const td = e.target && e.target.closest ? e.target.closest('td.qs-cell') : null;
+  if (!td) return;
+  e.preventDefault();
+  commitEdit();
+  closeFloatingMenus();
+
+  const r = Number(td.dataset.r);
+  const c = Number(td.dataset.c);
+  const sel = core.state.selection;
+  const inside = r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2;
+  if (!inside) {
+    core.setSelection(r, c, r, c, r, c);
+  }
+
+  const wrap = document.createElement('div');
+  wrap.id = 'qs-ctx-wrap';
+  wrap.style.cssText = 'position:fixed;z-index:3200;display:flex;flex-direction:column;';
+
+  const mini = document.createElement('div');
+  mini.className = 'qs-ctx-mini';
+  const miniBtns = [
+    { label: 'B', style: 'font-weight:700;', title: '粗體 (Ctrl+B)', run: () => handleCommand('format.bold') },
+    { label: 'I', style: 'font-style:italic;', title: '斜體 (Ctrl+I)', run: () => handleCommand('format.italic') },
+    { label: 'U', style: 'text-decoration:underline;', title: '底線 (Ctrl+U)', run: () => handleCommand('format.underline') },
+    { label: '紅字', style: 'color:#c4314b;font-weight:600;', title: '套用紅色字體', run: () => handleCommand('format.color', '#c4314b') },
+    { label: '黃底', style: 'background:#fff4b8;', title: '套用黃色填滿', run: () => handleCommand('format.bg', '#fff4b8') },
+    { label: '置中', title: '水平置中', run: () => handleCommand('format.align', 'center') },
+    { label: '%', title: '百分比格式', run: () => handleCommand('format.numFmt', 'percent') },
+  ];
+  for (const mb of miniBtns) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = mb.label;
+    b.title = mb.title;
+    if (mb.style) b.style.cssText = mb.style;
+    b.addEventListener('click', () => { closeFloatingMenus(); mb.run(); });
+    mini.appendChild(b);
+  }
+
+  const menu = document.createElement('div');
+  menu.className = 'qs-float-menu';
+  menu.style.position = 'static';
+  const items = [
+    { label: '剪下', sc: 'Ctrl+X', run: () => handleCommand('edit.cut') },
+    { label: '複製', sc: 'Ctrl+C', run: () => handleCommand('edit.copy') },
+    { label: '貼上', sc: 'Ctrl+V', run: () => handleCommand('edit.paste') },
+    { sep: true },
+    { label: '清除內容', sc: 'Delete', run: () => handleCommand('edit.clearContents') },
+    { label: '向下自動加總', run: () => handleCommand('formula.autosum') },
+    { sep: true },
+    { label: '插入列', run: () => handleCommand('sheet.insertRow') },
+    { label: '插入欄', run: () => handleCommand('sheet.insertCol') },
+    { label: '刪除列', run: () => handleCommand('sheet.deleteRow') },
+    { label: '刪除欄', run: () => handleCommand('sheet.deleteCol') },
+    { sep: true },
+    { label: '尋找與取代', sc: 'Ctrl+F', run: () => handleCommand('find.open') },
+  ];
+  for (const it of items) {
+    if (it.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'qs-float-sep';
+      menu.appendChild(sep);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'qs-float-item';
+    b.innerHTML = `<span>${it.label}</span>${it.sc ? `<span style="font-size:11px;color:#797775;">${it.sc}</span>` : ''}`;
+    b.addEventListener('click', () => { closeFloatingMenus(); it.run(); });
+    menu.appendChild(b);
+  }
+
+  wrap.append(mini, menu);
+  document.body.appendChild(wrap);
+  const wr = wrap.getBoundingClientRect();
+  wrap.style.left = `${Math.min(e.clientX, Math.max(8, window.innerWidth - wr.width - 10))}px`;
+  wrap.style.top = `${Math.min(e.clientY, Math.max(8, window.innerHeight - wr.height - 10))}px`;
+
+  setTimeout(() => {
+    const off = (ev) => { if (!wrap.contains(ev.target)) { closeFloatingMenus(); document.removeEventListener('pointerdown', off, true); } };
+    const esc = (ev) => { if (ev.key === 'Escape') { closeFloatingMenus(); document.removeEventListener('keydown', esc, true); } };
+    document.addEventListener('pointerdown', off, true);
+    document.addEventListener('keydown', esc, true);
+  }, 0);
 });
 
 // ---------------------------------------------------------------- Probe API & Bootstrap

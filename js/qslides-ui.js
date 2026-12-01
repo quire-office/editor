@@ -760,6 +760,126 @@ window.QSlidesShell = {
 };
 
 // Bootstrap: ?pending=<token> > ?sample=1 > 空白簡報（失敗必補 renderAll，不留空畫布）
+
+function closeSlidesContextMenu() {
+  document.getElementById('qp-ctx-wrap')?.remove();
+}
+
+function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
+  closeSlidesContextMenu();
+  const st = core.getState();
+  const wrap = document.createElement('div');
+  wrap.id = 'qp-ctx-wrap';
+  wrap.className = 'qp-ctx-wrap';
+
+  if (mode === 'element' && targetElId) {
+    if (st.selectedElementId !== targetElId) {
+      core.selectElement(targetElId);
+    }
+    const mini = document.createElement('div');
+    mini.className = 'qp-ctx-mini';
+    const mBtns = [
+      { label: 'B', style: 'font-weight:700;', title: '粗體', run: () => handleCommand('element.bold', null, 'live') },
+      { label: 'I', style: 'font-style:italic;', title: '斜體', run: () => handleCommand('element.italic', null, 'live') },
+      { label: 'U', style: 'text-decoration:underline;', title: '底線', run: () => handleCommand('element.underline', null, 'live') },
+      { label: 'A+', title: '放大字級', run: () => handleCommand('element.fontGrow', null, 'live') },
+      { label: 'A-', title: '縮小字級', run: () => handleCommand('element.fontShrink', null, 'live') },
+      { label: '置中', title: '文字置中', run: () => handleCommand('element.align', 'center', 'live') },
+    ];
+    for (const mb of mBtns) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = mb.label;
+      b.title = mb.title;
+      if (mb.style) b.style.cssText = mb.style;
+      b.addEventListener('click', () => { closeSlidesContextMenu(); mb.run(); });
+      mini.appendChild(b);
+    }
+    wrap.appendChild(mini);
+  }
+
+  const menu = document.createElement('div');
+  menu.className = 'qp-ctx-menu';
+  menu.setAttribute('role', 'menu');
+
+  const items = mode === 'element' ? [
+    { label: '編輯文字', run: () => {
+      const elNode = canvasEl?.querySelector(`.qp-el[data-el-id="${targetElId}"]`);
+      elNode?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    }},
+    { label: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
+    { sep: true },
+    { label: '上移一層', run: () => handleCommand('element.bringForward', null, 'live') },
+    { label: '下移一層', run: () => handleCommand('element.sendBackward', null, 'live') },
+    { sep: true },
+    { label: '刪除物件', sc: 'Delete', run: () => handleCommand('element.delete', null, 'live') },
+  ] : mode === 'thumb' ? [
+    { label: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
+    { label: '複製投影片', run: () => handleCommand('slide.duplicate', null, 'live') },
+    { sep: true },
+    { label: '上移投影片', run: () => handleCommand('slide.moveUp', null, 'live') },
+    { label: '下移投影片', run: () => handleCommand('slide.moveDown', null, 'live') },
+    { sep: true },
+    { label: '刪除投影片', run: () => handleCommand('slide.delete', null, 'live') },
+  ] : [
+    { label: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
+    { label: '插入矩形', run: () => handleCommand('insert.rect', null, 'live') },
+    { label: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
+    { sep: true },
+    { label: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
+    { label: '複製投影片', run: () => handleCommand('slide.duplicate', null, 'live') },
+    { label: '刪除投影片', run: () => handleCommand('slide.delete', null, 'live') },
+    { sep: true },
+    { label: '從目前投影片放映', sc: 'F5', run: () => handleCommand('view.present', null, 'live') },
+  ];
+
+  for (const it of items) {
+    if (it.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'qp-ctx-sep';
+      menu.appendChild(sep);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'qp-ctx-item';
+    b.innerHTML = `<span>${it.label}</span>${it.sc ? `<span style="font-size:11px;color:#797775;">${it.sc}</span>` : ''}`;
+    b.addEventListener('click', () => { closeSlidesContextMenu(); it.run(); });
+    menu.appendChild(b);
+  }
+
+  wrap.appendChild(menu);
+  document.body.appendChild(wrap);
+  const wr = wrap.getBoundingClientRect();
+  wrap.style.left = `${Math.min(clientX, Math.max(8, window.innerWidth - wr.width - 10))}px`;
+  wrap.style.top = `${Math.min(clientY, Math.max(8, window.innerHeight - wr.height - 10))}px`;
+
+  setTimeout(() => {
+    const off = (ev) => { if (!wrap.contains(ev.target)) { closeSlidesContextMenu(); document.removeEventListener('pointerdown', off, true); } };
+    const esc = (ev) => { if (ev.key === 'Escape') { closeSlidesContextMenu(); document.removeEventListener('keydown', esc, true); } };
+    document.addEventListener('pointerdown', off, true);
+    document.addEventListener('keydown', esc, true);
+  }, 0);
+}
+
+canvasEl?.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const elNode = e.target?.closest ? e.target.closest('.qp-el') : null;
+  if (elNode) {
+    openSlidesContextMenu(e.clientX, e.clientY, 'element', elNode.getAttribute('data-el-id'));
+  } else {
+    openSlidesContextMenu(e.clientX, e.clientY, 'canvas', null);
+  }
+});
+
+thumbsEl?.addEventListener('contextmenu', (e) => {
+  const thumb = e.target?.closest ? e.target.closest('.qp-thumb') : null;
+  if (!thumb) return;
+  e.preventDefault();
+  thumb.click();
+  openSlidesContextMenu(e.clientX, e.clientY, 'thumb', null);
+});
+
 async function bootstrap() {
   if (themeSel && SLIDE_THEMES) {
     for (const t of SLIDE_THEMES) {

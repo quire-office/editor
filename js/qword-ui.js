@@ -92,6 +92,8 @@ export class QWordUI {
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', () => this.syncRulerGeometry());
       if (this.viewportEl) this.viewportEl.addEventListener('scroll', () => this.syncRulerGeometry(), { passive: true });
+      const wsScroll = document.querySelector('.qword-workspace');
+      if (wsScroll) wsScroll.addEventListener('scroll', () => this.syncRulerGeometry(), { passive: true });
     }
 
     // 異步預載入 wasm 引擎
@@ -600,11 +602,53 @@ export class QWordUI {
 
         const pos = this.adapter.caretAt(pageIndex, clickXPt, clickYPt);
         if (pos) {
-          isPointerDown = true;
-          startPos = pos;
-          dragRects = null; // 新一筆拖曳：框位重取（可能已捲動／換檔）
-          this.adapter.caret = pos;
-          this.adapter.selection = null;
+          const now = Date.now();
+          const prevClick = this._lastClickMeta || { time: 0, x: -999, y: -999, count: 0 };
+          const closeEnough = Math.hypot(e.clientX - prevClick.x, e.clientY - prevClick.y) <= 8;
+          const inferredCount = (now - prevClick.time <= 420 && closeEnough) ? Math.min(3, prevClick.count + 1) : 1;
+          const clickCount = (e.detail && e.detail >= 2) ? e.detail : inferredCount;
+          this._lastClickMeta = { time: now, x: e.clientX, y: e.clientY, count: clickCount };
+
+          dragRects = null;
+          if (clickCount >= 3) {
+            const paraLen = Array.from(this.adapter.paragraphText(pos.para) || '').length;
+            isPointerDown = false;
+            startPos = null;
+            this.adapter.selection = {
+              target: 'Body',
+              start: { para: pos.para, cp: 0 },
+              end: { para: pos.para, cp: paraLen }
+            };
+            this.adapter.caret = { para: pos.para, cp: paraLen };
+          } else if (clickCount === 2) {
+            const range = this._wordRangeAt(this.adapter.paragraphText(pos.para) || '', pos.cp);
+            isPointerDown = false;
+            startPos = null;
+            if (range.end > range.start) {
+              this.adapter.selection = {
+                target: 'Body',
+                start: { para: pos.para, cp: range.start },
+                end: { para: pos.para, cp: range.end }
+              };
+              this.adapter.caret = { para: pos.para, cp: range.end };
+            } else {
+              this.adapter.caret = pos;
+              this.adapter.selection = null;
+            }
+          } else {
+            const inExistingSel = e.button === 2 && this._isPosInSelection(pos);
+            if (!inExistingSel) {
+              isPointerDown = e.button === 0;
+              startPos = pos;
+              this._dragOriginPx = { x: e.clientX, y: e.clientY };
+              this._dragMoved = false;
+              this.adapter.caret = pos;
+              this.adapter.selection = null;
+            } else {
+              isPointerDown = false;
+              startPos = null;
+            }
+          }
           this.renderCaret();
           this.renderSelection();
           this.syncEngineStats();
@@ -675,6 +719,10 @@ export class QWordUI {
       };
       window.addEventListener('pointermove', (e) => {
         if (!isPointerDown || !startPos || !this.adapter.engine) return;
+        if (!this._dragMoved && this._dragOriginPx) {
+          if (Math.hypot(e.clientX - this._dragOriginPx.x, e.clientY - this._dragOriginPx.y) < 3) return;
+          this._dragMoved = true;
+        }
         if (!dragRects) dragRects = collectPageRects();
         const ctx = pageContextFromPoint(e.clientX, e.clientY, dragRects);
         if (!ctx) return;
@@ -721,6 +769,12 @@ export class QWordUI {
 
       window.addEventListener('pointerup', onPointerEnd, { signal: this._ac.signal });
       window.addEventListener('pointercancel', onPointerEnd, { signal: this._ac.signal });
+
+      this.pageContainer.addEventListener('contextmenu', (e) => {
+        if (!e.target || !e.target.closest || !e.target.closest('.qword-real-page')) return;
+        e.preventDefault();
+        this._openWordContextMenu(e.clientX, e.clientY);
+      }, { signal: this._ac.signal });
     }
 
     // 全域鍵盤快捷鍵與輸入處理
@@ -1433,35 +1487,48 @@ export class QWordUI {
    * 「高度與文字一致、垂直居中」由幾何保證，跨字級自動對（26pt 標題同式）。
    * 取不到 Text 項／度量支援缺位（empty string 全零框）→ 回 null，呼叫端退 em 框。
    */
-  _measureInkAt(canvas, pageIdx, rectJson, sizePt) {
+  _measureLineFontBox(canvas, pageIdx, yPt, xPt, fallbackSizePt) {
     try {
       const dl = this.adapter.getPageDisplayList(pageIdx);
-      if (!dl || !Array.isArray(dl.items)) return null;
-      let best = null; let bestD = Infinity;
-      for (const it of dl.items) {
-        if (!it.Text) continue;
-        const t = it.Text;
-        // 同行窗：Text.y 是行框頂（渲染器基線＝y＋size），caret y 落在 [y, y＋size]
-        const size = t.size_pt || sizePt;
-        if (rectJson.y_pt < t.y - 2 || rectJson.y_pt > t.y + size + 2) continue;
-        const dx = Math.abs((t.x || 0) - rectJson.x_pt);
-        if (dx < bestD) { bestD = dx; best = t; }
-      }
-      if (!best) return null;
-      const scale = canvas.width / (dl.width_pt || 595);
+      const widthPt = (dl && dl.width_pt) || 595;
+      const scale = canvas.width / widthPt;
       const ctx = canvas.getContext('2d');
-      const px = (best.size_pt || sizePt) * scale;
-      const flags = best.flags || 0;
+      let best = null;
+      let bestD = Infinity;
+      let maxLineSize = fallbackSizePt || 12;
+      if (dl && Array.isArray(dl.items)) {
+        for (const it of dl.items) {
+          if (!it.Text) continue;
+          const t = it.Text;
+          const sz = t.size_pt || fallbackSizePt || 12;
+          if (yPt < t.y - 3 || yPt > t.y + sz + 3) continue;
+          if (sz > maxLineSize) maxLineSize = sz;
+          const dx = Math.abs((t.x || 0) - xPt);
+          if (dx < bestD) { bestD = dx; best = t; }
+        }
+      }
+      const sizePt = best ? (best.size_pt || maxLineSize) : maxLineSize;
+      const px = sizePt * scale;
+      const flags = best ? (best.flags || 0) : 0;
       ctx.font = `${flags & 2 ? 'italic ' : ''}${flags & 1 ? 'bold ' : ''}${px}px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
-      const m = ctx.measureText(best.text || '');
-      const asc = m.actualBoundingBoxAscent || 0;
-      const desc = m.actualBoundingBoxDescent || 0;
-      if (asc < px * 0.4) return null; // empty/度量缺位→退 em 框
-      const baselinePx = (best.y + (best.size_pt || sizePt)) * scale;
-      return { topPx: baselinePx - asc, heightPx: asc + desc };
+      const sampleText = (best && best.text && best.text.trim()) ? best.text : '國Ag';
+      const m = ctx.measureText(sampleText);
+      const asc = Math.max(m.fontBoundingBoxAscent || 0, m.actualBoundingBoxAscent || 0, px * 0.96);
+      const desc = Math.max(m.fontBoundingBoxDescent || 0, m.actualBoundingBoxDescent || 0, px * 0.26);
+      const baseY = best ? best.y : yPt;
+      const baselinePx = (baseY + sizePt) * scale;
+      return {
+        topPx: baselinePx - asc,
+        bottomPx: baselinePx + desc,
+        heightPx: asc + desc,
+      };
     } catch {
       return null;
     }
+  }
+
+  _measureInkAt(canvas, pageIdx, rectJson, sizePt) {
+    return this._measureLineFontBox(canvas, pageIdx, rectJson.y_pt, rectJson.x_pt, sizePt);
   }
 
   renderCaret(opts = {}) {
@@ -1474,7 +1541,6 @@ export class QWordUI {
     const wrapper = this.pageWrappers && this.pageWrappers[pageIdx];
     if (!wrapper) return;
 
-    // 隱藏其他頁面的游標
     this.pageContainer.querySelectorAll('.qword-caret').forEach(c => {
       c.style.display = 'none';
     });
@@ -1485,32 +1551,22 @@ export class QWordUI {
 
     const dl = this.adapter.getPageDisplayList(pageIdx);
     const widthPt = (dl && dl.width_pt) || 595;
-    // pt→CSS px 用 offsetWidth（版面 CSS 單位、不含 transform）而非 canvas.width：
-    // DPR 高清化（11-26 模糊案）後 canvas.width＝CSS 寬×DPR，caret layer 是 DOM
-    // 疊層、單位是 CSS px，誤用 backing 寬會在手機上把 caret 位置放大 DPR 倍。
     const scale = (canvas.offsetWidth || canvas.width) / widthPt;
 
     const m = this._measureInkAt(canvas, pageIdx, rectJson, rectJson.height_pt || 12);
     caretEl.style.left = `${Math.round(rectJson.x_pt * scale)}px`;
     if (m) {
-      // style 單位＝未變換前的版面 px（transform scale 由瀏覽器統一套在容器）。
-      // layout/backing 恆 1（renderer 只設 width 屬性、CSS 不覆寫寬），用
-      // offsetWidth（不含 transform）而非 getBoundingClientRect（含 transform）
-      // ——fit-width 態 rect.width＝backing×zoom，誤用會把 caret 放大兩次。
       const cssPerBack = (canvas.offsetWidth || canvas.width || 1) / (canvas.width || 1);
       caretEl.style.top = `${Math.round(m.topPx * cssPerBack)}px`;
-      caretEl.style.height = `${Math.round(m.heightPx * cssPerBack)}px`;
+      caretEl.style.height = `${Math.max(12, Math.round(m.heightPx * cssPerBack))}px`;
     } else {
-      caretEl.style.top = `${Math.round(rectJson.y_pt * scale)}px`;
-      caretEl.style.height = `${Math.round((rectJson.height_pt || 12) * scale)}px`;
+      const h = (rectJson.height_pt || 12);
+      caretEl.style.top = `${Math.round((rectJson.y_pt - h * 0.04) * scale)}px`;
+      caretEl.style.height = `${Math.max(12, Math.round(h * 1.24 * scale))}px`;
     }
     caretEl.style.display = 'block';
 
     if (this.inputSink) {
-      // U6-MAC-IME 修法2：把輸入錨點搬到畫面游標處（候選窗錨在 DOM 插入點，離屏
-      // =-9999px 時 macOS 候選窗開到螢幕外＋看不到任何回顯）。尺＝剛畫好的那條
-      // .qword-caret 自己的 rect（viewport CSS px），**不另立第二套 pt→px 換算**
-      // （嚴禁第二把尺；zoom transform 與捲動由瀏覽器算好的 rect 直接 inherit）。
       this._anchorInputSink(caretEl);
       const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         && window.matchMedia('(pointer: coarse)').matches;
@@ -1520,12 +1576,6 @@ export class QWordUI {
     }
   }
 
-  /**
-   * U6-MAC-IME 修法2：inputSink 錨到游標螢幕座標。採 position: fixed ＋剛繪製的
-   * caret 元素 getBoundingClientRect（＝使用者實際看到的那條游標，含 zoom/捲動），
-   * 維持 opacity:0 ＋ 1px 不可見姿態；**不得**再用 -9999px 離屏。
-   * U6_IME_BUGGY=3 → 退回 -9999 離屏（修前行為，探針 L3 必紅）。
-   */
   _anchorInputSink(caretEl) {
     if (!this.inputSink) return;
     if (this._u6Buggy(3)) {
@@ -1577,8 +1627,11 @@ export class QWordUI {
         const r = this.adapter.caretRect(p, cp);
         const rNext = this.adapter.caretRect(p, cp + 1);
         if (!r || !rNext) continue;
+        const h = r.height_pt || 12;
+        const lineTop = r.y_pt - h * 0.04;
+        const lineBottom = r.y_pt + h * 1.24;
 
-        if (!currentLine || currentLine.y_pt !== r.y_pt || currentLine.page !== r.page) {
+        if (!currentLine || Math.abs(currentLine.y_pt - r.y_pt) > 1.5 || currentLine.page !== r.page) {
           if (currentLine) {
             this._appendSelectionRect(currentLine);
           }
@@ -1586,11 +1639,16 @@ export class QWordUI {
             page: r.page,
             x_pt: r.x_pt,
             y_pt: r.y_pt,
+            top_pt: lineTop,
+            bottom_pt: lineBottom,
             width_pt: Math.max(2, rNext.x_pt - r.x_pt),
-            height_pt: r.height_pt || 12
+            height_pt: h
           };
         } else {
           currentLine.width_pt = Math.max(currentLine.width_pt, rNext.x_pt - currentLine.x_pt);
+          currentLine.top_pt = Math.min(currentLine.top_pt, lineTop);
+          currentLine.bottom_pt = Math.max(currentLine.bottom_pt, lineBottom);
+          currentLine.height_pt = Math.max(currentLine.height_pt, h);
         }
       }
       if (currentLine) {
@@ -1608,23 +1666,24 @@ export class QWordUI {
 
     const dl = this.adapter.getPageDisplayList(rectData.page);
     const widthPt = (dl && dl.width_pt) || 595;
-    // 同上（DPR 案）：選取框是 DOM 疊層，pt→CSS px 一律 offsetWidth。
     const scale = (canvas.offsetWidth || canvas.width) / widthPt;
+
+    const fontBox = this._measureLineFontBox(canvas, rectData.page, rectData.y_pt, rectData.x_pt, rectData.height_pt);
+    const cssPerBack = (canvas.offsetWidth || canvas.width || 1) / (canvas.width || 1);
+    const fallbackTop = (rectData.top_pt ?? rectData.y_pt) * scale;
+    const fallbackBottom = (rectData.bottom_pt ?? (rectData.y_pt + rectData.height_pt * 1.24)) * scale;
+    const topPx = fontBox ? Math.min(fallbackTop, fontBox.topPx * cssPerBack) : fallbackTop;
+    const bottomPx = fontBox ? Math.max(fallbackBottom, fontBox.bottomPx * cssPerBack) : fallbackBottom;
 
     const div = document.createElement('div');
     div.className = 'qword-selection-rect';
     div.style.left = `${Math.round(rectData.x_pt * scale)}px`;
-    div.style.top = `${Math.round(rectData.y_pt * scale)}px`;
+    div.style.top = `${Math.round(topPx)}px`;
     div.style.width = `${Math.round(rectData.width_pt * scale)}px`;
-    div.style.height = `${Math.round(rectData.height_pt * scale)}px`;
+    div.style.height = `${Math.max(12, Math.round(bottomPx - topPx))}px`;
     caretLayer.appendChild(div);
   }
 
-  /**
-   * U4l：字元格式被 needsSelection 拒絕時的狀態列提示（非模態、5 秒自隱）。
-   * 「默默整段變粗」與「每錯一次轟一次 modal」都是壞選項——提示要誠實、
-   * 輕量、可忽略。
-   */
   showFormatHint(msg) {
     const pill = document.querySelector('.qword-status-hint');
     const span = pill && pill.querySelector('.qword-status-hint-text');
@@ -3090,8 +3149,289 @@ export class QWordUI {
     }
   }
 
+  _ensureHorizontalMarginUI() {
+    if (!this.rulerTrack || !this.rulerBody) return;
+    if (!this._leftMarginGrayEl) {
+      this._leftMarginGrayEl = document.createElement('div');
+      this._leftMarginGrayEl.className = 'qword-ruler-margin-gray left';
+      this.rulerTrack.insertBefore(this._leftMarginGrayEl, this.rulerBody);
+    }
+    if (!this._rightMarginGrayEl) {
+      this._rightMarginGrayEl = document.createElement('div');
+      this._rightMarginGrayEl.className = 'qword-ruler-margin-gray right';
+      this.rulerTrack.insertBefore(this._rightMarginGrayEl, this.rulerBody);
+    }
+    if (!this._leftMarginHandleEl) {
+      this._leftMarginHandleEl = document.createElement('div');
+      this._leftMarginHandleEl.className = 'qword-ruler-margin-handle left';
+      this._leftMarginHandleEl.title = '左邊界（拖曳調整頁邊界）';
+      this._leftMarginHandleEl.setAttribute('aria-label', '左邊界調整桿');
+      this.rulerBody.appendChild(this._leftMarginHandleEl);
+      this._bindHorizontalMarginDrag(this._leftMarginHandleEl, 'left');
+    }
+    if (!this._rightMarginHandleEl) {
+      this._rightMarginHandleEl = document.createElement('div');
+      this._rightMarginHandleEl.className = 'qword-ruler-margin-handle right';
+      this._rightMarginHandleEl.title = '右邊界（拖曳調整頁邊界）';
+      this._rightMarginHandleEl.setAttribute('aria-label', '右邊界調整桿');
+      this.rulerBody.appendChild(this._rightMarginHandleEl);
+      this._bindHorizontalMarginDrag(this._rightMarginHandleEl, 'right');
+    }
+  }
+
+  _renderHorizontalMarginTicks(el, marginPx, pxPerPt, isLeft, baseCm) {
+    if (!el) return;
+    el.textContent = '';
+    const cmPx = 28.3465 * pxPerPt;
+    if (cmPx <= 4 || marginPx <= 4) return;
+    const maxCm = Math.floor(marginPx / cmPx);
+    for (let cm = 1; cm <= maxCm; cm++) {
+      const offsetPx = cm * cmPx;
+      const tick = document.createElement('div');
+      tick.className = 'qword-ruler-margin-tick major';
+      tick.style.left = isLeft ? `${Math.round(marginPx - offsetPx)}px` : `${Math.round(offsetPx)}px`;
+      el.appendChild(tick);
+
+      const num = document.createElement('div');
+      num.className = 'qword-ruler-margin-num';
+      num.style.left = tick.style.left;
+      num.textContent = isLeft ? String(cm) : String(baseCm + cm);
+      el.appendChild(num);
+
+      const halfOffset = (cm - 0.5) * cmPx;
+      if (halfOffset < marginPx - 2) {
+        const minor = document.createElement('div');
+        minor.className = 'qword-ruler-margin-tick minor';
+        minor.style.left = isLeft ? `${Math.round(marginPx - halfOffset)}px` : `${Math.round(halfOffset)}px`;
+        el.appendChild(minor);
+      }
+    }
+  }
+
+  _positionGuidelineX(viewportX) {
+    if (!this.guidelineEl) return;
+    const parentEl = this.guidelineEl.offsetParent || this.pageContainer;
+    if (!parentEl) return;
+    const parentRect = parentEl.getBoundingClientRect();
+    const scaleX = parentEl.offsetWidth > 0 ? (parentRect.width / parentEl.offsetWidth) : 1;
+    const localX = (viewportX - parentRect.left) / (scaleX || 1);
+    this.guidelineEl.style.left = `${Math.round(localX)}px`;
+  }
+
+  _positionHorizontalMarginGuidelineY(viewportY) {
+    if (!this._hMarginGuidelineEl) {
+      this._hMarginGuidelineEl = document.createElement('div');
+      this._hMarginGuidelineEl.className = 'qword-hmargin-guideline';
+      if (this.pageContainer) this.pageContainer.appendChild(this._hMarginGuidelineEl);
+    }
+    const parentEl = this._hMarginGuidelineEl.offsetParent || this.pageContainer;
+    if (!parentEl) return;
+    const parentRect = parentEl.getBoundingClientRect();
+    const scaleY = parentEl.offsetHeight > 0 ? (parentRect.height / parentEl.offsetHeight) : 1;
+    const localY = (viewportY - parentRect.top) / (scaleY || 1);
+    this._hMarginGuidelineEl.style.top = `${Math.round(localY)}px`;
+    this._hMarginGuidelineEl.style.display = 'block';
+  }
+
+  _bindHorizontalMarginDrag(handleEl, side) {
+    handleEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try { handleEl.setPointerCapture(e.pointerId); } catch {}
+      const pageEl = (this.pageWrappers && this.pageWrappers[0])
+        || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
+      if (!pageEl) return;
+      const pageRect = pageEl.getBoundingClientRect();
+      const trackRect = this.rulerTrack.getBoundingClientRect();
+      const widthPt = this._rulerPageWidthPt || 595.3;
+      const pxPerPt = pageRect.width / widthPt;
+      const minMarginPt = 18;
+      const maxMarginPt = Math.max(36, widthPt - (side === 'left' ? (this._rulerMarginRightPt || 72) : (this._rulerMarginLeftPt || 72)) - 144);
+      let activeMarginPt = side === 'left' ? (this._rulerMarginLeftPt || 72) : (this._rulerMarginRightPt || 72);
+
+      if (this.guidelineEl) {
+        this.guidelineEl.style.display = 'block';
+        this._positionGuidelineX(e.clientX);
+      }
+
+      const onMove = (mv) => {
+        const pt = side === 'left'
+          ? (mv.clientX - pageRect.left) / pxPerPt
+          : (pageRect.right - mv.clientX) / pxPerPt;
+        activeMarginPt = Math.max(minMarginPt, Math.min(maxMarginPt, Math.round(pt)));
+        const ml = side === 'left' ? activeMarginPt : (this._rulerMarginLeftPt || 72);
+        const mr = side === 'right' ? activeMarginPt : (this._rulerMarginRightPt || 72);
+        const leftPx = ml * pxPerPt;
+        const rightPx = mr * pxPerPt;
+        const bodyLeft = (pageRect.left - trackRect.left) + leftPx;
+        const bodyWidth = Math.max(80, pageRect.width - leftPx - rightPx);
+        this.rulerBody.style.left = `${Math.round(bodyLeft)}px`;
+        this.rulerBody.style.width = `${Math.round(bodyWidth)}px`;
+        if (this._leftMarginGrayEl) {
+          this._leftMarginGrayEl.style.left = `${Math.round(pageRect.left - trackRect.left)}px`;
+          this._leftMarginGrayEl.style.width = `${Math.round(leftPx)}px`;
+        }
+        if (this._rightMarginGrayEl) {
+          this._rightMarginGrayEl.style.left = `${Math.round(bodyLeft + bodyWidth)}px`;
+          this._rightMarginGrayEl.style.width = `${Math.round(rightPx)}px`;
+        }
+        const guideX = side === 'left' ? (pageRect.left + leftPx) : (pageRect.right - rightPx);
+        this._positionGuidelineX(guideX);
+      };
+
+      const onEnd = async () => {
+        handleEl.removeEventListener('pointermove', onMove);
+        handleEl.removeEventListener('pointerup', onEnd);
+        handleEl.removeEventListener('pointercancel', onEnd);
+        if (this.guidelineEl) this.guidelineEl.style.display = 'none';
+        if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
+          const patch = side === 'left' ? { margin_left_pt: activeMarginPt } : { margin_right_pt: activeMarginPt };
+          const res = this.adapter.setSectionProperties(patch);
+          if (res && res.ok) {
+            await this._afterDocMutation(`${side === 'left' ? '左' : '右'}邊界已調整為 ${(activeMarginPt / 28.3465).toFixed(1)} cm`);
+          }
+        }
+      };
+
+      handleEl.addEventListener('pointermove', onMove);
+      handleEl.addEventListener('pointerup', onEnd);
+      handleEl.addEventListener('pointercancel', onEnd);
+    });
+  }
+
+  _syncVerticalRuler(pageRect, pxPerPt, pageHeightPt, marginTopPt, marginBottomPt) {
+    const vruler = document.querySelector('.qword-vruler');
+    const vrulerBody = document.querySelector('.qword-vruler-body');
+    if (!vruler || !vrulerBody) return;
+    const vrRect = vruler.getBoundingClientRect();
+    if (vrRect.height <= 0) return;
+
+    let vPage = vrulerBody.querySelector('.qword-vruler-page');
+    if (!vPage) {
+      vrulerBody.textContent = '';
+      vPage = document.createElement('div');
+      vPage.className = 'qword-vruler-page';
+      const topGray = document.createElement('div');
+      topGray.className = 'qword-vruler-margin top';
+      const botGray = document.createElement('div');
+      botGray.className = 'qword-vruler-margin bottom';
+      const ticks = document.createElement('div');
+      ticks.className = 'qword-vruler-ticks';
+      const topHandle = document.createElement('div');
+      topHandle.className = 'qword-vruler-handle top';
+      topHandle.title = '上邊界（拖曳調整）';
+      const botHandle = document.createElement('div');
+      botHandle.className = 'qword-vruler-handle bottom';
+      botHandle.title = '下邊界（拖曳調整）';
+      vPage.append(topGray, botGray, ticks, topHandle, botHandle);
+      vrulerBody.appendChild(vPage);
+      this._bindVerticalMarginDrag(topHandle, 'top');
+      this._bindVerticalMarginDrag(botHandle, 'bottom');
+    }
+
+    const pageTop = pageRect.top - vrRect.top;
+    const pageH = pageRect.height;
+    const topPx = marginTopPt * pxPerPt;
+    const botPx = marginBottomPt * pxPerPt;
+
+    vPage.style.top = `${Math.round(pageTop)}px`;
+    vPage.style.height = `${Math.round(pageH)}px`;
+
+    const topGray = vPage.querySelector('.qword-vruler-margin.top');
+    const botGray = vPage.querySelector('.qword-vruler-margin.bottom');
+    const topHandle = vPage.querySelector('.qword-vruler-handle.top');
+    const botHandle = vPage.querySelector('.qword-vruler-handle.bottom');
+    const ticks = vPage.querySelector('.qword-vruler-ticks');
+
+    if (topGray) topGray.style.height = `${Math.round(topPx)}px`;
+    if (botGray) botGray.style.height = `${Math.round(botPx)}px`;
+    if (topHandle) topHandle.style.top = `${Math.round(topPx - 3)}px`;
+    if (botHandle) botHandle.style.top = `${Math.round(pageH - botPx - 3)}px`;
+
+    if (ticks) {
+      ticks.textContent = '';
+      const cmPx = 28.3465 * pxPerPt;
+      const contentH = Math.max(0, pageH - topPx - botPx);
+      const maxCm = Math.floor(contentH / cmPx);
+      for (let cm = 0; cm <= maxCm; cm++) {
+        const y = topPx + cm * cmPx;
+        const maj = document.createElement('div');
+        maj.className = 'qword-vruler-tick major';
+        maj.style.top = `${Math.round(y)}px`;
+        ticks.appendChild(maj);
+
+        const num = document.createElement('div');
+        num.className = 'qword-vruler-num';
+        num.style.top = `${Math.round(y)}px`;
+        num.textContent = String(cm);
+        ticks.appendChild(num);
+
+        if (cm < maxCm) {
+          const min = document.createElement('div');
+          min.className = 'qword-vruler-tick minor';
+          min.style.top = `${Math.round(y + cmPx * 0.5)}px`;
+          ticks.appendChild(min);
+        }
+      }
+      const topCm = Math.floor(topPx / cmPx);
+      for (let cm = 1; cm <= topCm; cm++) {
+        const y = topPx - cm * cmPx;
+        const maj = document.createElement('div');
+        maj.className = 'qword-vruler-tick major';
+        maj.style.top = `${Math.round(y)}px`;
+        ticks.appendChild(maj);
+      }
+    }
+  }
+
+  _bindVerticalMarginDrag(handleEl, side) {
+    handleEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try { handleEl.setPointerCapture(e.pointerId); } catch {}
+      const pageEl = (this.pageWrappers && this.pageWrappers[0])
+        || (this.pageContainer && this.pageContainer.querySelector('.qword-real-page, .qword-page'));
+      if (!pageEl) return;
+      const pageRect = pageEl.getBoundingClientRect();
+      const widthPt = this._rulerPageWidthPt || 595.3;
+      const heightPt = this._rulerPageHeightPt || 841.9;
+      const pxPerPt = pageRect.width / widthPt;
+      const minMarginPt = 18;
+      const maxMarginPt = Math.max(36, heightPt - 144);
+      let activePt = side === 'top' ? (this._rulerMarginTopPt || 72) : (this._rulerMarginBottomPt || 72);
+      this._positionHorizontalMarginGuidelineY(e.clientY);
+
+      const onMove = (mv) => {
+        const pt = side === 'top'
+          ? (mv.clientY - pageRect.top) / pxPerPt
+          : (pageRect.bottom - mv.clientY) / pxPerPt;
+        activePt = Math.max(minMarginPt, Math.min(maxMarginPt, Math.round(pt)));
+        const guideY = side === 'top' ? (pageRect.top + activePt * pxPerPt) : (pageRect.bottom - activePt * pxPerPt);
+        this._positionHorizontalMarginGuidelineY(guideY);
+      };
+
+      const onEnd = async () => {
+        handleEl.removeEventListener('pointermove', onMove);
+        handleEl.removeEventListener('pointerup', onEnd);
+        handleEl.removeEventListener('pointercancel', onEnd);
+        if (this._hMarginGuidelineEl) this._hMarginGuidelineEl.style.display = 'none';
+        if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
+          const patch = side === 'top' ? { margin_top_pt: activePt } : { margin_bottom_pt: activePt };
+          const res = this.adapter.setSectionProperties(patch);
+          if (res && res.ok) {
+            await this._afterDocMutation(`${side === 'top' ? '上' : '下'}邊界已調整為 ${(activePt / 28.3465).toFixed(1)} cm`);
+          }
+        }
+      };
+
+      handleEl.addEventListener('pointermove', onMove);
+      handleEl.addEventListener('pointerup', onEnd);
+      handleEl.addEventListener('pointercancel', onEnd);
+    });
+  }
+
   /**
-   * 動態對齊水平標尺至實際渲染紙張與邊界（隨視窗縮放、捲動與頁面幾何同步）
+   * 動態對齊水平與垂直標尺至實際渲染紙張與四邊界
    */
   syncRulerGeometry() {
     if (!this.rulerTrack || !this.rulerBody) return;
@@ -3103,19 +3443,18 @@ export class QWordUI {
     if (trackRect.width <= 0 || pageRect.width <= 0) return;
 
     let widthPt = 595.3;
-    let marginPt = 72;
+    let heightPt = 841.9;
+    let ml = 72, mr = 72, mt = 72, mb = 72;
     try {
       if (this.adapter && this.adapter.engine) {
-        // 真實來源：引擎段落紙面（paper_json）。舊實作讀 this.core.state.margins
-        // ——該鍵不存在，永遠退回 normal 72pt，切換邊界時尺標不跟著動（假修復）。
         const paper = typeof this.adapter.getPaper === 'function' ? this.adapter.getPaper() : null;
         if (paper && Number.isFinite(paper.page_w_pt) && paper.page_w_pt > 0) {
           widthPt = paper.page_w_pt;
-          const ml = Number.isFinite(paper.margin_left_pt) ? paper.margin_left_pt : 72;
-          const mr = Number.isFinite(paper.margin_right_pt) ? paper.margin_right_pt : 72;
-          // 左右邊界可不相等（「寬」預設左右 144pt）：幾何以左邊界定位、寬度扣兩側。
-          this._rulerMarginRightPt = mr;
-          marginPt = ml;
+          heightPt = Number.isFinite(paper.page_h_pt) && paper.page_h_pt > 0 ? paper.page_h_pt : 841.9;
+          ml = Number.isFinite(paper.margin_left_pt) ? paper.margin_left_pt : 72;
+          mr = Number.isFinite(paper.margin_right_pt) ? paper.margin_right_pt : 72;
+          mt = Number.isFinite(paper.margin_top_pt) ? paper.margin_top_pt : 72;
+          mb = Number.isFinite(paper.margin_bottom_pt) ? paper.margin_bottom_pt : 72;
         } else {
           const dl = this.adapter.getPageDisplayList(0);
           if (dl && dl.width_pt > 0) widthPt = dl.width_pt;
@@ -3123,20 +3462,40 @@ export class QWordUI {
       }
     } catch {}
 
-    const mr = this._rulerMarginRightPt !== undefined ? this._rulerMarginRightPt : marginPt;
-    this._rulerContentWidthPt = Math.max(144, widthPt - marginPt - mr);
+    this._rulerPageWidthPt = widthPt;
+    this._rulerPageHeightPt = heightPt;
+    this._rulerMarginLeftPt = ml;
+    this._rulerMarginRightPt = mr;
+    this._rulerMarginTopPt = mt;
+    this._rulerMarginBottomPt = mb;
+    this._rulerContentWidthPt = Math.max(144, widthPt - ml - mr);
     this._rulerTotalCm = Math.max(6, Math.round(this._rulerContentWidthPt / 28.3465));
     if (this._renderedRulerCm !== this._rulerTotalCm) {
       this.renderRulerTicks(this._rulerTotalCm);
     }
 
     const pxPerPt = pageRect.width / widthPt;
-    const marginPx = marginPt * pxPerPt;
-    const bodyLeft = (pageRect.left - trackRect.left) + marginPx;
-    const bodyWidth = Math.max(80, pageRect.width - marginPx - mr * pxPerPt);
+    const leftMarginPx = ml * pxPerPt;
+    const rightMarginPx = mr * pxPerPt;
+    const bodyLeft = (pageRect.left - trackRect.left) + leftMarginPx;
+    const bodyWidth = Math.max(80, pageRect.width - leftMarginPx - rightMarginPx);
 
     this.rulerBody.style.left = `${Math.round(bodyLeft)}px`;
     this.rulerBody.style.width = `${Math.round(bodyWidth)}px`;
+
+    this._ensureHorizontalMarginUI();
+    if (this._leftMarginGrayEl) {
+      this._leftMarginGrayEl.style.left = `${Math.round(pageRect.left - trackRect.left)}px`;
+      this._leftMarginGrayEl.style.width = `${Math.round(leftMarginPx)}px`;
+      this._renderHorizontalMarginTicks(this._leftMarginGrayEl, leftMarginPx, pxPerPt, true, this._rulerTotalCm);
+    }
+    if (this._rightMarginGrayEl) {
+      this._rightMarginGrayEl.style.left = `${Math.round(bodyLeft + bodyWidth)}px`;
+      this._rightMarginGrayEl.style.width = `${Math.round(rightMarginPx)}px`;
+      this._renderHorizontalMarginTicks(this._rightMarginGrayEl, rightMarginPx, pxPerPt, false, this._rulerTotalCm);
+    }
+
+    this._syncVerticalRuler(pageRect, pxPerPt, heightPt, mt, mb);
   }
 
   initRulerDrag() {
@@ -3174,6 +3533,8 @@ export class QWordUI {
 
         if (this.guidelineEl) {
           this.guidelineEl.style.display = 'block';
+          const startPct = markerType === 'firstLine' ? initFirstPct : (markerType === 'right' ? initRightPct : initLeftPct);
+          this._positionGuidelineX(rect.left + (startPct / 100) * rect.width);
         }
 
         const onPointerMove = (moveEvt) => {
@@ -3182,6 +3543,7 @@ export class QWordUI {
           const offset = moveEvt.clientX - rect.left;
           const ratio = Math.max(0, Math.min(1, offset / Math.max(1, rect.width)));
           const pct = ratio * 100;
+          let activePct = pct;
 
           if (markerType === 'left') {
             const clampedLeft = Math.max(0, Math.min(getPct(rightEl, 100) - 5, pct));
@@ -3192,26 +3554,28 @@ export class QWordUI {
             this.core.setIndent('left', (clampedLeft / 100) * totalCm);
             this.core.setIndent('hanging', (clampedLeft / 100) * totalCm);
             this.core.setIndent('firstLine', (nextFirst / 100) * totalCm);
+            activePct = clampedLeft;
           } else if (markerType === 'hanging') {
             const clampedHang = Math.max(0, Math.min(getPct(rightEl, 100) - 5, pct));
             if (hangingEl) hangingEl.style.left = `${clampedHang}%`;
             if (leftEl) leftEl.style.left = `${clampedHang}%`;
             this.core.setIndent('hanging', (clampedHang / 100) * totalCm);
             this.core.setIndent('left', (clampedHang / 100) * totalCm);
+            activePct = clampedHang;
           } else if (markerType === 'firstLine') {
             const clampedFirst = Math.max(0, Math.min(getPct(rightEl, 100) - 2, pct));
             if (firstEl) firstEl.style.left = `${clampedFirst}%`;
             this.core.setIndent('firstLine', (clampedFirst / 100) * totalCm);
+            activePct = clampedFirst;
           } else if (markerType === 'right') {
             const clampedRight = Math.max(getPct(leftEl, 0) + 5, Math.min(100, pct));
             if (rightEl) rightEl.style.left = `${clampedRight}%`;
             this.core.setIndent('right', (clampedRight / 100) * totalCm);
+            activePct = clampedRight;
           }
 
           if (this.guidelineEl) {
-            const ws = document.querySelector('.qword-workspace');
-            const wsLeft = ws ? ws.getBoundingClientRect().left : 0;
-            this.guidelineEl.style.left = `${Math.round(rect.left + ratio * rect.width - wsLeft)}px`;
+            this._positionGuidelineX(rect.left + (activePct / 100) * rect.width);
           }
         };
 
@@ -3239,7 +3603,6 @@ export class QWordUI {
           const indentArg = markerType === 'right'
             ? { indentRightPt: rightIndentPt }
             : { indentLeftPt: leftPt, firstLineIndentPt: firstPt - leftPt };
-
           if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
             const res = this.adapter.setParagraphIndent(indentArg);
             if (res && res.ok) {
@@ -3265,6 +3628,155 @@ export class QWordUI {
         marker.addEventListener('lostpointercapture', cleanup);
       });
     });
+  }
+
+  _wordRangeAt(text, cp) {
+    const chars = Array.from(String(text || ''));
+    const len = chars.length;
+    if (!len) return { start: 0, end: 0 };
+    const idx = Math.max(0, Math.min(len - 1, cp));
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      try {
+        const seg = new Intl.Segmenter('zh-Hant', { granularity: 'word' });
+        let offset = 0;
+        for (const s of seg.segment(chars.join(''))) {
+          const segLen = Array.from(s.segment).length;
+          if (idx >= offset && idx < offset + segLen) {
+            return { start: offset, end: offset + segLen };
+          }
+          offset += segLen;
+        }
+      } catch {}
+    }
+    const isWordChar = (ch) => /[\w\u4e00-\u9fff\u3400-\u4dbf]/.test(ch);
+    const targetKind = isWordChar(chars[idx]);
+    let start = idx;
+    let end = idx + 1;
+    while (start > 0 && isWordChar(chars[start - 1]) === targetKind && !/\s/.test(chars[start - 1])) start--;
+    while (end < len && isWordChar(chars[end]) === targetKind && !/\s/.test(chars[end])) end++;
+    return { start, end };
+  }
+
+  _isPosInSelection(pos) {
+    const sel = this.adapter?.selection;
+    if (!sel || !sel.start || !sel.end || !pos) return false;
+    let s = sel.start;
+    let e = sel.end;
+    if (s.para > e.para || (s.para === e.para && s.cp > e.cp)) { [s, e] = [e, s]; }
+    const afterStart = pos.para > s.para || (pos.para === s.para && pos.cp >= s.cp);
+    const beforeEnd = pos.para < e.para || (pos.para === e.para && pos.cp <= e.cp);
+    return afterStart && beforeEnd;
+  }
+
+  _closeWordContextMenu() {
+    const old = document.getElementById('qword-context-menu');
+    if (old) old.remove();
+    if (this._ctxCleanup) {
+      this._ctxCleanup();
+      this._ctxCleanup = null;
+    }
+  }
+
+  _openWordContextMenu(clientX, clientY) {
+    this._closeWordContextMenu();
+    const hasSel = Boolean(this.adapter?.getSelectedText());
+    const cellTarget = this._caretCellTarget();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'qword-context-menu';
+    wrap.className = 'qword-ctx-wrap';
+
+    const mini = document.createElement('div');
+    mini.className = 'qword-ctx-mini';
+    const miniBtns = [
+      { label: 'B', style: 'font-weight:700;', title: '粗體 (Ctrl+B)', run: () => this.dispatchCommand('format:bold', {}, 'live') },
+      { label: 'I', style: 'font-style:italic;', title: '斜體 (Ctrl+I)', run: () => this.dispatchCommand('format:italic', {}, 'live') },
+      { label: 'U', style: 'text-decoration:underline;', title: '底線 (Ctrl+U)', run: () => this.dispatchCommand('format:underline', {}, 'live') },
+      { label: 'A+', title: '增大字型', run: () => this.dispatchCommand('font:grow', {}, 'live') },
+      { label: 'A-', title: '縮小字型', run: () => this.dispatchCommand('font:shrink', {}, 'live') },
+      { label: '螢光', title: '醒目提示', run: () => this.dispatchCommand('format:highlight', { color: '#FFFF00' }, 'live') },
+      { label: '紅字', style: 'color:#c4314b;font-weight:600;', title: '套用紅色字體', run: () => this.dispatchCommand('format:font-color', { color: '#c4314b' }, 'live') },
+    ];
+    for (const mb of miniBtns) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = mb.label;
+      b.title = mb.title;
+      if (mb.style) b.style.cssText = mb.style;
+      b.addEventListener('click', () => { this._closeWordContextMenu(); mb.run(); });
+      mini.appendChild(b);
+    }
+
+    const menu = document.createElement('div');
+    menu.className = 'qword-ctx-menu';
+    menu.setAttribute('role', 'menu');
+
+    const items = [
+      { label: '剪下', shortcut: 'Ctrl+X', disabled: !hasSel, run: () => this.handleClipboardCopy(true) },
+      { label: '複製', shortcut: 'Ctrl+C', disabled: !hasSel, run: () => this.handleClipboardCopy(false) },
+      { label: '貼上', shortcut: 'Ctrl+V', run: () => this.handleClipboardPaste() },
+      { sep: true },
+      { label: '全選文件', shortcut: 'Ctrl+A', run: () => this.dispatchCommand('editing:select', { mode: 'all' }, 'live') },
+      { label: '清除所有格式', disabled: !hasSel, run: () => this.dispatchCommand('font:clear-formatting', {}, 'live') },
+      { sep: true },
+      { label: '段落靠左', run: () => this.dispatchCommand('paragraph:align-left', { alignment: 'left' }, 'live') },
+      { label: '段落置中', run: () => this.dispatchCommand('paragraph:align-center', { alignment: 'center' }, 'live') },
+      { label: '段落靠右', run: () => this.dispatchCommand('paragraph:align-right', { alignment: 'right' }, 'live') },
+      { sep: true },
+      { label: '插入表格 (3×3)', run: () => this.handleInsertTable({ rows: 3, cols: 3 }) },
+      { label: '尋找與取代', shortcut: 'Ctrl+F', run: () => this.openFindReplaceBar(true) },
+    ];
+    if (cellTarget) {
+      items.push(
+        { sep: true },
+        { label: '表格：下方插入列', run: () => this.dispatchCommand('table:insert-below', this._tableCommandPayload('table:insert-below'), 'live') },
+        { label: '表格：右側插入欄', run: () => this.dispatchCommand('table:insert-right', this._tableCommandPayload('table:insert-right'), 'live') },
+        { label: '表格：刪除目前列', run: () => this.dispatchCommand('table:delete-rows', this._tableCommandPayload('table:delete-rows'), 'live') },
+      );
+    }
+
+    for (const it of items) {
+      if (it.sep) {
+        const sep = document.createElement('div');
+        sep.className = 'qword-ctx-sep';
+        menu.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qword-ctx-item';
+      btn.disabled = Boolean(it.disabled);
+      const lSpan = document.createElement('span');
+      lSpan.textContent = it.label;
+      btn.appendChild(lSpan);
+      if (it.shortcut) {
+        const sSpan = document.createElement('span');
+        sSpan.className = 'qword-ctx-shortcut';
+        sSpan.textContent = it.shortcut;
+        btn.appendChild(sSpan);
+      }
+      btn.addEventListener('click', () => { this._closeWordContextMenu(); it.run(); });
+      menu.appendChild(btn);
+    }
+
+    wrap.append(mini, menu);
+    document.body.appendChild(wrap);
+    const rect = wrap.getBoundingClientRect();
+    const x = Math.min(clientX, Math.max(8, window.innerWidth - rect.width - 10));
+    const y = Math.min(clientY, Math.max(8, window.innerHeight - rect.height - 10));
+    wrap.style.left = `${x}px`;
+    wrap.style.top = `${y}px`;
+
+    const onOutside = (ev) => { if (!wrap.contains(ev.target)) this._closeWordContextMenu(); };
+    const onEsc = (ev) => { if (ev.key === 'Escape') this._closeWordContextMenu(); };
+    this._ctxCleanup = () => {
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onEsc, true);
+    };
+    setTimeout(() => {
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('keydown', onEsc, true);
+    }, 0);
   }
 
   initPopovers() {
