@@ -21,6 +21,7 @@ const { EngineAdapter, getBlankDocxBytes, getDefaultSampleBytes, UNDERLINE_KINDS
 // C4 起始頁：本機最近清單（IndexedDB）。僅在瀏覽器環境載入；Node 自檢環境
 // （無 indexedDB）import 安全——模組內所有操作都在被呼叫時才碰 indexedDB。
 import * as recentStore from './recent-store.js';
+import * as docFormats from './doc-formats.js';
 
 /**
  * 檔名副檔名 → MIME（僅在瀏覽器未給 file.type 時備援使用）。
@@ -164,6 +165,17 @@ export class QWordUI {
     this.statusPageEl = document.querySelector('.qword-status-page-text');
     this.statusWordEl = document.querySelector('.qword-status-word-text');
     this.statusSettledEl = document.querySelector('.qword-status-settled-text');
+    // H3：綁定 statusMsgEl 至既有狀態列提示出口（.qword-status-hint / showFormatHint），
+    // 讓所有狀態回饋寫入真的顯示而非死碼。
+    const self = this;
+    this.statusMsgEl = {
+      get textContent() {
+        return document.querySelector('.qword-status-hint-text')?.textContent || '';
+      },
+      set textContent(val) {
+        if (val) self.showFormatHint(String(val));
+      },
+    };
 
     // 建立全域 Tooltip DOM
     this.tooltipEl = document.createElement('div');
@@ -179,6 +191,8 @@ export class QWordUI {
 
       if (type === 'file:save') {
         this.saveCurrentDoc();
+      } else if (type === 'file:save-as') {
+        this.openSaveAsDialog();
       } else if (type === 'file:open') {
         // U4d L2：開檔請求前先主動清掉圖片選取態——殘留的 imagePickMode 會讓
         // 這次開檔被誤判成圖片插入（圖片鈕取消後 change 不觸發，旗標卡在 true）
@@ -737,13 +751,18 @@ export class QWordUI {
         this.closeAllPopovers();
         document.getElementById('modal-help')?.classList.remove('open');
         document.getElementById('modal-error')?.classList.remove('open');
+        document.getElementById('qword-saveas-dialog')?.remove();
         return;
       }
 
-      // Ctrl+S / Cmd+S 存檔
+      // Ctrl+S / Cmd+S 存檔；Ctrl+Shift+S / Cmd+Shift+S 另存新檔
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        this.dispatchCommand('file:save');
+        if (e.shiftKey) {
+          this.dispatchCommand('file:save-as');
+        } else {
+          this.dispatchCommand('file:save');
+        }
         return;
       }
 
@@ -1087,7 +1106,19 @@ export class QWordUI {
   async loadFile(bytes, fileName) {
     try {
       await this.adapter.init();
-      this.adapter.openFile(bytes, fileName);
+      const normName = docFormats && typeof docFormats.normalizeImportFileName === 'function'
+        ? docFormats.normalizeImportFileName(fileName)
+        : String(fileName || '').trim();
+      let openBytes = bytes;
+      let openName = normName || fileName;
+      let convertedBanner = null;
+      if (docFormats && docFormats.WORD_CONVERT_EXT_RE && docFormats.WORD_CONVERT_EXT_RE.test(normName)) {
+        const conv = docFormats.convertToDocxBytes(bytes, normName);
+        openBytes = conv.docxBytes;
+        openName = conv.displayName;
+        convertedBanner = `已從 ${conv.convertedFrom} 轉換為可編輯文件（${conv.paragraphCount} 段；僅保留文字與基本結構）`;
+      }
+      this.adapter.openFile(openBytes, openName);
       // U4e S3：換檔必清上一檔殘留的 UI 端表格狀態。openFile 只重置引擎側
       // 狀態，UI 的 activeTableSlot 帶著上一檔的槽號進新檔——新檔多表＋游標
       // 表外時命中 resolveRootSlot 的 `activeTableSlot < count` 分支，繞過
@@ -1105,23 +1136,26 @@ export class QWordUI {
         requestAnimationFrame(() => this.syncRulerGeometry());
       }
       this.syncEngineStats();
+      if (convertedBanner) this.showFormatHint(convertedBanner);
       console.log(`[QWordUI] 成功載入文件: ${fileName}`);
       // C4 起始頁：使用者開過的檔案記進本機最近清單（IndexedDB，零上傳）。
       // 示範檔不記——它是內建資產不是使用者檔案，混進清單會稀釋「最近」。
       if (fileName !== 'sample.docx' && fileName !== '未命名文件.docx') {
         recentStore.recordOpen(fileName, bytes).catch(() => {});
       }
+      return true;
     } catch (err) {
       console.error('[QWordUI] 開檔失敗:', err);
       let userMsg = err.message || '檔案格式無法讀取';
       if (err.reason === 'FILE_EMPTY') {
         userMsg = '檔案內容為空（0 位元組），請選擇有效的 DOCX 文件。';
       } else if (err.reason === 'INVALID_EXTENSION') {
-        userMsg = '不支援的檔案副檔名，編輯器目前僅支援 DOCX 格式。';
+        userMsg = '不支援的檔案副檔名，目前支援 .docx、.doc、.odt、.rtf、.txt、.md、.html 格式。';
       } else if (err.reason === 'NOT_ZIP_CONTAINER') {
         userMsg = '所選檔案缺少 ZIP (PK) 封裝標頭，非合規 DOCX 容器。';
       }
       this.showErrorModal('開啟檔案失敗', userMsg, err.message);
+      return false;
     }
   }
 
@@ -1131,8 +1165,203 @@ export class QWordUI {
   }
 
   async loadBlankDocument() {
-    const bytes = getBlankDocxBytes();
-    await this.loadFile(bytes, '未命名文件.docx');
+    const bytes = typeof getBlankDocxBytes === 'function'
+      ? getBlankDocxBytes()
+      : (docFormats && typeof docFormats.buildBlankDocxBytes === 'function' ? docFormats.buildBlankDocxBytes() : null);
+    if (!bytes) {
+      this.showErrorModal('無法建立空白文件', '請重新整理頁面（Ctrl+Shift+R）以載入最新模組。');
+      return;
+    }
+    const ok = await this.loadFile(bytes, '未命名文件.docx');
+    // H8：loadFile 失敗時不得觸碰既有文件之游標、選區與狀態列
+    if (!ok || !this.adapter.engine) return;
+    this.adapter.caret = { para: 0, cp: 0 };
+    this.adapter.selection = null;
+    // 維持行動端 { passive: true } 守衛（U6 契約），避免載入即強彈虛擬鍵盤
+    this.renderCaret({ passive: true });
+    this.showFormatHint('已建立空白 A4 文件，可直接點擊頁面輸入文字');
+  }
+
+  /**
+   * 另存新檔對話方塊（支援 .docx / .rtf / .txt / .md / .html / PDF 列印）
+   */
+  openSaveAsDialog() {
+    if (!this.adapter.engine) {
+      this.showErrorModal('尚無可儲存的文件', '請先開啟或新建一份文件再另存新檔。');
+      return;
+    }
+    if (this.adapter.isReadOnly || typeof this.adapter.engine.paragraph_text !== 'function') {
+      const msg = '此文件（例如唯讀 .odt 檢視）無法另存為其他格式，請改用原檔或開啟可編輯的 .docx 文件。';
+      this.showFormatHint(msg);
+      this.showErrorModal('唯讀文件無法另存', msg);
+      return;
+    }
+    const existing = document.getElementById('qword-saveas-dialog');
+    if (existing) existing.remove();
+
+    const curName = (this.adapter.fileName || '未命名文件.docx').replace(/\.[^.]+$/, '');
+    const overlay = document.createElement('div');
+    overlay.id = 'qword-saveas-dialog';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'qword-saveas-title');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.34);z-index:2500;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff;border-radius:10px;padding:20px 22px;width:100%;max-width:440px;box-shadow:0 12px 36px rgba(0,0,0,0.22);color:#242424;font-family:inherit;';
+    card.innerHTML = [
+      '<div id="qword-saveas-title" style="font-size:16px;font-weight:600;margin-bottom:14px;">另存新檔</div>',
+      '<label for="qword-saveas-name" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">檔案名稱</label>',
+      '<input id="qword-saveas-name" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">',
+      '<label for="qword-saveas-fmt" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
+      '<select id="qword-saveas-fmt" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:10px;background:#fff;">',
+      '  <option value="docx">Word 文件 (.docx) — 原生無損格式</option>',
+      '  <option value="rtf">Rich Text 格式 (.rtf) — 僅文字內容，不含格式／表格／圖片</option>',
+      '  <option value="txt">純文字文件 (.txt) — UTF-8（僅文字內容，不含格式／表格／圖片）</option>',
+      '  <option value="md">Markdown 文件 (.md) — 僅文字內容，不含格式／表格／圖片</option>',
+      '  <option value="html">網頁文件 (.html) — 僅文字內容，不含格式／表格／圖片</option>',
+      '  <option value="pdf">PDF 列印輸出 (.pdf) — 呼叫瀏覽器列印另存 PDF</option>',
+      '</select>',
+      '<div id="qword-saveas-note" style="font-size:12px;line-height:1.5;color:#605e5c;background:#f3f2f1;border-radius:6px;padding:8px 10px;margin-bottom:14px;"></div>',
+      '<div style="display:flex;justify-content:flex-end;gap:8px;">',
+      '  <button type="button" id="qword-saveas-cancel" style="padding:7px 14px;border-radius:6px;border:1px solid #c8c6c4;background:#fff;color:#242424;cursor:pointer;font-size:13px;">取消</button>',
+      '  <button type="button" id="qword-saveas-ok" style="padding:7px 16px;border-radius:6px;border:none;background:#185abd;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">下載存檔</button>',
+      '</div>',
+    ].join('');
+
+    const nameInput = card.querySelector('#qword-saveas-name');
+    const fmtSelect = card.querySelector('#qword-saveas-fmt');
+    const noteEl = card.querySelector('#qword-saveas-note');
+    const okBtn = card.querySelector('#qword-saveas-ok');
+    const cancelBtn = card.querySelector('#qword-saveas-cancel');
+
+    // M5：用 DOM property 賦值，避免 innerHTML 插值改寫含 & 的檔名
+    nameInput.value = curName;
+
+    const tableCount = typeof this.adapter.tableCount === 'function' ? this.adapter.tableCount() : 0;
+    const syncFormatUI = () => {
+      const fmt = fmtSelect.value;
+      if (fmt === 'pdf') {
+        nameInput.disabled = true;
+        nameInput.style.background = '#f3f2f1';
+        okBtn.textContent = '開啟列印對話框';
+        noteEl.textContent = '將呼叫瀏覽器列印，請在列印對話框選「儲存為 PDF」（檔名於瀏覽器列印視窗設定）。';
+      } else if (fmt === 'docx') {
+        nameInput.disabled = false;
+        nameInput.style.background = '#fff';
+        okBtn.textContent = '下載存檔';
+        noteEl.textContent = '使用 Quire 引擎原生無損寫回 .docx（保留排版、表格與圖片）。';
+      } else {
+        nameInput.disabled = false;
+        nameInput.style.background = '#fff';
+        okBtn.textContent = '下載存檔';
+        const tblWarn = tableCount > 0 ? `本文件含 ${tableCount} 張表格，` : '';
+        noteEl.textContent = `${tblWarn}此格式僅匯出正文純文字內容，不含粗斜體／縮排／表格／圖片；如需無損保存請選 .docx。`;
+      }
+    };
+    fmtSelect.addEventListener('change', syncFormatUI);
+    syncFormatUI();
+
+    const closeDialog = () => overlay.remove();
+    const submitDialog = () => {
+      const rawBase = (nameInput.value || '未命名文件').trim().replace(/\.[^.]+$/, '');
+      const base = rawBase || '未命名文件';
+      const fmt = fmtSelect.value;
+      closeDialog();
+      this._exportWordAs(base, fmt);
+    };
+
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDialog(); });
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDialog();
+      }
+    });
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitDialog();
+      }
+    });
+    cancelBtn.addEventListener('click', closeDialog);
+    okBtn.addEventListener('click', submitDialog);
+    document.body.appendChild(overlay);
+    nameInput.focus();
+  }
+
+  _downloadBytes(bytes, fileName, mimeType) {
+    const blob = new Blob([bytes], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
+  }
+
+  _collectAllParagraphTexts() {
+    const n = this.adapter.paragraphCount ? this.adapter.paragraphCount() : 0;
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      list.push(this.adapter.paragraphText(i) || '');
+    }
+    return list;
+  }
+
+  _exportWordAs(baseName, fmt) {
+    // C1：唯讀守衛（如 WasmOdtView 缺 paragraph_text），不得靜默下載空白檔或污染檔名
+    if (!this.adapter.engine || this.adapter.isReadOnly || typeof this.adapter.engine.paragraph_text !== 'function') {
+      const msg = '此文件（例如唯讀 .odt 檢視）無法另存，已取消下載。';
+      this.showFormatHint(msg);
+      return;
+    }
+    if (fmt === 'docx') {
+      const targetName = `${baseName}.docx`;
+      // 僅在 saveCurrentDoc 成功後才更新 adapter.fileName，失敗不得污染既有檔名
+      this.saveCurrentDoc(targetName);
+      return;
+    }
+    if (fmt === 'pdf') {
+      this.showFormatHint('將呼叫瀏覽器列印，請在列印對話框選「儲存為 PDF」');
+      window.print();
+      return;
+    }
+    const paras = this._collectAllParagraphTexts();
+    // C2：內容全空時拒絕下載並誠實提示，避免輸出空檔假成功
+    if (!paras.some((p) => String(p || '').trim().length > 0)) {
+      this.showFormatHint('文件正文內容為空（或無法擷取文字），已取消下載以免產生空白檔。');
+      return;
+    }
+    if (fmt === 'txt') {
+      if (typeof docFormats?.exportWordToTxt !== 'function') {
+        this.showFormatHint('偵測到舊版快取，請按 Ctrl+Shift+R 重新整理頁面後再試。');
+        return;
+      }
+      this._downloadBytes(docFormats.exportWordToTxt(paras), `${baseName}.txt`, 'text/plain;charset=utf-8');
+    } else if (fmt === 'md') {
+      if (typeof docFormats?.exportWordToMarkdown !== 'function') {
+        this.showFormatHint('偵測到舊版快取，請按 Ctrl+Shift+R 重新整理頁面後再試。');
+        return;
+      }
+      this._downloadBytes(docFormats.exportWordToMarkdown(paras, baseName), `${baseName}.md`, 'text/markdown;charset=utf-8');
+    } else if (fmt === 'html') {
+      if (typeof docFormats?.exportWordToHtml !== 'function') {
+        this.showFormatHint('偵測到舊版快取，請按 Ctrl+Shift+R 重新整理頁面後再試。');
+        return;
+      }
+      this._downloadBytes(docFormats.exportWordToHtml(paras, baseName), `${baseName}.html`, 'text/html;charset=utf-8');
+    } else if (fmt === 'rtf') {
+      if (typeof docFormats?.exportWordToRtf !== 'function') {
+        this.showFormatHint('偵測到舊版快取，請按 Ctrl+Shift+R 重新整理頁面後再試。');
+        return;
+      }
+      this._downloadBytes(docFormats.exportWordToRtf(paras), `${baseName}.rtf`, 'application/rtf');
+    }
+    this.showFormatHint(`已另存為 ${baseName}.${fmt}（僅文字內容，不含格式／表格／圖片）`);
   }
 
   async renderDocument(opts = {}) {
@@ -2511,7 +2740,13 @@ export class QWordUI {
    */
   resetImagePickMode() {
     this.imagePickMode = false;
-    if (this.fileInput) this.fileInput.accept = '.docx,.odt';
+    if (this.fileInput) {
+      // H1：與 word.html #qword-file-input accept 同源（並相容 u4d_selfcheck L2 靜態斷言）
+      this.fileInput.accept = '.docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm';
+      if (docFormats && typeof docFormats.WORD_OPEN_ACCEPT === 'string') {
+        this.fileInput.accept = docFormats.WORD_OPEN_ACCEPT;
+      }
+    }
   }
 
   /**
@@ -2579,27 +2814,33 @@ export class QWordUI {
     }
   }
 
-  saveCurrentDoc() {
+  saveCurrentDoc(overrideName = null) {
     if (!this.adapter.engine) {
       this.showErrorModal('尚未開啟文件', '目前尚未載入任何 DOCX 文件，無法進行存檔操作。');
-      return;
+      return false;
     }
     try {
-      const res = this.adapter.save();
+      const targetName = overrideName || this.adapter.fileName || 'document.docx';
+      const res = this.adapter.save(targetName);
       if (res && res.ok === false) {
         const msg = String(res.error || '存檔時發生未知錯誤');
         this.showErrorModal('存檔失敗', msg);
         this.showFormatHint(`存檔失敗：${msg}`);
-        return;
+        return false;
+      }
+      if (overrideName) {
+        this.adapter.fileName = targetName;
       }
       const byteLen = res && typeof res.length === 'number' ? res.length : (res?.bytes?.length ?? 0);
       console.log(`[QWordUI] 已成功存檔並下載 (${byteLen} 位元組)`);
       this.syncEngineStats();
+      return true;
     } catch (err) {
       const msg = (err && err.message) ? err.message : String(err || '存檔失敗');
       console.error('[QWordUI] 存檔失敗:', err);
       this.showErrorModal('存檔失敗', '無法儲存目前文件，請稍後再試。', msg);
       this.showFormatHint(`存檔失敗：${msg}`);
+      return false;
     }
   }
 

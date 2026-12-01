@@ -33,7 +33,7 @@ const RUNTIME_FILES = [
   // all-fixes：起始頁 inline script 已抽成 js/home.js（產線漏傳它＝起始頁全死），
   // 漂移檢查不列它就會在缺檔時假報 SYNCED。
   'js/home.js',
-  'js/qword-ui.js', 'js/qword-core.js', 'js/engine-adapter.js', 'js/recent-store.js',
+  'js/qword-ui.js', 'js/qword-core.js', 'js/doc-formats.js', 'js/engine-adapter.js', 'js/recent-store.js',
   'vendor/renderer.js',
 ];
 // vendor/pkg/* 不在 git（fetch:wasm 依 engine.assets.json 拉入，產物嚴禁進倉），

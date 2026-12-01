@@ -423,7 +423,7 @@
             </div>
           </div>
           <div class="t">開啟本機檔案</div>
-          <div class="d">支援 DOCX、ODT、XLSX、CSV，自動進入對應工作區。</div>
+          <div class="d">支援 DOCX／DOC／ODT／RTF／TXT／MD／HTML 與 XLSX／ODS／CSV／TSV／JSON，自動進入對應工作區（舊版二進位 .xls 不支援，請另存 .xlsx／.ods／.csv）。</div>
         </button>
       </div>
 
@@ -450,7 +450,7 @@
         </button>
       </div>
 
-      <div class="drop" id="drop">將本機檔案拖曳至此處即可開啟（DOCX／ODT／XLSX／CSV）</div>
+      <div class="drop" id="drop">將本機檔案拖曳至此處即可開啟（DOCX／DOC／ODT／RTF／TXT／MD／HTML／XLSX／ODS／CSV／TSV／JSON）</div>
       <div class="error-banner" id="home-error" role="alert" hidden></div>
 
       <h2 class="hub-section-title">
@@ -469,7 +469,7 @@
   </div>
 </div>
 
-<input type="file" id="pick" accept=".docx,.odt,.xlsx,.csv" />
+<input type="file" id="pick" accept=".docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm,.xlsx,.ods,.csv,.tsv,.json,.xls" />
 <script type="module" src="./js/home.js"></script>
 </body>
 </html>

@@ -16,7 +16,8 @@ import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef } = formulaMod;
-const { exportCsvText, exportXlsxBytes, importCsvText, importXlsxBytes } = xlsxMod;
+const { exportCsvText, exportHtmlTableText, exportJsonText, exportOdsBytes, exportTsvText, exportXlsxBytes, importCsvText, importSheetFileBytes, importXlsxBytes, normalizeSheetFileName, SHEET_IMPORT_EXT_RE } = xlsxMod;
+const SHEET_EXT_RE = SHEET_IMPORT_EXT_RE || /\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i;
 const { recordOpen, takePending } = recentStore;
 
 // cache-skew 降級守門：混合快取殘留時上面解構到的可能是舊版模組（符號 undefined），
@@ -458,7 +459,7 @@ nameBox.addEventListener('keydown', (e) => {
 
 fileNameInput.addEventListener('change', () => {
   const nm = fileNameInput.value.trim();
-  if (nm) core.state.fileName = nm.endsWith('.xlsx') || nm.endsWith('.csv') ? nm : `${nm}.xlsx`;
+  if (nm) core.state.fileName = SHEET_EXT_RE.test(nm) ? nm : `${nm}.xlsx`;
   renderChrome();
 });
 
@@ -471,20 +472,112 @@ function openFindBar() {
 }
 
 async function openFileBytes(bytes, name) {
-  const lower = name.toLowerCase();
   try {
-    let wb;
-    if (lower.endsWith('.csv')) {
-      wb = importCsvText(new TextDecoder('utf-8').decode(bytes), name.replace(/\.csv$/i, '') || '工作表1');
-    } else {
-      wb = await importXlsxBytes(bytes);
-    }
-    core.loadWorkbook({ fileName: name, sheets: wb.sheets });
-    showToast(`已開啟 ${name}`);
-    try { await recordOpen(name, bytes); } catch {}
+    const cleanName = typeof normalizeSheetFileName === 'function'
+      ? normalizeSheetFileName(name)
+      : String(name || '').trim();
+    const wb = typeof importSheetFileBytes === 'function'
+      ? await importSheetFileBytes(bytes, cleanName)
+      : (cleanName.toLowerCase().endsWith('.csv')
+          ? importCsvText(new TextDecoder('utf-8').decode(bytes), cleanName.replace(/\.csv$/i, '') || '工作表1')
+          : await importXlsxBytes(bytes));
+    core.loadWorkbook({ fileName: cleanName || name, sheets: wb.sheets });
+    showToast(`已開啟 ${cleanName || name}`);
+    try { await recordOpen(cleanName || name, bytes); } catch {}
   } catch (err) {
     showToast(`開檔失敗：${err.message || err}`);
   }
+}
+
+function openSheetSaveAsDialog() {
+  const existing = document.getElementById('qs-saveas-dialog');
+  if (existing) existing.remove();
+
+  const curBase = (core.state.fileName || '未命名試算表').replace(/\.[^.]+$/, '');
+  const overlay = document.createElement('div');
+  overlay.id = 'qs-saveas-dialog';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'qs-saveas-title');
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.34);z-index:2500;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+  const card = document.createElement('div');
+  card.style.cssText = 'background:#fff;border-radius:10px;padding:20px 22px;width:100%;max-width:420px;box-shadow:0 12px 36px rgba(0,0,0,0.22);color:#242424;font-family:inherit;';
+  card.innerHTML = [
+    '<div id="qs-saveas-title" style="font-size:16px;font-weight:600;margin-bottom:14px;">試算表另存新檔</div>',
+    '<label for="qs-saveas-name" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">檔案名稱</label>',
+    '<input id="qs-saveas-name" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">',
+    '<label for="qs-saveas-fmt" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
+    '<select id="qs-saveas-fmt" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:16px;background:#fff;">',
+    '  <option value="xlsx">Excel 活頁簿 (.xlsx) — 完整多工作表與公式</option>',
+    '  <option value="ods">OpenDocument 試算表 (.ods) — 資料與公式（不含樣式／合併格）</option>',
+    '  <option value="csv">CSV 逗號分隔 (.csv) — 目前工作表（僅計算結果）</option>',
+    '  <option value="tsv">TSV Tab 分隔 (.tsv) — 目前工作表（僅計算結果）</option>',
+    '  <option value="json">JSON 資料 (.json) — 全部工作表（僅計算結果）</option>',
+    '  <option value="html">HTML 表格 (.html) — 目前工作表（獨立網頁，不含樣式）</option>',
+    '</select>',
+    '<div style="display:flex;justify-content:flex-end;gap:8px;">',
+    '  <button type="button" id="qs-saveas-cancel" style="padding:7px 14px;border-radius:6px;border:1px solid #c8c6c4;background:#fff;color:#242424;cursor:pointer;font-size:13px;">取消</button>',
+    '  <button type="button" id="qs-saveas-ok" style="padding:7px 16px;border-radius:6px;border:none;background:#107c41;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">下載存檔</button>',
+    '</div>',
+  ].join('');
+
+  const nameInput = card.querySelector('#qs-saveas-name');
+  const fmtSelect = card.querySelector('#qs-saveas-fmt');
+  const cancelBtn = card.querySelector('#qs-saveas-cancel');
+  const okBtn = card.querySelector('#qs-saveas-ok');
+  // M5：用 DOM property 賦值避免 innerHTML 跳脫缺口
+  nameInput.value = curBase;
+
+  const closeDialog = () => overlay.remove();
+  const submitDialog = () => {
+    const base = (nameInput.value || '未命名試算表').trim().replace(/\.[^.]+$/, '') || '未命名試算表';
+    const fmt = fmtSelect.value;
+    closeDialog();
+    const enc = new TextEncoder();
+    const skewMsg = '偵測到舊版快取，請按 Ctrl+Shift+R 重新整理頁面後再試。';
+    if (fmt === 'xlsx') {
+      if (typeof exportXlsxBytes !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(exportXlsxBytes(core), `${base}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      core.state.dirty = false; renderChrome();
+    } else if (fmt === 'ods') {
+      if (typeof exportOdsBytes !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(exportOdsBytes(core), `${base}.ods`, 'application/vnd.oasis.opendocument.spreadsheet');
+    } else if (fmt === 'csv') {
+      if (typeof exportCsvText !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(enc.encode(exportCsvText(core)), `${base}.csv`, 'text/csv;charset=utf-8');
+    } else if (fmt === 'tsv') {
+      if (typeof exportTsvText !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(enc.encode(exportTsvText(core)), `${base}.tsv`, 'text/tab-separated-values;charset=utf-8');
+    } else if (fmt === 'json') {
+      if (typeof exportJsonText !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(enc.encode(exportJsonText(core)), `${base}.json`, 'application/json;charset=utf-8');
+    } else if (fmt === 'html') {
+      if (typeof exportHtmlTableText !== 'function') { showToast(skewMsg); return; }
+      downloadBlob(enc.encode(exportHtmlTableText(core)), `${base}.html`, 'text/html;charset=utf-8');
+    }
+    showToast(`已另存為 ${base}.${fmt}`);
+  };
+
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDialog(); });
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDialog();
+    }
+  });
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitDialog();
+    }
+  });
+  cancelBtn.addEventListener('click', closeDialog);
+  okBtn.addEventListener('click', submitDialog);
+  document.body.appendChild(overlay);
+  nameInput.focus();
 }
 
 function downloadBlob(bytes, fileName, mime) {
@@ -511,16 +604,22 @@ function handleCommand(cmdId, payload, requirement = 'live') {
   if (cmdId === 'file.open') { filePick.click(); return core.onCommand(cmdId, payload, requirement); }
   if (cmdId === 'file.saveXlsx') {
     const bytes = exportXlsxBytes(core);
-    const outName = core.state.fileName.replace(/\.csv$/i, '') .endsWith('.xlsx') ? core.state.fileName : `${core.state.fileName}.xlsx`;
+    const base = (core.state.fileName || '未命名試算表').replace(SHEET_EXT_RE, '');
+    const outName = `${base || '未命名試算表'}.xlsx`;
     downloadBlob(bytes, outName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     core.state.dirty = false;
     renderChrome();
     showToast(`已匯出 ${outName}`);
     return core.onCommand(cmdId, outName, requirement);
   }
+  if (cmdId === 'file.saveAs') {
+    openSheetSaveAsDialog();
+    return core.onCommand(cmdId, payload, requirement);
+  }
   if (cmdId === 'file.saveCsv') {
     const csv = exportCsvText(core);
-    const outName = core.state.fileName.replace(/\.(xlsx|csv)$/i, '') + '.csv';
+    const base = (core.state.fileName || '未命名試算表').replace(SHEET_EXT_RE, '');
+    const outName = `${base || '未命名試算表'}.csv`;
     downloadBlob(new TextEncoder().encode(csv), outName, 'text/csv;charset=utf-8');
     showToast(`已匯出 ${outName}`);
     return core.onCommand(cmdId, outName, requirement);
@@ -595,16 +694,27 @@ window.QSheetShell = {
 
 async function bootstrap() {
   const params = new URLSearchParams(location.search);
-  try {
-    // recent-store v2：putPending 回傳 UUID token，這裡必須把 ?pending=<token>
-    // 帶進去取（舊的無參 takePending() 只命中已淘汰的固定鍵，會靜默丟檔）。
-    const pendingToken = params.get('pending') || undefined;
-    const pending = await takePending(pendingToken);
-    if (pending && pending.bytes && /\.(xlsx|csv)$/i.test(pending.name || '')) {
-      await openFileBytes(new Uint8Array(pending.bytes), pending.name);
-      return;
+  // HIGH-1（覆核）：只有 URL 明確帶 ?pending=<token> 才取件。無 token 的正常啟動
+  // 不得呼 takePending(undefined)（v2 已淘汰固定鍵，呼了只會碰 IndexedDB 異常），
+  // 更不得在 IDB 不可用／blocked 時誤報「開檔失敗」toast 恐嚇用戶。
+  const pendingToken = params.get('pending');
+  if (pendingToken) {
+    try {
+      const pending = await takePending(pendingToken);
+      if (pending && pending.bytes) {
+        const pendingName = typeof normalizeSheetFileName === 'function'
+          ? normalizeSheetFileName(pending.name || '')
+          : String(pending.name || '').trim();
+        if (/\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i.test(pendingName)) {
+          await openFileBytes(new Uint8Array(pending.bytes), pendingName);
+          return;
+        }
+        showToast(`開檔失敗：不支援的試算表格式（${pendingName || '未命名'}）`);
+      }
+    } catch (err) {
+      showToast(`開檔失敗：${err?.message || err}`);
     }
-  } catch {}
+  }
 
   if (params.get('sample') === '1') {
     core.loadWorkbook(createSampleWorkbook());
