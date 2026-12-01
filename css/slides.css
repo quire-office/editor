@@ -204,7 +204,57 @@
 .qp-el:hover { border-color: rgba(196, 62, 28, 0.45); }
 .qp-el.selected { border: 2px solid #c43e1c; }
 .qp-el.editing { cursor: text; user-select: text; outline: none; }
+.qp-el.is-readonly { cursor: default; }
 .qp-el img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+.qp-el-table-wrap {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: #ffffff;
+}
+
+.qp-el-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: #111827;
+}
+
+.qp-el-table td {
+  border: 1px solid #cbd5e1;
+  padding: 4px 6px;
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.qp-el-unsupported {
+  border: 2px dashed #d97706 !important;
+  background: #fff7ed !important;
+  color: #9a3412 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px;
+}
+
+.qp-lossy-banner {
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom: 1px solid #f59e0b;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.qp-lossy-banner strong {
+  color: #78350f;
+}
 
 .qp-notes {
   height: 76px;
@@ -275,7 +325,8 @@
 
 .qp-present-stage {
   position: relative;
-  width: min(96vw, calc(90vh * 16 / 9));
+  width: min(96vw, calc(84vh * 16 / 9));
+  max-height: 84vh;
   aspect-ratio: 16 / 9;
   background: #ffffff;
   overflow: hidden;
@@ -304,4 +355,44 @@
   }
   .qp-thumb { width: 120px; flex-shrink: 0; }
   .qp-notes { display: none; }
+}
+
+/* M1：列印／瀏覽器另存 PDF 樣式——隱藏工具列與側欄，僅印投影片舞台 */
+@media print {
+  .m365-rail,
+  .qp-qat,
+  .qp-toolbar,
+  .qp-lossy-banner,
+  .qp-thumbs,
+  .qp-notes,
+  .qp-status,
+  .qp-toast,
+  .qp-present-overlay,
+  #qp-saveas-dialog {
+    display: none !important;
+  }
+  html,
+  body,
+  .m365-shell,
+  .m365-main,
+  .qp-root,
+  .qp-workspace,
+  .qp-stage-wrap,
+  .qp-stage-area {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .qp-canvas {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 auto !important;
+  }
 }

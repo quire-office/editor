@@ -24,7 +24,8 @@
       .qword-selection-layer,
       .qword-indent-guideline,
       #qword-saveas-dialog,
-      #qword-input-sink {
+      #qword-input-sink,
+      #qword-loading-sheet {
         display: none !important;
       }
       html,
@@ -614,7 +615,7 @@
                   <button type="button" class="qword-btn qword-btn-icon-only qword-split-main" data-command="paragraph:line-spacing" data-requirement="live" aria-label="行距與段落間距" title="行距與段落間距：引擎 M2.2 SetParagraphStyle 的 line_spacing（已上線生效）">
                     <svg class="qword-icon"><use href="#icon-line-spacing"></use></svg>
                   </button>
-                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="live" aria-label="行距清單" title="行距清單：展開 1.0–3.0 倍選單，選定後走同一条 M2.2 寫回路徑">
+                  <button type="button" class="qword-btn qword-btn-icon-only qword-split-arrow" data-command="paragraph:line-spacing-menu" data-requirement="live" aria-label="行距清單" title="行距清單：展開 1.0–3.0 倍選單，選定後走同一條 M2.2 寫回路徑">
                     <svg class="qword-icon" style="width:8px;height:8px;"><use href="#icon-chevron-down"></use></svg>
                   </button>
                 </div>
@@ -1671,8 +1672,8 @@
         <!-- 縮排拖曳虛線導引 -->
         <div class="qword-indent-guideline"></div>
 
-        <!-- A4 白色紙頁（未載入檔案時之 mock 預設示範頁） -->
-        <article class="qword-page qword-doc-mock" style="display:none;" contenteditable="false" tabindex="0" aria-label="文件頁面編輯區">
+        <!-- A4 白色紙頁（未載入檔案時之 mock 預設示範頁：保留節點供 U1/U2 自檢，以 aria-hidden＋inert 隔離無障礙樹與選取） -->
+        <article class="qword-page qword-doc-mock" style="display:none;" aria-hidden="true" inert contenteditable="false" tabindex="-1" aria-label="文件頁面編輯區">
           <header class="qword-page-header-mark" aria-hidden="true">
             <span>Quire 文件原型外殼</span>
             <span>U1 窗體骨架</span>
@@ -1756,6 +1757,8 @@
             <span>已儲存至本機</span>
           </footer>
         </article>
+        <!-- H1：Wasm 首頁渲染前的空白紙頁佔位，避免去 demo 閃跳後露出灰底黑洞 -->
+        <div class="qword-loading-sheet" id="qword-loading-sheet" aria-live="polite" style="width:794px;min-height:1123px;background:#ffffff;box-shadow:0 2px 10px rgba(0,0,0,0.08);box-sizing:border-box;padding:96px;color:#8a8886;font-size:13px;">正在準備文件頁面…</div>
       </div>
     </div>
   </main>

@@ -4,12 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
+  <link rel="icon" type="image/svg+xml" href="./icons/quire-mark.svg" />
   <title>Quire 簡報</title>
   <link rel="stylesheet" href="./css/m365-shell.css">
   <link rel="stylesheet" href="./css/slides.css">
 </head>
 <body>
-<div class="m365-app-frame">
+<div class="m365-shell">
   <aside class="m365-rail" aria-label="Quire 應用程式切換">
     <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁">
       <svg viewBox="0 0 256 256" aria-hidden="true">
@@ -42,7 +43,7 @@
     </a>
   </aside>
 
-  <div class="m365-app-main">
+  <div class="m365-main">
     <div class="qp-root">
       <header class="qp-qat">
         <div class="qp-qat-left">
@@ -55,14 +56,14 @@
           </a>
           <button type="button" class="qp-btn" data-cmd="file.new" data-requirement="live" aria-label="新建空白簡報">新建</button>
           <button type="button" class="qp-btn" data-cmd="file.open" data-requirement="live" aria-label="開啟 PPTX 簡報">開啟 .pptx</button>
-          <button type="button" class="qp-btn primary" data-cmd="file.savePptx" data-requirement="live" aria-label="儲存 PPTX 簡報">存為 .pptx</button>
-          <button type="button" class="qp-btn" id="qp-btn-saveas" data-cmd="file.saveAs" data-requirement="live" aria-label="另存新檔（可選多種格式）">另存新檔</button>
+          <button type="button" class="qp-btn primary" id="qp-btn-save" data-cmd="file.savePptx" data-requirement="live" title="匯出 .pptx（支援文字、圖形、圖片、表格唯讀投影、超連結與備忘稿；含未支援物件之簡報將改走另存確認）" aria-label="儲存 PPTX 簡報">存為 .pptx</button>
+          <button type="button" class="qp-btn" id="qp-btn-saveas" data-cmd="file.saveAs" data-requirement="live" title="另存為 .pptx、獨立 HTML5、Markdown 或透過列印輸出 PDF" aria-label="另存新檔（可選多種格式）">另存新檔</button>
           <button type="button" class="qp-btn" data-cmd="edit.undo" data-requirement="live" aria-label="復原">復原</button>
           <button type="button" class="qp-btn" data-cmd="edit.redo" data-requirement="live" aria-label="重做">重做</button>
           <input class="qp-filename" id="qp-filename" type="text" value="未命名簡報.pptx" aria-label="簡報檔名">
         </div>
         <div class="qp-qat-right">
-          <button type="button" class="qp-btn primary" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片開始放映 (F5)">▶ 放映</button>
+          <button type="button" class="qp-btn primary" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片開始放映 (F5)">開始放映</button>
         </div>
       </header>
 
@@ -98,6 +99,8 @@
           <option value="">套用主題…</option>
         </select>
       </div>
+
+      <div class="qp-lossy-banner" id="qp-lossy-banner" role="alert" hidden></div>
 
       <div class="qp-workspace">
         <aside class="qp-thumbs" id="qp-thumbs" aria-label="投影片縮圖清單"></aside>

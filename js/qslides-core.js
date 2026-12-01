@@ -99,6 +99,14 @@ function cloneSlides(slides) {
   return JSON.parse(JSON.stringify(slides));
 }
 
+const KNOWN_COMMANDS = new Set([
+  'file.new', 'file.open', 'file.savePptx', 'file.saveAs',
+  'slide.add', 'slide.duplicate', 'slide.delete', 'slide.moveUp', 'slide.moveDown',
+  'insert.text', 'insert.rect', 'insert.ellipse', 'insert.image',
+  'element.bold', 'element.italic', 'element.delete',
+  'edit.undo', 'edit.redo', 'view.present',
+]);
+
 export class QSlidesCore {
   constructor() {
     const init = createBlankPresentation();
@@ -110,6 +118,8 @@ export class QSlidesCore {
       activeSlideIndex: 0,
       selectedElementId: null,
       dirty: false,
+      lossyImport: false,
+      unsupported: [],
       commandLog: [],
     };
     this._undoStack = [];
@@ -161,6 +171,8 @@ export class QSlidesCore {
     this.state.activeSlideIndex = 0;
     this.state.selectedElementId = null;
     this.state.dirty = false;
+    this.state.lossyImport = Boolean(doc.lossyImport);
+    this.state.unsupported = Array.isArray(doc.unsupported) ? cloneSlides(doc.unsupported) : [];
     this._undoStack = [];
     this._redoStack = [];
     this._emit('doc:loaded', this.state);
@@ -181,9 +193,11 @@ export class QSlidesCore {
   addSlide(afterIndex = this.state.activeSlideIndex) {
     this._pushUndo();
     const cur = this.getActiveSlide();
+    const bg = cur ? cur.background : '#FFFFFF';
+    const matchedTheme = SLIDE_THEMES.find((t) => t.bg.toLowerCase() === String(bg).toLowerCase()) || SLIDE_THEMES[0];
     const s = createBlankSlide('新增投影片標題', '點擊編輯內文', {
-      ...SLIDE_THEMES[0],
-      bg: cur ? cur.background : '#FFFFFF',
+      ...matchedTheme,
+      bg,
     });
     const pos = Math.max(0, Math.min(this.state.slides.length, afterIndex + 1));
     this.state.slides.splice(pos, 0, s);
@@ -259,8 +273,11 @@ export class QSlidesCore {
     const slide = this.getActiveSlide();
     if (!slide) return false;
     const el = slide.elements.find((e) => e.id === id);
-    if (!el) return false;
+    if (!el || el.readonly) return false;
     if (recordUndo) this._pushUndo();
+    if (patch && patch.text !== undefined && patch.text !== el.text && el.paragraphs) {
+      delete el.paragraphs;
+    }
     Object.assign(el, patch);
     this.state.dirty = true;
     this._emit('slides:mutated');
@@ -293,6 +310,7 @@ export class QSlidesCore {
     if (!slide) return false;
     slide.notes = String(notes || '');
     this.state.dirty = true;
+    this._emit('notes:change');
     return true;
   }
 
@@ -343,9 +361,11 @@ export class QSlidesCore {
   }
 
   onCommand(cmdId, payload = null, requirement = 'live') {
-    const entry = { cmdId, payload, requirement, at: Date.now() };
+    const known = KNOWN_COMMANDS.has(cmdId);
+    const effectiveReq = known ? requirement : 'pending:shell';
+    const entry = { cmdId, payload, requirement: effectiveReq, at: Date.now() };
     this.state.commandLog.push(entry);
     if (this.state.commandLog.length > 200) this.state.commandLog.shift();
-    return { handled: requirement === 'live', requirement };
+    return { handled: known && effectiveReq === 'live', requirement: effectiveReq };
   }
 }

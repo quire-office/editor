@@ -130,6 +130,8 @@ function setEmptyMessage(text) {
 }
 
 function createDocIcon(name = '') {
+  // M3：與 targetPage() 同源——先經 normalizeFileName 剝除行動端零寬／BOM 尾碼，
+  // 再依 SLIDE_EXT_RE（橘紅）／SHEET_EXT_RE（綠）／其餘文件（藍）三色分流。
   const norm = normalizeFileName(name || '');
   const isSlide = SLIDE_EXT_RE.test(norm);
   const isSheet = SHEET_EXT_RE.test(norm);

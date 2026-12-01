@@ -28,12 +28,15 @@ if (!BASE.startsWith('https://')) {
 }
 
 const RUNTIME_FILES = [
-  'index.html', 'word.html',
-  'css/style.css',
+  'index.html', 'word.html', 'sheet.html', 'slides.html',
+  'css/m365-shell.css', 'css/style.css', 'css/sheet.css', 'css/slides.css',
   // all-fixes：起始頁 inline script 已抽成 js/home.js（產線漏傳它＝起始頁全死），
   // 漂移檢查不列它就會在缺檔時假報 SYNCED。
   'js/home.js',
-  'js/qword-ui.js', 'js/qword-core.js', 'js/doc-formats.js', 'js/engine-adapter.js', 'js/recent-store.js',
+  'js/qword-ui.js', 'js/qword-core.js', 'js/doc-formats.js',
+  'js/qsheet-formula.js', 'js/qsheet-xlsx.js', 'js/qsheet-core.js', 'js/qsheet-ui.js',
+  'js/qslides-core.js', 'js/qslides-pptx.js', 'js/qslides-ui.js',
+  'js/engine-adapter.js', 'js/recent-store.js',
   'vendor/renderer.js',
 ];
 // vendor/pkg/* 不在 git（fetch:wasm 依 engine.assets.json 拉入，產物嚴禁進倉），
