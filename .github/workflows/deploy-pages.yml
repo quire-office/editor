@@ -63,7 +63,7 @@ jobs:
           printf 'editor.quireoffice.dev\n' > dist/CNAME
           # 部署面完整性：缺任一執行時檔即紅燈，絕不部署半成品
           for f in index.html word.html sheet.html css/m365-shell.css css/style.css css/sheet.css icons/quire-mark.svg js/home.js \
-                   js/qword-ui.js js/qword-core.js js/qsheet-formula.js js/qsheet-xlsx.js \
+                   js/qword-ui.js js/qword-core.js js/doc-formats.js js/qsheet-formula.js js/qsheet-xlsx.js \
                    js/qsheet-core.js js/qsheet-ui.js js/engine-adapter.js js/recent-store.js \
                    icons/LICENSE.txt vendor/renderer.js \
                    vendor/pkg/quire_web.js vendor/pkg/quire_web_bg.wasm CNAME; do

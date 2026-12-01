@@ -16,7 +16,7 @@ import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef } = formulaMod;
-const { exportCsvText, exportXlsxBytes, importCsvText, importXlsxBytes } = xlsxMod;
+const { exportCsvText, exportHtmlTableText, exportJsonText, exportOdsBytes, exportTsvText, exportXlsxBytes, importCsvText, importSheetFileBytes, importXlsxBytes } = xlsxMod;
 const { recordOpen, takePending } = recentStore;
 
 // cache-skew 降級守門：混合快取殘留時上面解構到的可能是舊版模組（符號 undefined），
@@ -471,20 +471,76 @@ function openFindBar() {
 }
 
 async function openFileBytes(bytes, name) {
-  const lower = name.toLowerCase();
   try {
-    let wb;
-    if (lower.endsWith('.csv')) {
-      wb = importCsvText(new TextDecoder('utf-8').decode(bytes), name.replace(/\.csv$/i, '') || '工作表1');
-    } else {
-      wb = await importXlsxBytes(bytes);
-    }
+    const wb = typeof importSheetFileBytes === 'function'
+      ? await importSheetFileBytes(bytes, name)
+      : (name.toLowerCase().endsWith('.csv')
+          ? importCsvText(new TextDecoder('utf-8').decode(bytes), name.replace(/\.csv$/i, '') || '工作表1')
+          : await importXlsxBytes(bytes));
     core.loadWorkbook({ fileName: name, sheets: wb.sheets });
     showToast(`已開啟 ${name}`);
     try { await recordOpen(name, bytes); } catch {}
   } catch (err) {
     showToast(`開檔失敗：${err.message || err}`);
   }
+}
+
+function openSheetSaveAsDialog() {
+  const existing = document.getElementById('qs-saveas-dialog');
+  if (existing) existing.remove();
+
+  const curBase = (core.state.fileName || '未命名試算表').replace(/\.[^.]+$/, '');
+  const overlay = document.createElement('div');
+  overlay.id = 'qs-saveas-dialog';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.34);z-index:2500;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+  const card = document.createElement('div');
+  card.style.cssText = 'background:#fff;border-radius:10px;padding:20px 22px;width:100%;max-width:400px;box-shadow:0 12px 36px rgba(0,0,0,0.22);color:#242424;font-family:inherit;';
+  card.innerHTML = [
+    '<div style="font-size:16px;font-weight:600;margin-bottom:14px;">試算表另存新檔</div>',
+    '<label style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">檔案名稱</label>',
+    `<input id="qs-saveas-name" type="text" value="${curBase.replace(/"/g, '&quot;')}" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">`,
+    '<label style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
+    '<select id="qs-saveas-fmt" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:16px;background:#fff;">',
+    '  <option value="xlsx">Excel 活頁簿 (.xlsx) — 完整多工作表與公式</option>',
+    '  <option value="ods">OpenDocument 試算表 (.ods) — LibreOffice／Calc 相容</option>',
+    '  <option value="csv">CSV 逗號分隔 (.csv) — 目前工作表</option>',
+    '  <option value="tsv">TSV Tab 分隔 (.tsv) — 目前工作表</option>',
+    '  <option value="json">JSON 資料 (.json) — 全部工作表</option>',
+    '  <option value="html">HTML 表格 (.html) — 獨立網頁</option>',
+    '</select>',
+    '<div style="display:flex;justify-content:flex-end;gap:8px;">',
+    '  <button type="button" id="qs-saveas-cancel" style="padding:7px 14px;border-radius:6px;border:1px solid #c8c6c4;background:#fff;color:#242424;cursor:pointer;font-size:13px;">取消</button>',
+    '  <button type="button" id="qs-saveas-ok" style="padding:7px 16px;border-radius:6px;border:none;background:#107c41;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">下載存檔</button>',
+    '</div>',
+  ].join('');
+
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  card.querySelector('#qs-saveas-cancel').addEventListener('click', () => overlay.remove());
+  card.querySelector('#qs-saveas-ok').addEventListener('click', () => {
+    const base = (card.querySelector('#qs-saveas-name').value || '未命名試算表').trim().replace(/\.[^.]+$/, '') || '未命名試算表';
+    const fmt = card.querySelector('#qs-saveas-fmt').value;
+    overlay.remove();
+    const enc = new TextEncoder();
+    if (fmt === 'xlsx') {
+      downloadBlob(exportXlsxBytes(core), `${base}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      core.state.dirty = false; renderChrome();
+    } else if (fmt === 'ods') {
+      downloadBlob(exportOdsBytes(core), `${base}.ods`, 'application/vnd.oasis.opendocument.spreadsheet');
+    } else if (fmt === 'csv') {
+      downloadBlob(enc.encode(exportCsvText(core)), `${base}.csv`, 'text/csv;charset=utf-8');
+    } else if (fmt === 'tsv') {
+      downloadBlob(enc.encode(exportTsvText(core)), `${base}.tsv`, 'text/tab-separated-values;charset=utf-8');
+    } else if (fmt === 'json') {
+      downloadBlob(enc.encode(exportJsonText(core)), `${base}.json`, 'application/json;charset=utf-8');
+    } else if (fmt === 'html') {
+      downloadBlob(enc.encode(exportHtmlTableText(core)), `${base}.html`, 'text/html;charset=utf-8');
+    }
+    showToast(`已另存為 ${base}.${fmt}`);
+  });
+  document.body.appendChild(overlay);
+  card.querySelector('#qs-saveas-name').focus();
 }
 
 function downloadBlob(bytes, fileName, mime) {
@@ -517,6 +573,10 @@ function handleCommand(cmdId, payload, requirement = 'live') {
     renderChrome();
     showToast(`已匯出 ${outName}`);
     return core.onCommand(cmdId, outName, requirement);
+  }
+  if (cmdId === 'file.saveAs') {
+    openSheetSaveAsDialog();
+    return core.onCommand(cmdId, payload, requirement);
   }
   if (cmdId === 'file.saveCsv') {
     const csv = exportCsvText(core);

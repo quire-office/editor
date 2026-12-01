@@ -58,6 +58,7 @@
       <button class="qs-qat-btn" id="btn-open" data-cmd="file.open" data-requirement="live" aria-label="開啟試算表檔案">開啟</button>
       <button class="qs-qat-btn primary" id="btn-save-xlsx" data-cmd="file.saveXlsx" data-requirement="live" aria-label="匯出 XLSX 檔案">存為 .xlsx</button>
       <button class="qs-qat-btn" id="btn-save-csv" data-cmd="file.saveCsv" data-requirement="live" aria-label="匯出 CSV 檔案">匯出 .csv</button>
+      <button class="qs-qat-btn" id="btn-save-as" data-cmd="file.saveAs" data-requirement="live" aria-label="另存新檔（可選多種格式）">另存新檔</button>
       <button class="qs-qat-btn" id="btn-undo" data-cmd="edit.undo" data-requirement="live" aria-label="復原">復原</button>
       <button class="qs-qat-btn" id="btn-redo" data-cmd="edit.redo" data-requirement="live" aria-label="重做">重做</button>
       <input class="qs-filename" id="qs-filename" type="text" value="未命名試算表.xlsx" aria-label="檔案名稱" />
@@ -261,7 +262,7 @@
   </div>
 </div>
 
-<input type="file" id="qs-file-pick" accept=".xlsx,.csv" hidden />
+<input type="file" id="qs-file-pick" accept=".xlsx,.ods,.csv,.tsv,.json,.xls,.html,.htm" hidden />
 <div class="qs-toast" id="qs-toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="./js/qsheet-ui.js"></script>

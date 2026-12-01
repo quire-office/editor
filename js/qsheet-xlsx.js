@@ -590,3 +590,375 @@ export function exportCsvText(core, sheetIdx = core.activeSheetIndex) {
   }
   return '\ufeff' + lines.join('\r\n');
 }
+
+// ---------------------------------------------------------------- TSV / JSON / HTML / ODS / XLS 多格式讀寫
+
+export const SHEET_IMPORT_EXT_RE = /\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i;
+
+export function importTsvText(text, sheetName = '工作表1') {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const cells = new Map();
+  const lines = clean.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  for (let r = 0; r < lines.length; r++) {
+    if (r === lines.length - 1 && lines[r] === '') continue;
+    const cols = lines[r].split('\t');
+    for (let c = 0; c < cols.length; c++) {
+      const val = cols[c];
+      if (val !== '') cells.set(cellKey(r + 1, c + 1), { raw: val, style: {} });
+    }
+  }
+  return { sheets: [{ name: sheetName, cells, colWidths: new Map(), rowHeights: new Map(), merges: [] }] };
+}
+
+export function exportTsvText(core, sheetIdx = core.activeSheetIndex) {
+  const sheet = core.sheets[sheetIdx];
+  if (!sheet) return '';
+  let maxR = 0, maxC = 0;
+  for (const key of sheet.cells.keys()) {
+    const [r, c] = key.split(',').map(Number);
+    if (r > maxR) maxR = r;
+    if (c > maxC) maxC = c;
+  }
+  const lines = [];
+  for (let r = 1; r <= maxR; r++) {
+    const rowVals = [];
+    for (let c = 1; c <= maxC; c++) {
+      const v = valToDisplay(core.getEvaluatedValue(sheetIdx, r, c)).replace(/[\t\r\n]/g, ' ');
+      rowVals.push(v);
+    }
+    lines.push(rowVals.join('\t'));
+  }
+  return lines.join('\r\n');
+}
+
+function arrayToSheetCells(arr) {
+  const cells = new Map();
+  if (!Array.isArray(arr) || arr.length === 0) return cells;
+  if (Array.isArray(arr[0])) {
+    for (let r = 0; r < arr.length; r++) {
+      const row = Array.isArray(arr[r]) ? arr[r] : [arr[r]];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c] !== null && row[c] !== undefined && row[c] !== '') {
+          cells.set(cellKey(r + 1, c + 1), { raw: String(row[c]), style: {} });
+        }
+      }
+    }
+  } else if (typeof arr[0] === 'object' && arr[0] !== null) {
+    const keys = [];
+    for (const obj of arr) {
+      if (obj && typeof obj === 'object') {
+        for (const k of Object.keys(obj)) {
+          if (!keys.includes(k)) keys.push(k);
+        }
+      }
+    }
+    for (let c = 0; c < keys.length; c++) {
+      cells.set(cellKey(1, c + 1), { raw: keys[c], style: { bold: true } });
+    }
+    for (let r = 0; r < arr.length; r++) {
+      const obj = arr[r] || {};
+      for (let c = 0; c < keys.length; c++) {
+        const v = obj[keys[c]];
+        if (v !== null && v !== undefined && v !== '') {
+          cells.set(cellKey(r + 2, c + 1), { raw: typeof v === 'object' ? JSON.stringify(v) : String(v), style: {} });
+        }
+      }
+    }
+  } else {
+    for (let r = 0; r < arr.length; r++) {
+      if (arr[r] !== null && arr[r] !== undefined) {
+        cells.set(cellKey(r + 1, 1), { raw: String(arr[r]), style: {} });
+      }
+    }
+  }
+  return cells;
+}
+
+export function importJsonText(text, sheetName = '工作表1') {
+  const parsed = JSON.parse(text);
+  const sheets = [];
+  if (Array.isArray(parsed)) {
+    sheets.push({ name: sheetName, cells: arrayToSheetCells(parsed), colWidths: new Map(), rowHeights: new Map(), merges: [] });
+  } else if (parsed && typeof parsed === 'object') {
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) {
+        sheets.push({ name: String(k).slice(0, 31), cells: arrayToSheetCells(v), colWidths: new Map(), rowHeights: new Map(), merges: [] });
+      }
+    }
+    if (sheets.length === 0) {
+      const rows = Object.entries(parsed).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v]);
+      sheets.push({ name: sheetName, cells: arrayToSheetCells([['鍵', '值'], ...rows]), colWidths: new Map(), rowHeights: new Map(), merges: [] });
+    }
+  } else {
+    throw new Error('JSON 根節點必須為陣列或物件。');
+  }
+  return { sheets };
+}
+
+export function exportJsonText(core) {
+  const out = {};
+  for (let s = 0; s < core.sheets.length; s++) {
+    const sheet = core.sheets[s];
+    let maxR = 0, maxC = 0;
+    for (const key of sheet.cells.keys()) {
+      const [r, c] = key.split(',').map(Number);
+      if (r > maxR) maxR = r;
+      if (c > maxC) maxC = c;
+    }
+    const rows = [];
+    for (let r = 1; r <= maxR; r++) {
+      const row = [];
+      for (let c = 1; c <= maxC; c++) {
+        const v = core.getEvaluatedValue(s, r, c);
+        if (v && v.type === 'number') row.push(v.value);
+        else if (v && v.type === 'boolean') row.push(v.value);
+        else row.push(valToDisplay(v));
+      }
+      rows.push(row);
+    }
+    out[sheet.name] = rows;
+  }
+  return JSON.stringify(out, null, 2) + '\n';
+}
+
+function unescXmlText(s) {
+  return String(s || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#([0-9]+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)));
+}
+
+function escXmlAttr(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function importHtmlTableText(text, sheetName = '工作表1') {
+  const cells = new Map();
+  // 同時支援 HTML <table> 與 Excel 2003 XML SpreadsheetML (<Row><Cell><Data>)
+  const isXmlSs = /<Workbook\b[^>]*schemas-microsoft-com:office:spreadsheet/i.test(text);
+  if (isXmlSs) {
+    const sheets = [];
+    const wsRe = /<Worksheet\b[^>]*ss:Name="([^"]+)"[^>]*>([\s\S]*?)<\/Worksheet>/gi;
+    let wm;
+    while ((wm = wsRe.exec(text)) !== null) {
+      const scells = new Map();
+      const rowRe = /<Row\b[^>]*>([\s\S]*?)<\/Row>/gi;
+      let rm, r = 0;
+      while ((rm = rowRe.exec(wm[2])) !== null) {
+        r++;
+        let c = 0;
+        const cellRe = /<Cell\b([^>]*)>([\s\S]*?)<\/Cell>/gi;
+        let cm;
+        while ((cm = cellRe.exec(rm[1])) !== null) {
+          const idxM = cm[1].match(/ss:Index="(\d+)"/i);
+          c = idxM ? Number(idxM[1]) : c + 1;
+          const fM = cm[1].match(/ss:Formula="([^"]+)"/i);
+          const dM = cm[2].match(/<Data\b[^>]*>([\s\S]*?)<\/Data>/i);
+          const raw = fM ? unescXmlText(fM[1]) : (dM ? unescXmlText(dM[1]) : '');
+          if (raw !== '') scells.set(cellKey(r, c), { raw, style: {} });
+        }
+      }
+      sheets.push({ name: unescXmlText(wm[1]), cells: scells, colWidths: new Map(), rowHeights: new Map(), merges: [] });
+    }
+    if (sheets.length) return { sheets };
+  }
+
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rm, r = 0;
+  while ((rm = rowRe.exec(text)) !== null) {
+    r++;
+    let c = 0;
+    const cellRe = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    let cm;
+    while ((cm = cellRe.exec(rm[1])) !== null) {
+      c++;
+      const val = unescXmlText(cm[2].replace(/<[^>]+>/g, '')).trim();
+      if (val !== '') {
+        cells.set(cellKey(r, c), { raw: val, style: cm[1].toLowerCase() === 'th' ? { bold: true } : {} });
+      }
+    }
+  }
+  return { sheets: [{ name: sheetName, cells, colWidths: new Map(), rowHeights: new Map(), merges: [] }] };
+}
+
+export function exportHtmlTableText(core, sheetIdx = core.activeSheetIndex) {
+  const sheet = core.sheets[sheetIdx];
+  if (!sheet) return '';
+  let maxR = 0, maxC = 0;
+  for (const key of sheet.cells.keys()) {
+    const [r, c] = key.split(',').map(Number);
+    if (r > maxR) maxR = r;
+    if (c > maxC) maxC = c;
+  }
+  const rowsHtml = [];
+  for (let r = 1; r <= maxR; r++) {
+    const tds = [];
+    for (let c = 1; c <= maxC; c++) {
+      const v = escXmlAttr(valToDisplay(core.getEvaluatedValue(sheetIdx, r, c)));
+      tds.push(r === 1 ? `<th>${v}</th>` : `<td>${v}</td>`);
+    }
+    rowsHtml.push(`<tr>${tds.join('')}</tr>`);
+  }
+  return (
+    '<!DOCTYPE html>\n<html lang="zh-Hant">\n<head>\n<meta charset="UTF-8">\n' +
+    `<title>${escXmlAttr(sheet.name)}</title>\n` +
+    '<style>body{font:14px/1.5 "Noto Sans TC",system-ui,sans-serif;padding:24px;}table{border-collapse:collapse;}th,td{border:1px solid #d1d1d1;padding:6px 10px;text-align:left;}th{background:#f3f2f1;font-weight:600;}</style>\n' +
+    `</head>\n<body>\n<table>\n${rowsHtml.join('\n')}\n</table>\n</body>\n</html>\n`
+  );
+}
+
+export async function importOdsBytes(bytes) {
+  const entries = await readZipEntries(bytes);
+  const contentBuf = entries.get('content.xml');
+  if (!contentBuf) throw new Error('非有效的 ODS 試算表檔案（缺少 content.xml）。');
+  const xml = new TextDecoder('utf-8').decode(contentBuf);
+  const sheets = [];
+
+  const tableRe = /<table:table\b([^>]*)>([\s\S]*?)<\/table:table>/g;
+  let tm;
+  while ((tm = tableRe.exec(xml)) !== null) {
+    const nameM = tm[1].match(/table:name="([^"]+)"/);
+    const name = nameM ? unescXmlText(nameM[1]) : `工作表${sheets.length + 1}`;
+    const cells = new Map();
+    let r = 0;
+
+    const rowRe = /<table:table-row\b([^>]*)>([\s\S]*?)<\/table:table-row>/g;
+    let rm;
+    while ((rm = rowRe.exec(tm[2])) !== null) {
+      const rRepM = rm[1].match(/table:number-rows-repeated="(\d+)"/);
+      const rRep = rRepM ? Math.min(Number(rRepM[1]), 200) : 1;
+      const cellRe = /<table:(?:table-cell|covered-table-cell)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:(?:table-cell|covered-table-cell)>)/g;
+      const rowParsed = [];
+      let cm;
+      while ((cm = cellRe.exec(rm[2])) !== null) {
+        const attrs = cm[1] || '';
+        const body = cm[2] || '';
+        const cRepM = attrs.match(/table:number-columns-repeated="(\d+)"/);
+        const cRep = cRepM ? Math.min(Number(cRepM[1]), 200) : 1;
+        const formulaM = attrs.match(/table:formula="([^"]+)"/);
+        const valM = attrs.match(/office:value="([^"]+)"/);
+        const valTypeM = attrs.match(/office:value-type="([^"]+)"/);
+        let raw = '';
+        if (formulaM) {
+          let f = unescXmlText(formulaM[1]).replace(/^of:/i, '');
+          if (!f.startsWith('=')) f = '=' + f;
+          // 簡化 ODS 儲存格參照 [.A1:.B2] → A1:B2
+          f = f.replace(/\[\.?([A-Z]+[0-9]+)(?::\.?([A-Z]+[0-9]+))?\]/g, (_, a, b) => (b ? `${a}:${b}` : a));
+          raw = f;
+        } else if (valM && (valTypeM?.[1] === 'float' || valTypeM?.[1] === 'currency' || valTypeM?.[1] === 'percentage')) {
+          raw = valM[1];
+        } else if (body) {
+          const ps = [...body.matchAll(/<text:p\b[^>]*>([\s\S]*?)<\/text:p>/g)].map((m) => unescXmlText(m[1].replace(/<[^>]+>/g, '')));
+          raw = ps.join('\n');
+        }
+        rowParsed.push({ raw, cRep });
+      }
+      const hasAny = rowParsed.some((x) => x.raw !== '');
+      const repeatCount = hasAny ? rRep : Math.min(rRep, 1);
+      for (let rr = 0; rr < repeatCount; rr++) {
+        r++;
+        let c = 0;
+        for (const item of rowParsed) {
+          if (item.raw !== '') {
+            for (let cc = 0; cc < item.cRep; cc++) {
+              c++;
+              cells.set(cellKey(r, c), { raw: item.raw, style: {} });
+            }
+          } else {
+            c += item.cRep;
+          }
+        }
+      }
+    }
+    sheets.push({ name, cells, colWidths: new Map(), rowHeights: new Map(), merges: [] });
+  }
+  if (sheets.length === 0) {
+    sheets.push({ name: '工作表1', cells: new Map(), colWidths: new Map(), rowHeights: new Map(), merges: [] });
+  }
+  return { sheets };
+}
+
+export function exportOdsBytes(core) {
+  const mime = 'application/vnd.oasis.opendocument.spreadsheet';
+  const manifestXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
+    `<manifest:file-entry manifest:full-path="/" manifest:media-type="${mime}"/>` +
+    '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>' +
+    '</manifest:manifest>';
+
+  const tablesXml = core.sheets.map((sheet, sIdx) => {
+    let maxR = 0, maxC = 0;
+    for (const key of sheet.cells.keys()) {
+      const [r, c] = key.split(',').map(Number);
+      if (r > maxR) maxR = r;
+      if (c > maxC) maxC = c;
+    }
+    const rowsXml = [];
+    for (let r = 1; r <= Math.max(1, maxR); r++) {
+      const cellsXml = [];
+      for (let c = 1; c <= Math.max(1, maxC); c++) {
+        const raw = sheet.cells.get(cellKey(r, c))?.raw ?? '';
+        const ev = core.getEvaluatedValue(sIdx, r, c);
+        if (raw === '') {
+          cellsXml.push('<table:table-cell/>');
+        } else if (raw.startsWith('=')) {
+          const disp = valToDisplay(ev);
+          const numAttr = ev && ev.type === 'number'
+            ? ` office:value-type="float" office:value="${ev.value}"`
+            : ' office:value-type="string"';
+          cellsXml.push(`<table:table-cell table:formula="of:${escXmlAttr(raw)}"${numAttr}><text:p>${escXmlAttr(disp)}</text:p></table:table-cell>`);
+        } else if (ev && ev.type === 'number') {
+          cellsXml.push(`<table:table-cell office:value-type="float" office:value="${ev.value}"><text:p>${escXmlAttr(String(ev.value))}</text:p></table:table-cell>`);
+        } else {
+          cellsXml.push(`<table:table-cell office:value-type="string"><text:p>${escXmlAttr(raw)}</text:p></table:table-cell>`);
+        }
+      }
+      rowsXml.push(`<table:table-row>${cellsXml.join('')}</table:table-row>`);
+    }
+    return `<table:table table:name="${escXmlAttr(sheet.name)}">${rowsXml.join('')}</table:table>`;
+  }).join('');
+
+  const contentXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+    'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">' +
+    `<office:body><office:spreadsheet>${tablesXml}</office:spreadsheet></office:body>` +
+    '</office:document-content>';
+
+  return writeZipStore([
+    ['mimetype', mime],
+    ['META-INF/manifest.xml', manifestXml],
+    ['content.xml', contentXml],
+  ]);
+}
+
+export async function importSheetFileBytes(bytes, fileName = 'workbook.xlsx') {
+  const ext = String(fileName || '').split('.').pop().toLowerCase();
+  const baseName = String(fileName || '工作表1').replace(/\.[^.]+$/, '') || '工作表1';
+  if (ext === 'xlsx') return importXlsxBytes(bytes);
+  if (ext === 'ods') return importOdsBytes(bytes);
+  if (ext === 'csv') return importCsvText(new TextDecoder('utf-8').decode(bytes), baseName);
+  if (ext === 'tsv') return importTsvText(new TextDecoder('utf-8').decode(bytes), baseName);
+  if (ext === 'json') return importJsonText(new TextDecoder('utf-8').decode(bytes), baseName);
+  if (ext === 'html' || ext === 'htm') return importHtmlTableText(new TextDecoder('utf-8').decode(bytes), baseName);
+  if (ext === 'xls') {
+    // 實務上大量銀行／ERP 匯出之 .xls 為 HTML Table 或 Excel 2003 XML SpreadsheetML
+    const isOle2 = bytes.length >= 8 && bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0;
+    if (isOle2) {
+      throw new Error('此 .xls 為舊版二進位 BIFF8 格式，目前僅支援 HTML/XML 型 .xls，請先另存為 .xlsx、.ods 或 .csv。');
+    }
+    return importHtmlTableText(new TextDecoder('utf-8').decode(bytes), baseName);
+  }
+  throw new Error(`不支援的試算表格式：.${ext}`);
+}

@@ -533,6 +533,14 @@ export class QWordCore {
       handled = true;
       req = 'live';
       this._notify('file:open-sample', payload);
+    } else if (cmdId === 'file:new-blank') {
+      handled = true;
+      req = 'live';
+      this._notify('file:new-blank', payload);
+    } else if (cmdId === 'file:save-as') {
+      handled = true;
+      req = 'live';
+      this._notify('file:save-as', payload);
     } else if (cmdId === 'edit:undo') {
       handled = true;
       req = 'live';

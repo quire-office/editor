@@ -319,11 +319,14 @@
       <button type="button" class="qword-qat-btn" data-command="file:new-blank" data-requirement="live" aria-label="新建空白文件" title="新建空白文件">
         <svg class="qword-icon" style="width:15px;height:15px;"><use href="#icon-blank-page"></use></svg>
       </button>
-      <button type="button" class="qword-qat-btn" data-command="file:open" data-requirement="live" aria-label="開啟 (Ctrl+O)" title="開啟 DOCX 文件">
+      <button type="button" class="qword-qat-btn" data-command="file:open" data-requirement="live" aria-label="開啟 (Ctrl+O)" title="開啟文件（.docx / .doc / .odt / .rtf / .txt / .md / .html）">
         <svg class="qword-icon" style="width:16px;height:16px;"><use href="#icon-folder-open"></use></svg>
       </button>
       <button type="button" class="qword-qat-btn" data-command="file:save" data-requirement="live" aria-label="儲存 (Ctrl+S)" title="儲存 (Ctrl+S)">
         <svg class="qword-icon" style="width:16px;height:16px;"><use href="#icon-save"></use></svg>
+      </button>
+      <button type="button" class="qword-qat-btn" data-command="file:save-as" data-requirement="live" aria-label="另存新檔 (Ctrl+Shift+S)" title="另存新檔（支援 .docx / .rtf / .txt / .md / .html / PDF）" style="width:auto;padding:0 8px;font-size:12px;gap:4px;">
+        <span>另存新檔</span>
       </button>
       <button type="button" class="qword-qat-btn" data-command="edit:undo" data-requirement="live" aria-label="復原 (Ctrl+Z)" title="復原 (Ctrl+Z)">
         <svg class="qword-icon" style="width:16px;height:16px;"><use href="#icon-undo"></use></svg>
@@ -353,7 +356,7 @@
   </header>
 
   <!-- 隱藏原生檔案選擇器 (支援開檔管線) -->
-  <input type="file" id="qword-file-input" accept=".docx,.odt" style="display:none;" />
+  <input type="file" id="qword-file-input" accept=".docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm" style="display:none;" />
 
   <!-- 2. Ribbon 區域 -->
   <nav class="qword-ribbon" role="region" aria-label="功能區">

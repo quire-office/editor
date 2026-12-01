@@ -47,8 +47,8 @@ function bootGuard() {
 
 const MAX_FILE_BYTES = MAX_STORE_FILE_BYTES || 50 * 1024 * 1024;
 // S1：起點頁依副檔名路由——試算表走 sheet.html，其餘文件走 word.html。
-const ALLOWED_EXT_RE = /\.(docx|odt|xlsx|csv)$/i;
-const SHEET_EXT_RE = /\.(xlsx|csv)$/i;
+const ALLOWED_EXT_RE = /\.(docx|doc|odt|rtf|txt|md|markdown|html|htm|xlsx|ods|csv|tsv|json|xls)$/i;
+const SHEET_EXT_RE = /\.(xlsx|ods|csv|tsv|json|xls)$/i;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const rows = document.getElementById('rows');
