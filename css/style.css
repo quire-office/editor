@@ -475,22 +475,23 @@ body, html {
   color: var(--qw-text-secondary);
 }
 
-/* 3. 標尺 (Ruler) */
+/* 3. 標尺 (Ruler) — 對齊現代 M365 Word 沙漏滑桿與紙張邊界 */
 .qword-ruler-container {
-  height: 22px;
-  min-height: 22px;
-  background: #fdfdfd;
+  height: 24px;
+  min-height: 24px;
+  background: #f5f5f5;
   border-bottom: 1px solid var(--qw-border-default);
   display: flex;
   align-items: stretch;
   position: relative;
   z-index: 10;
+  user-select: none;
 }
 
 .qword-ruler-corner {
   width: 24px;
   min-width: 24px;
-  background: #edebe9;
+  background: #f0f0f0;
   border-right: 1px solid var(--qw-border-default);
   display: flex;
   align-items: center;
@@ -500,19 +501,20 @@ body, html {
 .qword-ruler-track {
   flex: 1;
   position: relative;
-  background: #e1dfdd; /* 頁面邊界灰色 */
+  background: #e5e5e5; /* 頁面左右留白灰區 */
   display: flex;
   align-items: center;
-  overflow: hidden;
+  overflow: visible;
 }
 
-/* 白底主編輯區 */
+/* 白底主編輯區（對齊紙張文字區，overflow:visible 確保 0 與右界滑桿不被裁切） */
 .qword-ruler-body {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 2px;
+  bottom: 2px;
   background: #ffffff;
-  box-shadow: inset 0 0 0 1px #d2d0ce;
+  border: 1px solid #d0d0d0;
+  overflow: visible;
 }
 
 .qword-ruler-ticks {
@@ -545,33 +547,40 @@ body, html {
   user-select: none;
 }
 
-/* 滑桿標記 (首行縮排/左縮排/右縮排) */
+/* 滑桿標記 (首行縮排/懸掛縮排/左縮排/右縮排 — 精準置中不重疊) */
 .qword-ruler-marker {
   position: absolute;
   width: 12px;
-  height: 14px;
+  transform: translateX(-50%);
   cursor: ew-resize;
-  z-index: 5;
+  z-index: 6;
   touch-action: none;
   display: flex;
   align-items: center;
   justify-content: center;
 }
+.qword-ruler-marker:hover svg {
+  fill: #185abd !important;
+}
 
 .qword-ruler-marker-first {
-  top: 0px;
+  top: -2px;
+  height: 9px;
 }
 
 .qword-ruler-marker-hanging {
-  bottom: 6px;
+  top: 8px;
+  height: 8px;
 }
 
 .qword-ruler-marker-left {
-  bottom: 0px;
+  top: 16px;
+  height: 6px;
 }
 
 .qword-ruler-marker-right {
-  bottom: 0px;
+  top: 9px;
+  height: 10px;
 }
 
 /* 4. 文件編輯區 */
@@ -1400,4 +1409,83 @@ body, html {
   .qword-status-right [data-command="view:zoom:fit"] {
     display: none !important;
   }
+}
+
+/* === M365 Fluent 色彩圖示強調與現代 Word 尺標沙漏滑桿 === */
+.qword-group {
+  padding: 2px 5px 3px;
+}
+.qword-group-body {
+  gap: 3px;
+}
+.qword-style-item {
+  width: 56px;
+}
+
+.qword-ruler-marker svg polygon,
+.qword-ruler-marker svg rect {
+  fill: #ffffff !important;
+  stroke: #605e5c;
+  stroke-width: 1.1;
+  vector-effect: non-scaling-stroke;
+}
+.qword-ruler-marker:hover svg polygon,
+.qword-ruler-marker:hover svg rect {
+  fill: #185abd !important;
+  stroke: #104599;
+}
+
+/* 剪貼簿／字型／段落／編輯／插入／版面配置 M365 Fluent 圖示配色 */
+[data-command="clipboard:paste"] svg,
+[data-command="clipboard:format-painter"] svg,
+[data-command="insert:header"] svg,
+[data-command="insert:footer"] svg,
+[data-command="insert:page-number"] svg {
+  color: #c27d14;
+}
+[data-command="clipboard:cut"] svg {
+  color: #5b6978;
+}
+[data-command="clipboard:copy"] svg,
+[data-command="editing:find"] svg,
+[data-command="editing:replace"] svg,
+[data-command="editing:select"] svg,
+[data-command="paragraph:bullets"] svg,
+[data-command="paragraph:numbering"] svg,
+[data-command="paragraph:multilevel"] svg,
+[data-command="paragraph:decrease-indent"] svg,
+[data-command="paragraph:increase-indent"] svg,
+[data-command="paragraph:line-spacing"] svg,
+[data-command="cell:v-align-top"] svg,
+[data-command="cell:v-align-center"] svg,
+[data-command="cell:v-align-bottom"] svg,
+[data-command="insert:table"] svg,
+[data-command="insert:pictures"] svg,
+[data-command="insert:shapes"] svg,
+[data-command="insert:icons"] svg,
+[data-command="insert:chart"] svg,
+[data-command="insert:hyperlink"] svg,
+[data-command="insert:equation"] svg,
+[data-command="insert:symbol"] svg,
+[data-command="design:layout-margins"] svg,
+[data-command="design:layout-direction"] svg,
+[data-command="design:layout-size"] svg,
+[data-command="design:layout-columns"] svg,
+[data-command="file:save"] svg,
+[data-command="file:open"] svg,
+[data-command="file:new-blank"] svg {
+  color: #185abd;
+}
+[data-command="font:clear-formatting"] svg {
+  color: #c43e5c;
+}
+[data-command="format:highlight"] svg {
+  color: #c8960c;
+}
+[data-command="insert:comment"] svg,
+[data-command="review:new-comment"] svg {
+  color: #107c41;
+}
+.qword-btn.is-pending svg {
+  opacity: 0.55;
 }

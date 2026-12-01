@@ -386,7 +386,7 @@ function openSaveAsDialog({ forceLossyConfirm = false } = {}) {
   fmtSel.id = 'qp-saveas-fmt';
   fmtSel.style.cssText = 'width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:10px;background:#fff;';
   const opts = [
-    ['pptx', 'PowerPoint 簡報 (.pptx) — 文字、基本圖形、圖片、表格唯讀投影、超連結與備忘稿'],
+    ['pptx', 'Slides 簡報 (.pptx) — 文字、基本圖形、圖片、表格唯讀投影、超連結與備忘稿'],
     ['html', '獨立網頁簡報 (.html) — 離線可放映'],
     ['md', 'Markdown 大綱 (.md) — 僅文字與講者備忘稿'],
     ['pdf', 'PDF 列印輸出 (.pdf) — 透過瀏覽器列印另存 PDF'],
