@@ -382,6 +382,10 @@ cellEditor.addEventListener('blur', () => {
 // ---------------------------------------------------------------- Grid Pointer & Col Resize
 
 gridTable.addEventListener('mousedown', (e) => {
+  // HIGH（PM 親驗實錄）：瀏覽器在 contextmenu 之前必定先派發 mousedown(button=2)，
+  // 原本這裡不區分按鈕 → 選好 A1:C3 後右鍵，選區先被壓成單格，
+  // 「多格選區右鍵」永遠只作用在右鍵點到的那一格。右鍵交給 contextmenu 處理。
+  if (e.button !== 0) return;
   const td = e.target.closest('td.qs-cell');
   if (!td) return;
   commitEdit();
@@ -839,7 +843,14 @@ autoFillBtnEl.title = '自動填滿選項';
 autoFillBtnEl.innerHTML = '<span>自動填滿</span><span>▾</span>';
 gridWrap.appendChild(autoFillBtnEl);
 
-let lastFillMeta = null; // { src, dst, dir, mode }
+let lastFillMeta = null; // { src, dst, dir, mode, sheetIdx, version, before }  mode 可能是 'mixed'
+
+// C1：填滿選單的「重套用」安全閘——工作表沒換、且 undo 堆疊頂端仍是那次填滿。
+function isFillStillCurrent() {
+  if (!lastFillMeta || !lastFillMeta.before) return false;
+  if (core.activeSheetIndex !== lastFillMeta.sheetIdx) return false;
+  return core.mutationVersion === lastFillMeta.version;
+}
 let fillDragState = null;
 
 function positionFillHandle() {
@@ -872,7 +883,34 @@ function shiftFormulaRefsForFill(raw, dr, dc) {
   return `=${shifted}`;
 }
 
-function computeSeriesValue(sourceCells, stepIdx, mode) {
+// Fill 軸的數字判定（H7 修復）：先 trim 再判 Number，否則 '   '（純空格）會被
+// Number('   ') === 0 判成數字 0，把空格當 0 算進等差數列。
+function isNumericRaw(raw) {
+  const s = String(raw ?? '').trim();
+  return s !== '' && Number.isFinite(Number(s));
+}
+
+// 拆「前綴 + 尾數」（'Item 03' → { prefix:'Item ', digits:'03' }）；不符回傳 null。
+function splitTail(raw) {
+  const m = String(raw ?? '').match(/^(.*?)(\d+)$/);
+  return m ? { prefix: m[1], digits: m[2] } : null;
+}
+
+// 這一條（欄／列）該不該以數列填滿（H7 修復）：原實作只在 executeAutoFill 用
+// 「第一欄／第一列」決定整批 mode → A 欄文字 + B 欄 1,2 往下拖時整批變複製，
+// B 欄不會遞增；文字尾數（Item 1）也永遠被判成複製。改由每條軸各自判斷。
+function axisIsSeries(cells) {
+  const n = cells.length;
+  if (n === 0) return false;
+  if (cells.some((c) => String(c?.raw ?? '').startsWith('='))) return false;
+  if (cells.every((c) => isNumericRaw(c?.raw))) return true;
+  const tails = cells.map((c) => splitTail(c?.raw));
+  return tails.every((t) => t !== null) && tails.every((t) => t.prefix === tails[0].prefix);
+}
+
+// stepSign：單格向外填的方向（down/right = +1、up/left = -1）。多格由呼叫端傳
+// **反序序列**來表達方向（向上填把序列反過來），故只有 n === 1 需要這個符號。
+function computeSeriesValue(sourceCells, stepIdx, mode, stepSign = 1) {
   // sourceCells: array of { raw, style } along fill axis
   const n = sourceCells.length;
   const baseCell = sourceCells[((stepIdx % n) + n) % n];
@@ -882,7 +920,7 @@ function computeSeriesValue(sourceCells, stepIdx, mode) {
     return raw;
   }
   const nums = sourceCells.map((c) => Number(c?.raw));
-  const allNumeric = sourceCells.every((c) => c?.raw !== '' && c?.raw !== undefined && Number.isFinite(Number(c.raw)));
+  const allNumeric = sourceCells.every((c) => isNumericRaw(c?.raw));
   if (allNumeric) {
     if (n >= 2) {
       const diffs = [];
@@ -892,16 +930,32 @@ function computeSeriesValue(sourceCells, stepIdx, mode) {
       return String(Number(val.toPrecision(12)));
     }
     if (mode === 'series') {
-      return String(Number((nums[0] + stepIdx).toPrecision(12)));
+      return String(Number((nums[0] + stepSign * stepIdx).toPrecision(12)));
     }
     return String(nums[0]);
   }
-  // 文字尾數遞增（如 Item 1 -> Item 2）
-  const m = String(raw).match(/^(.*?)(\d+)$/);
-  if (m && (mode === 'series' || n >= 2)) {
-    const baseNum = parseInt(m[2], 10);
-    const step = n >= 2 ? 1 : 1;
-    return `${m[1]}${baseNum + Math.floor(stepIdx / n) * n + (stepIdx % n) * step}`;
+  // 文字尾數遞增（如 Item 1 -> Item 2）。C2 修復：
+  // 原式以 baseCell（已隨 stepIdx % n 輪換）為基準，卻又再加 (stepIdx % n)，
+  // 等於**雙重進位**——實測 ['Item 1','Item 2'] 填 4 格得到 Item 3,5,5,7（跳號＋重複）。
+  // 正解＝只從「序列末端」外推一次：尾數步差由來源序列算出（Item 1, Item 3 → 步差 2），
+  // 前綴需全序列一致才遞增（不一致時誠實退回複製），前導零依原位寬保留。
+  const tails = sourceCells.map((c) => splitTail(c?.raw));
+  const uniform = tails.length > 0 && tails.every((t) => t && t.prefix === tails[0].prefix);
+  if (uniform && (mode === 'series' || n >= 2)) {
+    const nums = tails.map((t) => parseInt(t.digits, 10));
+    const width = tails[n - 1].digits.length; // 前導零寬度錨定末格
+    let step;
+    if (n >= 2) {
+      const diffs = [];
+      for (let i = 1; i < n; i++) diffs.push(nums[i] - nums[i - 1]);
+      step = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+    } else {
+      step = mode === 'series' ? stepSign : 0;
+    }
+    const val = nums[n - 1] + step * (stepIdx - n + 1);
+    const neg = val < 0;
+    const body = String(Math.abs(Math.round(val)));
+    return `${tails[n - 1].prefix}${neg ? '-' : ''}${body.padStart(width, '0')}`;
   }
   return raw;
 }
@@ -912,24 +966,24 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
   const srcRows = src.r2 - src.r1 + 1;
   const srcCols = src.c2 - src.c1 + 1;
 
-  // 預設模式：多個數字時自動以數列填滿，單格數字複製（並可透過自動填滿選項一鍵切換）
-  let mode = requestedMode;
-  if (!mode) {
-    if (dir === 'down' || dir === 'up') {
-      const col0 = [];
-      for (let r = src.r1; r <= src.r2; r++) col0.push(core.getCell(core.activeSheetIndex, r, src.c1));
-      const allNum = col0.length >= 2 && col0.every((c) => c?.raw !== '' && Number.isFinite(Number(c?.raw)));
-      mode = allNum ? 'series' : 'copy';
-    } else {
-      const row0 = [];
-      for (let c = src.c1; c <= src.c2; c++) row0.push(core.getCell(core.activeSheetIndex, src.r1, c));
-      const allNum = row0.length >= 2 && row0.every((c) => c?.raw !== '' && Number.isFinite(Number(c?.raw)));
-      mode = allNum ? 'series' : 'copy';
-    }
-  }
+  // C1 修復：填滿**之前**先快照（含工作表索引與 mutationVersion）。
+  // 原實作在選單切換模式時無條件 `core.undo()`，等於假設「堆疊頂端一定是這次填滿」——
+  // 用戶填滿後只要按過 Ctrl+Z、Delete、或在他格打過字，那個假設就破了，
+  // core.undo() 會靜默抹掉填滿之前的無關編輯（資料遺失）。
+  // 現在：① 快照直接當作回滾點（不靠 undo 猜），② 版本／工作表不符就拒絕重套。
+  // H7 修復（5）：填滿不得寫進「被合併範圍遮蔽」的儲存格——那些格畫面上看不見，
+  // 但 SUM() 之类公式會把它們算進去，形成隱性資料污染。命中就整格跳過。
+  const mergesAtFill = (sheet.merges || []);
+  const hiddenByMerge = (r, c) => mergesAtFill.some((m) =>
+    r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && !(r === m.r1 && c === m.c1));
 
+  const fillSnapshot = core._snapshot();
+  const fillSheetIdx = core.activeSheetIndex;
+  const fillVersion = core.mutationVersion + 1; // _pushUndo 之後的版本
   core._pushUndo();
   let lastPreviewVal = '';
+  // 逐軸推斷後，實際用了哪些模式（toon 與選單標記都以此為準，不誇大）。
+  let usedSeries = false, usedCopy = false;
 
   if (dir === 'down' || dir === 'up') {
     for (let c = src.c1; c <= src.c2; c++) {
@@ -938,9 +992,10 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
         const cell = core.getCell(core.activeSheetIndex, r, c);
         series.push({ raw: cell?.raw ?? '', style: { ...(cell?.style || {}) } });
       }
-      const startR = dir === 'down' ? src.r2 + 1 : src.r2;
-      const endR = dir === 'down' ? dst.r2 : dst.r1;
       const stepDir = dir === 'down' ? 1 : -1;
+      // H7 修復（1）：模式逐軸判斷（原實作只看第一欄／第一列決定整批）。
+      const axisMode = requestedMode || (axisIsSeries(series) ? 'series' : 'copy');
+      if (axisMode === 'series') usedSeries = true; else if (axisMode === 'copy') usedCopy = true;
       let k = 0;
       for (let r = dir === 'down' ? src.r2 + 1 : src.r1 - 1; dir === 'down' ? r <= dst.r2 : r >= dst.r1; r += stepDir) {
         k++;
@@ -948,19 +1003,20 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
         const modIdx = ((srcIdx % srcRows) + srcRows) % srcRows;
         const srcCell = series[modIdx];
         const srcRowActual = src.r1 + modIdx;
+        if (hiddenByMerge(r, c)) continue; // 被合併遮蔽 → 跳過，不寫幽靈值
         let nextRaw;
-        if (mode === 'formats') {
+        if (axisMode === 'formats') {
           nextRaw = core.getCell(core.activeSheetIndex, r, c)?.raw ?? '';
         } else if (String(srcCell.raw).startsWith('=')) {
           nextRaw = shiftFormulaRefsForFill(srcCell.raw, r - srcRowActual, 0);
         } else if (dir === 'down') {
-          nextRaw = computeSeriesValue(series, srcRows + k - 1, mode);
+          nextRaw = computeSeriesValue(series, srcRows + k - 1, axisMode, 1);
         } else {
           const revSeries = [...series].reverse();
-          nextRaw = computeSeriesValue(revSeries, srcRows + k - 1, mode);
+          nextRaw = computeSeriesValue(revSeries, srcRows + k - 1, axisMode, -1);
         }
         const prevDest = core.getCell(core.activeSheetIndex, r, c);
-        const nextStyle = mode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
+        const nextStyle = axisMode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
         if (nextRaw === '' && Object.keys(nextStyle).length === 0) {
           sheet.cells.delete(`${r},${c}`);
         } else {
@@ -977,25 +1033,33 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
         series.push({ raw: cell?.raw ?? '', style: { ...(cell?.style || {}) } });
       }
       const stepDir = dir === 'right' ? 1 : -1;
+      // H7 修復（1）：模式逐軸判斷。
+      const axisMode = requestedMode || (axisIsSeries(series) ? 'series' : 'copy');
+      if (axisMode === 'series') usedSeries = true; else if (axisMode === 'copy') usedCopy = true;
       let k = 0;
       for (let c = dir === 'right' ? src.c2 + 1 : src.c1 - 1; dir === 'right' ? c <= dst.c2 : c >= dst.c1; c += stepDir) {
         k++;
-        const modIdx = ((k - 1) % srcCols + srcCols) % srcCols;
+        // C2 修復：向左填需與向上填同尺（srcIdx = -k 從序列尾端倒取）。原本寫死
+        // (k-1)，使得 `dir === 'left'` 時**值**走 revSeries（倒序）而**樣式／公式位移**
+        // 走正序 series[modIdx] → 值與樣式跨欄對調、公式鏡像錯排。
+        const srcIdx = dir === 'right' ? (srcCols + k - 1) : (-k);
+        const modIdx = ((srcIdx % srcCols) + srcCols) % srcCols;
         const srcCell = series[modIdx];
         const srcColActual = src.c1 + modIdx;
+        if (hiddenByMerge(r, c)) continue; // 被合併遮蔽 → 跳過
         let nextRaw;
-        if (mode === 'formats') {
+        if (axisMode === 'formats') {
           nextRaw = core.getCell(core.activeSheetIndex, r, c)?.raw ?? '';
         } else if (String(srcCell.raw).startsWith('=')) {
           nextRaw = shiftFormulaRefsForFill(srcCell.raw, 0, c - srcColActual);
         } else if (dir === 'right') {
-          nextRaw = computeSeriesValue(series, srcCols + k - 1, mode);
+          nextRaw = computeSeriesValue(series, srcCols + k - 1, axisMode, 1);
         } else {
           const revSeries = [...series].reverse();
-          nextRaw = computeSeriesValue(revSeries, srcCols + k - 1, mode);
+          nextRaw = computeSeriesValue(revSeries, srcCols + k - 1, axisMode, -1);
         }
         const prevDest = core.getCell(core.activeSheetIndex, r, c);
-        const nextStyle = mode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
+        const nextStyle = axisMode === 'valuesOnly' ? { ...(prevDest?.style || {}) } : { ...(srcCell.style || {}) };
         if (nextRaw === '' && Object.keys(nextStyle).length === 0) {
           sheet.cells.delete(`${r},${c}`);
         } else {
@@ -1006,12 +1070,18 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
     }
   }
 
-  lastFillMeta = { src, dst, dir, mode };
+  // H7：實際生效的模式可能逐軸不同（混合），toast 與選單標記都照實反映。
+  const effectiveMode = requestedMode || (usedSeries && usedCopy ? 'mixed' : usedSeries ? 'series' : 'copy');
+  lastFillMeta = { src, dst, dir, mode: effectiveMode, sheetIdx: fillSheetIdx, version: fillVersion, before: fillSnapshot };
   core.recalc();
   core.setSelection(dst.r1, dst.c1, dst.r2, dst.c2, src.anchorR, src.anchorC);
   core.notify('edit');
   showAutoFillButton(dst);
-  showToast(`已填滿範圍（${mode === 'series' ? '以數列填滿' : mode === 'formats' ? '僅以格式填滿' : mode === 'valuesOnly' ? '填滿但不填入格式' : '複製儲存格'}）`);
+  const modeLabel = effectiveMode === 'series' ? '以數列填滿'
+    : effectiveMode === 'formats' ? '僅以格式填滿'
+    : effectiveMode === 'valuesOnly' ? '填滿但不填入格式'
+    : effectiveMode === 'mixed' ? '混合（部分欄／列以數列、部分複製）' : '複製儲存格';
+  showToast(`已填滿範圍（${modeLabel}）`);
   return lastPreviewVal;
 }
 
@@ -1066,8 +1136,16 @@ autoFillBtnEl.addEventListener('click', (e) => {
     b.textContent = o.label;
     b.addEventListener('click', () => {
       closeFloatingMenus();
-      // 先還原成填滿前（undo 一次）再套用新模式
-      core.undo();
+      // C1：只有「堆疊頂端確實是這次填滿」才允許重套。不符就誠實收掉選單，
+      // 絕不 core.undo()（那會撤銷到無關的編輯上）。
+      if (!isFillStillCurrent()) {
+        showToast('文件已變動，無法重新套用填滿');
+        lastFillMeta = null;
+        hideAutoFillButton();
+        return;
+      }
+      // 回到填滿前的快照再套用新模式（不依賴 undo 堆疊順序）
+      core.restoreSnapshot(lastFillMeta.before);
       executeAutoFill(lastFillMeta.src, lastFillMeta.dst, lastFillMeta.dir, o.key);
     });
     menu.appendChild(b);
@@ -1311,7 +1389,7 @@ gridWrap.addEventListener('contextmenu', (e) => {
     { label: '複製', sc: 'Ctrl+C', run: () => handleCommand('edit.copy') },
     { label: '貼上', sc: 'Ctrl+V', run: () => handleCommand('edit.paste') },
     { sep: true },
-    { label: '清除內容', sc: 'Delete', run: () => handleCommand('edit.clearContents') },
+    { label: '清除內容', sc: 'Delete', run: () => handleCommand('edit.clear') },
     { label: '向下自動加總', run: () => handleCommand('formula.autosum') },
     { sep: true },
     { label: '插入列', run: () => handleCommand('sheet.insertRow') },
@@ -1319,7 +1397,7 @@ gridWrap.addEventListener('contextmenu', (e) => {
     { label: '刪除列', run: () => handleCommand('sheet.deleteRow') },
     { label: '刪除欄', run: () => handleCommand('sheet.deleteCol') },
     { sep: true },
-    { label: '尋找與取代', sc: 'Ctrl+F', run: () => handleCommand('find.open') },
+    { label: '尋找與取代', sc: 'Ctrl+F', run: () => handleCommand('data.find') },
   ];
   for (const it of items) {
     if (it.sep) {

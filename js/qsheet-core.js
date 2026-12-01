@@ -198,6 +198,25 @@ export class QSheetCore {
     if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
     this.redoStack = [];
     this.state.dirty = true;
+    this._mutationVersion = (this._mutationVersion || 0) + 1;
+  }
+
+  // 填滿選單的「重套用」必須確認堆疊頂端仍是那次填滿（C1 修復）：
+  // 沒有版本號就無從判斷，core.undo() 會誤傷填滿之前的無關編輯。
+  get mutationVersion() { return this._mutationVersion || 0; }
+
+  // 回到指定快照（填滿選單切換模式用）。走快照而非 undo，是因為 undo 只保證
+  // 「撤掉堆疊頂端」，一旦頂端已不是那次填滿就會撤錯東西。
+  restoreSnapshot(snap) {
+    if (!snap || !Array.isArray(snap.sheets)) return false;
+    this.sheets = snap.sheets.map(cloneSheet);
+    this.state.activeSheetIndex = Math.min(snap.activeSheetIndex ?? 0, this.sheets.length - 1);
+    this.state.selection = { ...snap.selection };
+    this.recalc();
+    this._mutationVersion = (this._mutationVersion || 0) + 1;
+    this.state.dirty = true;
+    this.notify('edit');
+    return true;
   }
 
   undo() {
@@ -208,6 +227,7 @@ export class QSheetCore {
     this.state.activeSheetIndex = Math.min(snap.activeSheetIndex, this.sheets.length - 1);
     this.state.selection = snap.selection;
     this.recalc();
+    this._mutationVersion = (this._mutationVersion || 0) + 1;
     this.notify('undo');
     return true;
   }
@@ -216,6 +236,7 @@ export class QSheetCore {
     if (this.redoStack.length === 0) return false;
     this.undoStack.push(this._snapshot());
     const snap = this.redoStack.pop();
+    this._mutationVersion = (this._mutationVersion || 0) + 1;
     this.sheets = snap.sheets;
     this.state.activeSheetIndex = Math.min(snap.activeSheetIndex, this.sheets.length - 1);
     this.state.selection = snap.selection;

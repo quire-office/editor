@@ -104,6 +104,10 @@ const KNOWN_COMMANDS = new Set([
   'slide.add', 'slide.duplicate', 'slide.delete', 'slide.moveUp', 'slide.moveDown',
   'insert.text', 'insert.rect', 'insert.ellipse', 'insert.image',
   'element.bold', 'element.italic', 'element.delete',
+  // v7：右鍵選單實際需要的指令。底線（underline）刻意**不入列**——
+  // 資料模型與 PPTX 匯出都不支援，依誠實紅線不掛假鈕（見 qslides-ui 右鍵選單註解）。
+  'element.fontGrow', 'element.fontShrink', 'element.align',
+  'element.bringForward', 'element.sendBackward',
   'edit.undo', 'edit.redo', 'view.present',
 ]);
 
@@ -283,6 +287,24 @@ export class QSlidesCore {
     this.state.selectedElementId = el.id;
     this._emit('slides:mutated');
     return el;
+  }
+
+  // v7：图层顺序（渲染與匯出皆依 slide.elements 陣列順序 → 改順序即改圖層）。
+  nudgeElementZOrder(id, dir) {
+    const slide = this.getActiveSlide();
+    if (!slide) return false;
+    const idx = slide.elements.findIndex((e) => e.id === id);
+    if (idx < 0) return false;
+    const el = slide.elements[idx];
+    if (el.readonly) return false;
+    const to = dir > 0 ? idx + 1 : idx - 1;
+    if (to < 0 || to >= slide.elements.length) return false; // 已在頂/底：誠實回絕，不假成功
+    this._pushUndo();
+    slide.elements.splice(idx, 1);
+    slide.elements.splice(to, 0, el);
+    this.state.dirty = true;
+    this.notify('element:update');
+    return true;
   }
 
   updateElement(id, patch, { recordUndo = true } = {}) {

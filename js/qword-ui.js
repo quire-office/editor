@@ -3279,23 +3279,51 @@ export class QWordUI {
         this._positionGuidelineX(guideX);
       };
 
-      const onEnd = async () => {
+      const cleanup = () => {
         handleEl.removeEventListener('pointermove', onMove);
         handleEl.removeEventListener('pointerup', onEnd);
         handleEl.removeEventListener('pointercancel', onEnd);
+        handleEl.removeEventListener('lostpointercapture', onEnd);
         if (this.guidelineEl) this.guidelineEl.style.display = 'none';
-        if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
-          const patch = side === 'left' ? { margin_left_pt: activeMarginPt } : { margin_right_pt: activeMarginPt };
-          const res = this.adapter.setSectionProperties(patch);
-          if (res && res.ok) {
-            await this._afterDocMutation(`${side === 'left' ? '左' : '右'}邊界已調整為 ${(activeMarginPt / 28.3465).toFixed(1)} cm`);
-          }
+      };
+
+      const initialMarginPt = activeMarginPt;
+      // setPointerCapture 下，pointerup 之後瀏覽器還會補派 lostpointercapture，
+      // 兩者都落到 onEnd → 用單一收尾閘保證只收尾一次（否則重入會重複寫回／重複提示）。
+      let settled = false;
+      const onEnd = async (ev) => {
+        if (settled) return;
+        settled = true;
+        // M1 修復：lostpointercapture（中途失焦）數值不可信 → 中止並回彈，不寫回。
+        if (ev && ev.type === 'lostpointercapture') {
+          cleanup();
+          this.syncRulerGeometry();
+          return;
         }
+        cleanup();
+        // H6 修復（2）：純點擊（未拖動）不寫回引擎，避免乾淨文件被標髒＋空 Undo 項。
+        if (activeMarginPt === initialMarginPt) { this.syncRulerGeometry(); return; }
+        // H6 修復（1）：唯讀／失敗要提示並回彈，尺標不得停在拖出的假位置。
+        if (!this.adapter || !this.adapter.engine) { this.syncRulerGeometry(); return; }
+        if (this.adapter.isReadOnly) {
+          this.showFormatHint('此文件格式唯讀，無法調整頁邊界');
+          this.syncRulerGeometry();
+          return;
+        }
+        const patch = side === 'left' ? { margin_left_pt: activeMarginPt } : { margin_right_pt: activeMarginPt };
+        const res = this.adapter.setSectionProperties(patch);
+        if (!res || !res.ok) {
+          this.showFormatHint(`頁邊界調整失敗${res && res.error ? `：${res.error}` : ''}`);
+          this.syncRulerGeometry();
+          return;
+        }
+        await this._afterDocMutation(`${side === 'left' ? '左' : '右'}邊界已調整為 ${(activeMarginPt / 28.3465).toFixed(1)} cm`);
       };
 
       handleEl.addEventListener('pointermove', onMove);
       handleEl.addEventListener('pointerup', onEnd);
       handleEl.addEventListener('pointercancel', onEnd);
+      handleEl.addEventListener('lostpointercapture', onEnd);
     });
   }
 
@@ -3397,7 +3425,15 @@ export class QWordUI {
       const heightPt = this._rulerPageHeightPt || 841.9;
       const pxPerPt = pageRect.width / widthPt;
       const minMarginPt = 18;
-      const maxMarginPt = Math.max(36, heightPt - 144);
+      // CRITICAL（PM 親驗實錄）：原本只留 144pt 下限、**沒扣對側邊界**。
+      // A4（841.9pt）上先拖上邊界到 450pt、再拖下邊界到 450pt，兩者都 < 697.9pt
+      // 過關，但總和 900pt > 紙高 → 內容區高度變負值，經 setSectionProperties
+      // 寫進引擎與存檔 <w:pgMar>，尺標灰區重疊、版面可能異常斷頁。
+      // 比照水平邊界（已有 widthPt - opposite - 144 的保護）扣掉對側。
+      const oppPt = side === 'top'
+        ? (this._rulerMarginBottomPt || 72)
+        : (this._rulerMarginTopPt || 72);
+      const maxMarginPt = Math.max(minMarginPt, heightPt - oppPt - 144);
       let activePt = side === 'top' ? (this._rulerMarginTopPt || 72) : (this._rulerMarginBottomPt || 72);
       this._positionHorizontalMarginGuidelineY(e.clientY);
 
@@ -3410,23 +3446,55 @@ export class QWordUI {
         this._positionHorizontalMarginGuidelineY(guideY);
       };
 
-      const onEnd = async () => {
+      const cleanup = () => {
         handleEl.removeEventListener('pointermove', onMove);
         handleEl.removeEventListener('pointerup', onEnd);
         handleEl.removeEventListener('pointercancel', onEnd);
+        handleEl.removeEventListener('lostpointercapture', onEnd);
         if (this._hMarginGuidelineEl) this._hMarginGuidelineEl.style.display = 'none';
-        if (this.adapter && this.adapter.engine && !this.adapter.isReadOnly) {
-          const patch = side === 'top' ? { margin_top_pt: activePt } : { margin_bottom_pt: activePt };
-          const res = this.adapter.setSectionProperties(patch);
-          if (res && res.ok) {
-            await this._afterDocMutation(`${side === 'top' ? '上' : '下'}邊界已調整為 ${(activePt / 28.3465).toFixed(1)} cm`);
-          }
+      };
+
+      const initialPt = activePt;
+      // setPointerCapture 下，pointerup 之後瀏覽器還會補派 lostpointercapture，
+      // 兩者都落到 onEnd → 用單一收尾閘保證只收尾一次（否則重入會重複寫回／重複提示）。
+      let settled = false;
+      const onEnd = async (ev) => {
+        if (settled) return;
+        settled = true;
+        // M1 修復：lostpointercapture（拖曳中途視窗失焦）也會走 onEnd。
+        // 原本只在 pointerup/cancel 收尾 → 導引線卡死在畫面上；且中途中止時
+        // 數值不可信，一律回彈到引擎真值、不寫回。
+        if (ev && ev.type === 'lostpointercapture') {
+          cleanup();
+          this.syncRulerGeometry();
+          return;
         }
+        cleanup();
+        // H6 修復（2）：只點一下邊界桿（沒拖動）不得寫回引擎——那會把乾淨文件標髒、
+        // 壓一筆空變更進 Undo，使用者什麼都沒改卻看到「尚未儲存」。
+        if (activePt === initialPt) { this.syncRulerGeometry(); return; }
+        // H6 修復（1）：唯讀與寫入失敗都要誠實回彈＋提示。原本靜默吞掉，
+        // 尺標停在使用者拖出的假位置，與引擎真值分岔（下次重繪才跳回去，像幽靈）。
+        if (!this.adapter || !this.adapter.engine) { this.syncRulerGeometry(); return; }
+        if (this.adapter.isReadOnly) {
+          this.showFormatHint('此文件格式唯讀，無法調整頁邊界');
+          this.syncRulerGeometry();
+          return;
+        }
+        const patch = side === 'top' ? { margin_top_pt: activePt } : { margin_bottom_pt: activePt };
+        const res = this.adapter.setSectionProperties(patch);
+        if (!res || !res.ok) {
+          this.showFormatHint(`頁邊界調整失敗${res && res.error ? `：${res.error}` : ''}`);
+          this.syncRulerGeometry();
+          return;
+        }
+        await this._afterDocMutation(`${side === 'top' ? '上' : '下'}邊界已調整為 ${(activePt / 28.3465).toFixed(1)} cm`);
       };
 
       handleEl.addEventListener('pointermove', onMove);
       handleEl.addEventListener('pointerup', onEnd);
       handleEl.addEventListener('pointercancel', onEnd);
+      handleEl.addEventListener('lostpointercapture', onEnd);
     });
   }
 
@@ -3729,9 +3797,9 @@ export class QWordUI {
     if (cellTarget) {
       items.push(
         { sep: true },
-        { label: '表格：下方插入列', run: () => this.dispatchCommand('table:insert-below', this._tableCommandPayload('table:insert-below'), 'live') },
-        { label: '表格：右側插入欄', run: () => this.dispatchCommand('table:insert-right', this._tableCommandPayload('table:insert-right'), 'live') },
-        { label: '表格：刪除目前列', run: () => this.dispatchCommand('table:delete-rows', this._tableCommandPayload('table:delete-rows'), 'live') },
+        { label: '表格：下方插入列', run: () => this.dispatchCommand('table:row-insert-below', this._tableCommandPayload('table:row-insert-below'), 'live') },
+        { label: '表格：右側插入欄', run: () => this.dispatchCommand('table:col-insert-right', this._tableCommandPayload('table:col-insert-right'), 'live') },
+        { label: '表格：刪除目前列', run: () => this.dispatchCommand('table:row-delete', this._tableCommandPayload('table:row-delete'), 'live') },
       );
     }
 

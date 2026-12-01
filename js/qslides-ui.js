@@ -591,6 +591,26 @@ function handleCommand(cmdId, payload = null, req = 'live') {
     if (sel && !sel.readonly) core.updateElement(sel.id, { italic: !sel.italic });
   } else if (cmdId === 'element.delete') {
     core.deleteElement();
+  } else if (cmdId === 'element.fontGrow' || cmdId === 'element.fontShrink') {
+    // v7（H1 修復）：原選單掛這兩個指令但 handleCommand / KNOWN_COMMANDS 都不認得
+    // → 被 core.onCommand 靜默降標 pending:shell，點擊畫面零反應（假成功）。
+    // 真實欄位是 el.fontSize（renderElementsInto 與匯出都吃它），故在此落地實作。
+    const sel = core.getSelectedElement();
+    if (!sel || sel.readonly) { showToast('此物件不支援調整字級'); return false; }
+    const cur = sel.fontSize || 20;
+    const next = cmdId === 'element.fontGrow' ? Math.min(96, cur + 2) : Math.max(8, cur - 2);
+    if (next === cur) { showToast(next === 8 ? '已達最小字級' : '已達最大字級'); return false; }
+    core.updateElement(sel.id, { fontSize: next });
+  } else if (cmdId === 'element.align') {
+    const sel = core.getSelectedElement();
+    if (!sel || sel.readonly || sel.kind === 'image') { showToast('此物件不支援文字對齊'); return false; }
+    // 選單項是「置中」，同指令再點回到左對齊（可切換）。
+    core.updateElement(sel.id, { align: (sel.align === 'center') ? 'left' : 'center' });
+  } else if (cmdId === 'element.bringForward' || cmdId === 'element.sendBackward') {
+    const sel = core.getSelectedElement();
+    if (!sel) return false;
+    const ok = core.nudgeElementZOrder(sel.id, cmdId === 'element.bringForward' ? 1 : -1);
+    if (!ok) showToast(cmdId === 'element.bringForward' ? '已在最上層' : '已在最下層');
   } else if (cmdId === 'edit.undo') {
     core.undo();
   } else if (cmdId === 'edit.redo') {
@@ -772,20 +792,33 @@ function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
   wrap.id = 'qp-ctx-wrap';
   wrap.className = 'qp-ctx-wrap';
 
+  // 注意作用域：这两个值同時被「迷你格式列」與下方主選單使用，必須宣告在此
+  // （宣告在 if 內会让 thumb／canvas 模式取用时 ReferenceError）。
+  const targetEl = mode === 'element' && targetElId
+    ? (st.slides[st.activeSlideIndex]?.elements || []).find((x) => x.id === targetElId)
+    : null;
+  const canStyleText = !!targetEl && !targetEl.readonly && targetEl.kind !== 'image';
+
   if (mode === 'element' && targetElId) {
     if (st.selectedElementId !== targetElId) {
       core.selectElement(targetElId);
     }
     const mini = document.createElement('div');
     mini.className = 'qp-ctx-mini';
-    const mBtns = [
-      { label: 'B', style: 'font-weight:700;', title: '粗體', run: () => handleCommand('element.bold', null, 'live') },
-      { label: 'I', style: 'font-style:italic;', title: '斜體', run: () => handleCommand('element.italic', null, 'live') },
-      { label: 'U', style: 'text-decoration:underline;', title: '底線', run: () => handleCommand('element.underline', null, 'live') },
-      { label: 'A+', title: '放大字級', run: () => handleCommand('element.fontGrow', null, 'live') },
-      { label: 'A-', title: '縮小字級', run: () => handleCommand('element.fontShrink', null, 'live') },
-      { label: '置中', title: '文字置中', run: () => handleCommand('element.align', 'center', 'live') },
-    ];
+    // H6 修復（誠實紅線）：原本對 readonly 佔位框、圖片都照樣掛全部格式鈕，點了被
+    // core.updateElement 靜默擋掉、畫面零反應。改依「該物件真的吃這個屬性」決定掛不掛。
+    // 底線 U 直接**移除**：qslides-core 資料模型、renderElementsInto 與 .pptx 匯出
+    // 三者都不支援 underline，掛上去就是假鈕（比不掛更糟）。
+    const mBtns = [];
+    if (canStyleText) {
+      mBtns.push(
+        { label: 'B', style: 'font-weight:700;', title: '粗體', run: () => handleCommand('element.bold', null, 'live') },
+        { label: 'I', style: 'font-style:italic;', title: '斜體', run: () => handleCommand('element.italic', null, 'live') },
+        { label: 'A+', title: '放大字級', run: () => handleCommand('element.fontGrow', null, 'live') },
+        { label: 'A-', title: '縮小字級', run: () => handleCommand('element.fontShrink', null, 'live') },
+        { label: '置中', title: '文字置中', run: () => handleCommand('element.align', 'center', 'live') },
+      );
+    }
     for (const mb of mBtns) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -802,18 +835,21 @@ function openSlidesContextMenu(clientX, clientY, mode, targetElId = null) {
   menu.className = 'qp-ctx-menu';
   menu.setAttribute('role', 'menu');
 
-  const items = mode === 'element' ? [
-    { label: '編輯文字', run: () => {
+  // H6 修復：唯讀／圖片物件只掛「真的會生效」的項，避免靜默失敗的假成功。
+  const elMenu = [{ label: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') }];
+  if (canStyleText) {
+    elMenu.unshift({ label: '編輯文字', run: () => {
       const elNode = canvasEl?.querySelector(`.qp-el[data-el-id="${targetElId}"]`);
       elNode?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-    }},
-    { label: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
-    { sep: true },
+    }});
+  }
+  elMenu.push({ sep: true },
     { label: '上移一層', run: () => handleCommand('element.bringForward', null, 'live') },
-    { label: '下移一層', run: () => handleCommand('element.sendBackward', null, 'live') },
-    { sep: true },
-    { label: '刪除物件', sc: 'Delete', run: () => handleCommand('element.delete', null, 'live') },
-  ] : mode === 'thumb' ? [
+    { label: '下移一層', run: () => handleCommand('element.sendBackward', null, 'live') });
+  if (!targetEl || !targetEl.readonly) {
+    elMenu.push({ sep: true }, { label: '刪除物件', sc: 'Delete', run: () => handleCommand('element.delete', null, 'live') });
+  }
+  const items = mode === 'element' ? elMenu : mode === 'thumb' ? [
     { label: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
     { label: '複製投影片', run: () => handleCommand('slide.duplicate', null, 'live') },
     { sep: true },
