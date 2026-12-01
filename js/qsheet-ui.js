@@ -15,7 +15,7 @@ import * as formulaMod from './qsheet-formula.js';
 import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
-const { colToLetters, parseCellRef } = formulaMod;
+const { colToLetters, parseCellRef, shiftFormulaRefs } = formulaMod;
 const { exportCsvText, exportHtmlTableText, exportJsonText, exportOdsBytes, exportTsvText, exportXlsxBytes, importCsvText, importSheetFileBytes, importXlsxBytes, normalizeSheetFileName, SHEET_IMPORT_EXT_RE } = xlsxMod;
 const SHEET_EXT_RE = SHEET_IMPORT_EXT_RE || /\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i;
 const { recordOpen, takePending } = recentStore;
@@ -860,14 +860,16 @@ function positionFillHandle() {
 }
 
 function shiftFormulaRefsForFill(raw, dr, dc) {
+  // HIGH（PM 親驗實錄）：本函式原先用 parseCellRef 回傳值的 .c/.r 欄位名——
+  // 該函式實際回傳 { row, col }，於是 parsed.c/.r 恆 undefined，Math.max(1, undefined+dc)
+  // = NaN，拖填充柄把 `=A1+1` 寫成 `=NaN+1`（資料損壞）。且自寫正字元字串參照、
+  // 表名前綴與函式名，也與公式列／xlsx 存檔鏈的位移規則分岔成第二把尺。
+  // 正解＝改用倉內共用的 formulaMod.shiftFormulaRefs（qsheet-core.js 的插列／插欄
+  // 與 qsheet-xlsx.js 的共享公式展開都吃這把：跳過字串字面值與表名、辨 $ 鎖定、
+  // 越界誠實輸出 #REF!），單尺原則。
   if (typeof raw !== 'string' || !raw.startsWith('=')) return raw;
-  return raw.replace(/(\$?)([A-Z]{1,3})(\$?)([0-9]+)/g, (m, colAbs, colLtr, rowAbs, rowNum) => {
-    const parsed = parseCellRef(`${colLtr}${rowNum}`);
-    if (!parsed) return m;
-    const nextCol = colAbs ? parsed.c : Math.max(1, parsed.c + dc);
-    const nextRow = rowAbs ? parsed.r : Math.max(1, parsed.r + dr);
-    return `${colAbs}${colToLetters(nextCol)}${rowAbs}${nextRow}`;
-  });
+  const shifted = shiftFormulaRefs(raw.slice(1), dr, dc);
+  return `=${shifted}`;
 }
 
 function computeSeriesValue(sourceCells, stepIdx, mode) {
@@ -1013,6 +1015,10 @@ function executeAutoFill(src, dst, dir, requestedMode = null) {
   return lastPreviewVal;
 }
 
+function hideAutoFillButton() {
+  autoFillBtnEl.style.display = 'none';
+}
+
 function showAutoFillButton(dst) {
   const td = gridTable.querySelector(`td.qs-cell[data-r="${dst.r2}"][data-c="${dst.c2}"]`);
   if (!td) { autoFillBtnEl.style.display = 'none'; return; }
@@ -1022,6 +1028,20 @@ function showAutoFillButton(dst) {
   autoFillBtnEl.style.top = `${Math.round((tdRect.bottom - wrapRect.top) + gridWrap.scrollTop + 4)}px`;
   autoFillBtnEl.style.display = 'inline-flex';
 }
+
+// MEDIUM（PM 親驗實錄）：智能標記（自動填滿選項鈕）原本只在「下次拖填充柄」時才收，
+// 之後永不消失——它定位在填滿範圍右下角＋4px，正好**壓在相鄰儲存格上並吞掉該格的
+// 點擊與右鍵**（CDP 實錄：填滿後右鍵 C3，hit-test 命中的是這個鈕的 <span>，
+// #qs-ctx-wrap 從不出現）。Excel 的 smart tag 是在下一次互動即消失。修法＝任何
+// 發生在它外面的 pointerdown、以及選取／捲動變化，都收掉它（單尺：收的動作統一
+// 走 hideAutoFillButton）。
+autoFillBtnEl.dataset.v7Dismiss = '1';
+window.addEventListener('pointerdown', (e) => {
+  if (autoFillBtnEl.style.display === 'none') return;
+  if (autoFillBtnEl.contains(e.target)) return;
+  hideAutoFillButton();
+}, true);
+gridWrap.addEventListener('scroll', hideAutoFillButton, { passive: true });
 
 function closeFloatingMenus() {
   document.querySelectorAll('.qs-float-menu, .qs-fx-picker, #qs-ctx-wrap').forEach((el) => el.remove());

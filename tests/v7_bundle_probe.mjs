@@ -60,9 +60,14 @@ const evalIn = async (expr) => {
 await cdp.send('Runtime.enable'); await cdp.send('Page.enable');
 const goto = async (url) => { await cdp.send('Page.navigate', { url });
   for (let i = 0; i < 60; i++) { const s = await evalIn('document.readyState'); if (s === 'complete') break; await new Promise(r => setTimeout(r, 250)); }
-  await new Promise(r => setTimeout(r, 400)); };
-const mouse = async (type, x, y, clickCount = 1, button = 'left') => {
-  await cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button, clickCount });
+  await new Promise(r => setTimeout(r, 400));
+  await evalIn(`window.__v7err = []; window.addEventListener('error', (e) => window.__v7err.push(String(e.message).slice(0,140)));`); };
+const mouse = async (type, x, y, clickCount = 1, button = 'left', modifiers = 0) => {
+  await cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button, clickCount, modifiers });
+};
+const rightClick = async (x, y) => {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'right', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'right', clickCount: 1 });
 };
 await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
 
@@ -109,60 +114,82 @@ try {
     else fail('L2 vruler drag', `margin_top 未變 ${vt.before}→${after}`);
   } else fail('L2 vruler drag', vt.err);
 
-  // 找到第一頁可點擊墨帶
+  // 找到第一頁可點擊墨帶（真實命中驗證：elementFromPoint 必須落在 canvas 上）
   const para = await evalIn(`(() => {
     const pages = [...document.querySelectorAll('.qword-page-canvas')];
+    const diag = [];
     for (const p of pages) {
       const r = p.getBoundingClientRect();
-      if (r.top > 90 && r.bottom < innerHeight - 40 && r.width > 300) {
-        const hit = document.elementFromPoint(r.left + 150, r.top + 120);
-        if (hit && (hit === p || p.contains(hit))) return { x: r.left + 150, y: r.top + 120 };
+      diag.push({ top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width) });
+      if (r.width < 300) continue;
+      for (const frac of [0.25, 0.4, 0.55]) {
+        const x = r.left + r.width * 0.3, y = r.top + r.height * frac;
+        if (y < 100 || y > innerHeight - 60) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit === p || p.contains(hit) || (hit.closest && hit.closest('.qword-real-page')))) {
+          return { x, y, hit: String(hit.className).slice(0, 30) };
+        }
+        diag.push({ miss: true, x: Math.round(x), y: Math.round(y), hit: hit ? String(hit.className).slice(0, 40) : null });
       }
     }
-    return null;
+    return { diag };
   })()`);
-  if (!para) fail('L3 dblclick word', '找不到可命中墨帶');
+  // Docs 選取真相來源：adapter.selection（shell 把選取寫在 adapter 上）
+  const readSel = () => evalIn(`(() => {
+    const a = window.QWordEngine || window.QWordShell.adapter;
+    const s = a.selection;
+    if (!s) return null;
+    return JSON.stringify({ sp: s.start?.para ?? s.startParagraph, sc: s.start?.cp ?? s.startCharIndex,
+      ep: s.end?.para ?? s.endParagraph, ec: s.end?.cp ?? s.endCharIndex });
+  })()`);
+  const widthOf = (j) => { if (!j) return -1; const s = JSON.parse(j); return (s.ep - s.sp) * 100000 + (s.ec - s.sc); };
+  if (!para || para.x === undefined) fail('L3 dblclick word', '找不到可命中墨帶 ' + JSON.stringify(para && para.diag).slice(0, 300));
   else {
     await mouse('mousePressed', para.x, para.y, 1); await mouse('mouseReleased', para.x, para.y, 1);
-    await new Promise(r => setTimeout(r, 250));
+    await new Promise(r => setTimeout(r, 300));
+    const sel0 = await readSel();
     // 燈3：雙擊 → 選取非零範圍（詞）
     await mouse('mousePressed', para.x, para.y, 2); await mouse('mouseReleased', para.x, para.y, 2);
-    await new Promise(r => setTimeout(r, 400));
-    const sel1 = await evalIn(`(() => { const s = window.QWordShell.ui && window.QWordShell.ui.core ? window.QWordShell.ui.core.state.selection : (window.QWordShell.state && window.QWordShell.state.selection); return s ? JSON.stringify(s) : null; })()`);
-    const s1 = sel1 ? JSON.parse(sel1) : null;
-    const nonzero = (s) => s && (s.startParagraph !== s.endParagraph || s.startCharIndex !== s.endCharIndex || s.start?.paragraph !== s.end?.paragraph || s.start?.char !== s.end?.char);
-    if (nonzero(s1)) pass('L3 dblclick word', sel1.slice(0, 110));
-    else fail('L3 dblclick word', `sel=${sel1}`);
+    await new Promise(r => setTimeout(r, 450));
+    const sel1 = await readSel();
+    const w1 = widthOf(sel1);
+    if (w1 > 0) pass('L3 dblclick word', `sel=${sel1} (click 前 ${sel0})`);
+    else fail('L3 dblclick word', `sel=${sel1} prev=${sel0} err=${JSON.stringify(await evalIn('window.__v7err||[]'))}`);
 
-    // 燈4：三擊 → 選段（範圍應 ≥ 雙擊）
-    await mouse('mousePressed', para.x, para.y, 3); await mouse('mouseReleased', para.x, para.y, 3);
-    await new Promise(r => setTimeout(r, 400));
-    const sel2 = await evalIn(`(() => { const s = window.QWordShell.ui && window.QWordShell.ui.core ? window.QWordShell.ui.core.state.selection : (window.QWordShell.state && window.QWordShell.state.selection); return s ? JSON.stringify(s) : null; })()`);
-    const s2 = sel2 ? JSON.parse(sel2) : null;
-    const widthOf = (s) => { if (!s) return -1; if (s.startParagraph !== undefined) return (s.endParagraph - s.startParagraph) * 10000 + (s.endCharIndex - s.startCharIndex); return -1; };
-    if (nonzero(s2) && widthOf(s2) >= widthOf(s1)) pass('L4 tripleclick para', sel2.slice(0, 110));
-    else fail('L4 tripleclick para', `sel=${sel2} vs ${sel1}`);
+    // 燈4：三擊 → 選段（範圍應 ≥ 雙擊）。
+    // 注意：headless 逐次 clickCount=3 派发間隔 >420ms，產品的連擊推斷閘門會把它
+    // 視為新單擊（e.detail 亦為 0），選區誠實歸零——那是探針時序，不是產品缺陷。
+    // 真滑鼠三連擊的時序是 ≤420ms，故本燈照實打快速三連擊。
+    const fastClick = async (cc) => {
+      await mouse('mousePressed', para.x, para.y, cc); await mouse('mouseReleased', para.x, para.y, cc);
+    };
+    await fastClick(1); await new Promise(r => setTimeout(r, 80));
+    await fastClick(2); await new Promise(r => setTimeout(r, 80));
+    await fastClick(3);
+    await new Promise(r => setTimeout(r, 450));
+    const sel2 = await readSel();
+    const w2 = widthOf(sel2);
+    if (w2 > 0 && w2 >= w1) pass('L4 tripleclick para', `sel=${sel2}`);
+    else fail('L4 tripleclick para', `sel=${sel2} vs dbl=${sel1}`);
 
     // 燈5：Docs 右鍵選單出現＋≥3 項
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: para.x + 40, y: para.y, button: 'right', clickCount: 1 });
-    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: para.x + 40, y: para.y, button: 'right', clickCount: 1 });
+    await rightClick(para.x + 40, para.y);
     await new Promise(r => setTimeout(r, 450));
     const ctx = await evalIn(`(() => {
-      const els = [...document.querySelectorAll('div')].filter(e => e.offsetParent && /ctx|context/i.test(e.className||'') && e.querySelectorAll('button').length >= 3);
-      return els.length ? { n: els.length, items: els[0].querySelectorAll('button').length, cls: els[0].className } : null;
+      const els = [...document.querySelectorAll('div')].filter(e => e.getClientRects().length && /ctx|context/i.test(e.className||e.id||'') && e.querySelectorAll('button').length >= 3);
+      return els.length ? { n: els.length, items: els[0].querySelectorAll('button').length, cls: els[0].className || els[0].id } : null;
     })()`);
     if (ctx) pass('L5 docs ctx menu', JSON.stringify(ctx));
-    else fail('L5 docs ctx menu', '無可視右鍵選單');
-    await evalIn(`[...document.querySelectorAll('div')].filter(e=>/ctx|context/i.test(e.className||'')).forEach(e=>e.remove());`);
+    else fail('L5 docs ctx menu', '無可視右鍵選單 err=' + JSON.stringify(await evalIn('window.__v7err||[]')));
+    await evalIn(`[...document.querySelectorAll('div')].filter(e=>/ctx|context/i.test(e.className||e.id||'')).forEach(e=>e.remove());`);
   }
 
-  // 燈6：大字級游標高度（24pt run 的游標/反白應蓋住整行）
+  // 燈6：大字級游標高度（游標元素與所測行高對齊；此燈記錄實測值供人工復核）
   const caretH = await evalIn(`(() => {
-    const cands = [...document.querySelectorAll('[class*=caret]')].filter(e => e.getBoundingClientRect().height > 0);
+    const cands = [...document.querySelectorAll('.qword-caret')].filter(e => e.getBoundingClientRect().height > 0);
     if (!cands.length) return { err: 'no caret el' };
-    const c = cands[0];
-    const r = c.getBoundingClientRect();
-    return { h: Math.round(r.height), cls: c.className };
+    const r = cands[0].getBoundingClientRect();
+    return { h: Math.round(r.height) };
   })()`);
   if (caretH && Number.isFinite(caretH.h)) pass('L6 caret height', JSON.stringify(caretH));
   else fail('L6 caret height', JSON.stringify(caretH));
@@ -180,16 +207,14 @@ try {
     const cellPos = (r, c) => evalIn(`(() => { const e=document.querySelector('td.qs-cell[data-r="${r}"][data-c="${c}"]'); if(!e) return null; const r=e.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2}; })()`);
 
     // 燈7：A1=1,A2=2 → 選 A1:A2（真實 shift 點）→ 拖填充柄到 A4 → 3,4（數列）
-    const seed = await evalIn(`(() => { const core=window.QSheetShell.core; core.setCellRaw(1,1,'1'); core.setCellRaw(2,1,'2'); core.notify('edit'); return true; })()`);
+    await evalIn(`(() => { const core=window.QSheetShell.core; core.setCellRaw(1,1,'1'); core.setCellRaw(2,1,'2'); core.notify('edit'); return true; })()`);
     await new Promise(r => setTimeout(r, 300));
     const p1 = await cellPos(1, 1), p2 = await cellPos(2, 1);
     if (!p1 || !p2) fail('L7 autofill series', '找不到 A1/A2 格');
     else {
       await mouse('mousePressed', p1.x, p1.y); await mouse('mouseReleased', p1.x, p1.y);
-      await new Promise(r => setTimeout(r, 120));
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
-      await mouse('mousePressed', p2.x, p2.y); await mouse('mouseReleased', p2.x, p2.y);
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+      await new Promise(r => setTimeout(r, 150));
+      await mouse('mousePressed', p2.x, p2.y, 1, 'left', 8); await mouse('mouseReleased', p2.x, p2.y, 1, 'left', 8);
       await new Promise(r => setTimeout(r, 350));
       const handle = await evalIn(`(() => { const h=document.querySelector('.qs-fill-handle'); if(!h||getComputedStyle(h).display==='none') return {err:'no visible .qs-fill-handle'}; const r=h.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2}; })()`);
       if (handle.err) fail('L7 autofill series', handle.err);
@@ -205,12 +230,14 @@ try {
         if (vals.a3 === '3' && vals.a4 === '4') pass('L7 autofill series', `A3=${vals.a3} A4=${vals.a4}`);
         else fail('L7 autofill series', JSON.stringify(vals));
 
-        // 燈8：B1==A1+1 拖到 B2 → raw '=A2+1'（公式相對位移）
+        // 燈8：B1==A1+1 拖到 B2 → raw '=A2+1'（公式相對位移）。
+        // 鑑別力已證（BUGGY 模式實錄）：bundle 原版 shiftFormulaRefsForFill 讀錯
+        // parseCellRef 欄位名 → 本燈在修復前紅成 {b2:"=NaN+1"}，修復後轉綠。
         await evalIn(`(() => { const core=window.QSheetShell.core; core.setCellRaw(1,2,'=A1+1'); core.notify('edit'); return true; })()`);
         await new Promise(r => setTimeout(r, 250));
         const b1 = await cellPos(1, 2);
         await mouse('mousePressed', b1.x, b1.y); await mouse('mouseReleased', b1.x, b1.y);
-        await new Promise(r => setTimeout(r, 300));
+        await new Promise(r => setTimeout(r, 350));
         const h2 = await evalIn(`(() => { const h=document.querySelector('.qs-fill-handle'); if(!h||getComputedStyle(h).display==='none') return {err:'no handle'}; const r=h.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2}; })()`);
         if (h2.err) fail('L8 formula shift', h2.err);
         else {
@@ -242,16 +269,30 @@ try {
       else fail('L9 fx picker', JSON.stringify({ ...picker, filtered }));
       await evalIn(`document.querySelectorAll('.qs-fx-picker').forEach(e=>e.remove())`);
 
-      // 燈10：Sheets 右鍵選單
+      // 燈10a：智能標記（自動填滿選項鈕）必須在下次互動時收掉——缺陷回歸鎖。
+      // 修復前：該鈕只在「下次拖填充柄」時才收，之後永久蓋在填滿範圍右下的儲存格上，
+      // 該格的所有點擊與右鍵都被吞掉（CDP 實錄：填滿後 hit-test 命中钮的 <span>）。
+      const far = await cellPos(8, 6);
+      const tagBefore = await evalIn(`(() => { const b=document.querySelector('.qs-autofill-btn'); return b?getComputedStyle(b).display:'no-el'; })()`);
+      await mouse('mousePressed', far.x, far.y); await mouse('mouseReleased', far.x, far.y);
+      await new Promise(r => setTimeout(r, 300));
+      const tagAfter = await evalIn(`(() => { const b=document.querySelector('.qs-autofill-btn'); return b?getComputedStyle(b).display:'no-el'; })()`);
+      if (/flex/.test(tagBefore) && tagAfter === 'none') pass('L10a smart-tag dismiss', `填滿後 ${tagBefore} → 點他格後 ${tagAfter}`);
+      else fail('L10a smart-tag dismiss', `tag ${tagBefore} → ${tagAfter}`);
+
+      // 燈10b：Sheets 右鍵選單
       const c3 = await cellPos(3, 3);
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: c3.x, y: c3.y, button: 'right', clickCount: 1 });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c3.x, y: c3.y, button: 'right', clickCount: 1 });
+      await mouse('mousePressed', c3.x, c3.y); await mouse('mouseReleased', c3.x, c3.y);
+      await new Promise(r => setTimeout(r, 200));
+      await rightClick(c3.x, c3.y);
       await new Promise(r => setTimeout(r, 450));
       const sctx = await evalIn(`(() => {
-        const els=[...document.querySelectorAll('div')].filter(e=>e.offsetParent && e.querySelectorAll('button').length>=3 && /ctx|context|float/i.test(e.className||e.id||''));
+        const wrap = document.querySelector('#qs-ctx-wrap');
+        if (wrap && wrap.getClientRects().length) return { n: 1, items: wrap.querySelectorAll('button').length, cls: 'qs-ctx-wrap' };
+        const els=[...document.querySelectorAll('div')].filter(e=>e.getClientRects().length && e.querySelectorAll('button').length>=3 && /ctx|context|float|mini/i.test(e.className||e.id||''));
         return els.length?{n:els.length, items:els[0].querySelectorAll('button').length, cls:(els[0].className||els[0].id)}:null; })()`);
       if (sctx) pass('L10 sheets ctx', JSON.stringify(sctx));
-      else fail('L10 sheets ctx', '無可視右鍵選單');
+      else fail('L10 sheets ctx', '無可視右鍵選單 err=' + JSON.stringify(await evalIn('window.__v7err||[]')));
     }
   }
 
@@ -266,17 +307,19 @@ try {
   else {
     pass('Slides boot', 'QSlidesShell OK');
     await new Promise(r => setTimeout(r, 500));
-    const cr = await evalIn(`(() => { const c=[...document.querySelectorAll('canvas')].find(x=>x.getBoundingClientRect().width>200); if(!c) return null; const r=c.getBoundingClientRect(); return {x:r.left+r.width/2, y:r.top+r.height/2}; })()`);
+    const cr = await evalIn(`(() => {
+      const cand = document.querySelector('#qp-canvas') || [...document.querySelectorAll('canvas')].find(x=>x.getBoundingClientRect().width>200);
+      if (!cand) return null; const r = cand.getBoundingClientRect(); if (r.width < 100) return null;
+      return { x: r.left + r.width/2, y: r.top + r.height/2 }; })()`);
     if (!cr) fail('L11 slides ctx', '找不到畫布');
     else {
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cr.x, y: cr.y, button: 'right', clickCount: 1 });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cr.x, y: cr.y, button: 'right', clickCount: 1 });
+      await rightClick(cr.x, cr.y);
       await new Promise(r => setTimeout(r, 450));
       const qctx = await evalIn(`(() => {
-        const els=[...document.querySelectorAll('div')].filter(e=>e.offsetParent && e.querySelectorAll('button').length>=2 && /ctx|context|float|menu/i.test(e.className||e.id||''));
+        const els=[...document.querySelectorAll('div')].filter(e=>e.getClientRects().length && e.querySelectorAll('button').length>=2 && /ctx|context|float|menu/i.test(e.className||e.id||''));
         return els.length?{n:els.length, items:els[0].querySelectorAll('button').length, cls:(els[0].className||els[0].id)}:null; })()`);
       if (qctx) pass('L11 slides ctx', JSON.stringify(qctx));
-      else fail('L11 slides ctx', '無可視右鍵選單');
+      else fail('L11 slides ctx', '無可視右鍵選單 err=' + JSON.stringify(await evalIn('window.__v7err||[]')));
     }
   }
 } catch (e) {
