@@ -1,0 +1,398 @@
+/* Quire Slides (P1) — Microsoft 365 亮色簡報工作區樣式 */
+
+.qp-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #f5f5f5;
+  color: #242424;
+  font-family: "Segoe UI", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+}
+
+.qp-qat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e1dfdd;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.qp-qat-left, .qp-qat-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  color: #c43e1c;
+  font-weight: 700;
+  font-size: 14px;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+.qp-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid #d1d1d1;
+  background: #ffffff;
+  color: #242424;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qp-btn:hover { background: #f3f2f1; }
+
+.qp-btn.primary {
+  background: #c43e1c;
+  border-color: #c43e1c;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.qp-btn.primary:hover { background: #a83315; }
+
+.qp-filename {
+  height: 28px;
+  width: 190px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #242424;
+  background: transparent;
+}
+
+.qp-filename:hover, .qp-filename:focus {
+  border-color: #c8c6c4;
+  background: #ffffff;
+  outline: none;
+}
+
+.qp-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e1dfdd;
+  flex-shrink: 0;
+}
+
+.qp-sep {
+  width: 1px;
+  height: 20px;
+  background: #e1dfdd;
+  margin: 0 4px;
+}
+
+.qp-select, .qp-color {
+  height: 28px;
+  border: 1px solid #d1d1d1;
+  border-radius: 4px;
+  background: #ffffff;
+  font-size: 12.5px;
+  padding: 0 6px;
+}
+
+.qp-color { width: 32px; padding: 2px; cursor: pointer; }
+
+.qp-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.qp-thumbs {
+  width: 196px;
+  background: #fafafa;
+  border-right: 1px solid #e1dfdd;
+  overflow-y: auto;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.qp-thumb {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.qp-thumb-num {
+  width: 18px;
+  font-size: 11px;
+  color: #605e5c;
+  text-align: right;
+  padding-top: 4px;
+}
+
+.qp-thumb-box {
+  flex: 1;
+  aspect-ratio: 16 / 9;
+  border: 2px solid #d1d1d1;
+  border-radius: 5px;
+  background: #ffffff;
+  position: relative;
+  overflow: hidden;
+  padding: 6px;
+  font-size: 9px;
+  color: #374151;
+}
+
+.qp-thumb.active .qp-thumb-box {
+  border-color: #c43e1c;
+  box-shadow: 0 0 0 2px rgba(196, 62, 28, 0.16);
+}
+
+.qp-stage-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.qp-stage-area {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow: auto;
+}
+
+.qp-canvas {
+  position: relative;
+  width: min(920px, 100%);
+  aspect-ratio: 16 / 9;
+  background: #ffffff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  border: 1px solid #d1d1d1;
+  overflow: hidden;
+  user-select: none;
+}
+
+.qp-el {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  overflow: hidden;
+  border: 1px dashed transparent;
+}
+
+.qp-el:hover { border-color: rgba(196, 62, 28, 0.45); }
+.qp-el.selected { border: 2px solid #c43e1c; }
+.qp-el.editing { cursor: text; user-select: text; outline: none; }
+.qp-el.is-readonly { cursor: default; }
+.qp-el img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+.qp-el-table-wrap {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: #ffffff;
+}
+
+.qp-el-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: #111827;
+}
+
+.qp-el-table td {
+  border: 1px solid #cbd5e1;
+  padding: 4px 6px;
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.qp-el-unsupported {
+  border: 2px dashed #d97706 !important;
+  background: #fff7ed !important;
+  color: #9a3412 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px;
+}
+
+.qp-lossy-banner {
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom: 1px solid #f59e0b;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.qp-lossy-banner strong {
+  color: #78350f;
+}
+
+.qp-notes {
+  height: 76px;
+  border-top: 1px solid #e1dfdd;
+  background: #ffffff;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.qp-notes label { font-size: 11px; color: #605e5c; font-weight: 600; }
+.qp-notes textarea {
+  flex: 1;
+  border: none;
+  resize: none;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: #242424;
+  outline: none;
+}
+
+.qp-status {
+  height: 26px;
+  background: #ffffff;
+  border-top: 1px solid #e1dfdd;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #605e5c;
+  flex-shrink: 0;
+}
+
+.qp-toast {
+  position: fixed;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #242424;
+  color: #ffffff;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+  z-index: 3000;
+}
+
+.qp-toast.show { opacity: 1; }
+
+/* Fullscreen Slideshow */
+.qp-present-overlay {
+  position: fixed;
+  inset: 0;
+  background: #0b0f17;
+  z-index: 4000;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.qp-present-overlay.open { display: flex; }
+
+.qp-present-stage {
+  position: relative;
+  width: min(96vw, calc(84vh * 16 / 9));
+  max-height: 84vh;
+  aspect-ratio: 16 / 9;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+}
+
+.qp-present-bar {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #f3f4f6;
+  font-size: 13px;
+}
+
+@media (max-width: 768px) {
+  .qp-workspace { flex-direction: column-reverse; }
+  .qp-thumbs {
+    width: 100%;
+    height: 92px;
+    flex-direction: row;
+    border-right: none;
+    border-top: 1px solid #e1dfdd;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .qp-thumb { width: 120px; flex-shrink: 0; }
+  .qp-notes { display: none; }
+}
+
+/* M1：列印／瀏覽器另存 PDF 樣式——隱藏工具列與側欄，僅印投影片舞台 */
+@media print {
+  .m365-rail,
+  .qp-qat,
+  .qp-toolbar,
+  .qp-lossy-banner,
+  .qp-thumbs,
+  .qp-notes,
+  .qp-status,
+  .qp-toast,
+  .qp-present-overlay,
+  #qp-saveas-dialog {
+    display: none !important;
+  }
+  html,
+  body,
+  .m365-shell,
+  .m365-main,
+  .qp-root,
+  .qp-workspace,
+  .qp-stage-wrap,
+  .qp-stage-area {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .qp-canvas {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 auto !important;
+  }
+}

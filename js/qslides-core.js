@@ -1,0 +1,371 @@
+/**
+ * qslides-core.js — Quire 簡報無 DOM 核心狀態機（P1 前端互動原型）
+ *
+ * 獨立自訂簡報模型（不與 DOCX/ODT DrawItem 耦合），提供投影片 CRUD、
+ * 物件編輯、多步 Undo/Redo、主題套用與指令匯流排（onCommand）。
+ */
+
+export const SLIDE_THEMES = [
+  { id: 'quire-light', name: 'Quire 亮白', bg: '#FFFFFF', titleColor: '#111827', bodyColor: '#374151', accent: '#C43E1C' },
+  { id: 'slate-dark', name: '深邃簡報', bg: '#111827', titleColor: '#F9FAFB', bodyColor: '#D1D5DB', accent: '#F3835D' },
+  { id: 'cobalt-corp', name: '商務藍調', bg: '#F4F7FB', titleColor: '#12408A', bodyColor: '#1F2937', accent: '#185ABD' },
+  { id: 'emerald-clean', name: '清新翠綠', bg: '#F4FAF7', titleColor: '#0E5A31', bodyColor: '#1F2937', accent: '#107C41' },
+];
+
+let nextUid = 1;
+function uid(prefix) {
+  nextUid += 1;
+  return `${prefix}_${nextUid}`;
+}
+
+export function createBlankSlide(title = '', subtitle = '', theme = SLIDE_THEMES[0]) {
+  const elements = [];
+  if (title !== null) {
+    elements.push({
+      id: uid('el'),
+      kind: 'text',
+      x: 64,
+      y: 72,
+      w: 832,
+      h: 96,
+      text: title || '點擊此處新增標題',
+      fontSize: 36,
+      bold: true,
+      italic: false,
+      color: theme.titleColor,
+      align: 'left',
+      fill: 'transparent',
+      stroke: 'transparent',
+    });
+  }
+  if (subtitle !== null) {
+    elements.push({
+      id: uid('el'),
+      kind: 'text',
+      x: 64,
+      y: 196,
+      w: 832,
+      h: 220,
+      text: subtitle || '點擊此處輸入內文或重點條列',
+      fontSize: 20,
+      bold: false,
+      italic: false,
+      color: theme.bodyColor,
+      align: 'left',
+      fill: 'transparent',
+      stroke: 'transparent',
+    });
+  }
+  return {
+    id: uid('s'),
+    background: theme.bg,
+    notes: '',
+    elements,
+  };
+}
+
+export function createBlankPresentation() {
+  return {
+    fileName: '未命名簡報.pptx',
+    widthPt: 960,
+    heightPt: 540,
+    slides: [createBlankSlide('未命名簡報', '使用 Quire 簡報本機離線編輯，支援 .pptx 匯入與另存新檔')],
+  };
+}
+
+export function createSamplePresentation() {
+  const t = SLIDE_THEMES[0];
+  return {
+    fileName: 'Quire-簡報示範.pptx',
+    widthPt: 960,
+    heightPt: 540,
+    slides: [
+      {
+        id: uid('s'),
+        background: '#FFFFFF',
+        notes: '第一頁封面備忘稿：介紹 Quire 全本機離線簡報工作區。',
+        elements: [
+          { id: uid('el'), kind: 'rect', x: 0, y: 0, w: 960, h: 14, fill: '#C43E1C', stroke: 'transparent', text: '' },
+          { id: uid('el'), kind: 'text', x: 72, y: 148, w: 816, h: 100, text: 'Quire 簡報工作區', fontSize: 44, bold: true, italic: false, color: '#111827', align: 'left', fill: 'transparent', stroke: 'transparent' },
+          { id: uid('el'), kind: 'text', x: 72, y: 256, w: 760, h: 110, text: '16:9 畫布互動編輯・全螢幕放映・支援真實 .pptx 開啟與多格式另存新檔', fontSize: 22, bold: false, italic: false, color: '#4B5563', align: 'left', fill: 'transparent', stroke: 'transparent' },
+        ],
+      },
+      createBlankSlide('核心特色', '• 全本機瀏覽器運算，檔案不上傳任何伺服器\n• 支援拖曳物件、調整樣式、插入圖形與圖片\n• 支援 .pptx、獨立 HTML5 放映檔、Markdown 與 PDF 匯出', t),
+    ],
+  };
+}
+
+function cloneSlides(slides) {
+  return JSON.parse(JSON.stringify(slides));
+}
+
+const KNOWN_COMMANDS = new Set([
+  'file.new', 'file.open', 'file.savePptx', 'file.saveAs',
+  'slide.add', 'slide.duplicate', 'slide.delete', 'slide.moveUp', 'slide.moveDown',
+  'insert.text', 'insert.rect', 'insert.ellipse', 'insert.image',
+  'element.bold', 'element.italic', 'element.delete',
+  'edit.undo', 'edit.redo', 'view.present',
+]);
+
+export class QSlidesCore {
+  constructor() {
+    const init = createBlankPresentation();
+    this.state = {
+      fileName: init.fileName,
+      widthPt: init.widthPt,
+      heightPt: init.heightPt,
+      slides: init.slides,
+      activeSlideIndex: 0,
+      selectedElementId: null,
+      dirty: false,
+      lossyImport: false,
+      unsupported: [],
+      commandLog: [],
+    };
+    this._undoStack = [];
+    this._redoStack = [];
+    this._listeners = new Set();
+  }
+
+  subscribe(fn) {
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  _emit(type, payload = null) {
+    for (const fn of this._listeners) fn(type, payload);
+  }
+
+  _pushUndo() {
+    this._undoStack.push({
+      slides: cloneSlides(this.state.slides),
+      activeSlideIndex: this.state.activeSlideIndex,
+      selectedElementId: this.state.selectedElementId,
+    });
+    if (this._undoStack.length > 60) this._undoStack.shift();
+    this._redoStack = [];
+    this.state.dirty = true;
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  getActiveSlide() {
+    return this.state.slides[this.state.activeSlideIndex] || this.state.slides[0];
+  }
+
+  getSelectedElement() {
+    const s = this.getActiveSlide();
+    if (!s || !this.state.selectedElementId) return null;
+    return s.elements.find((e) => e.id === this.state.selectedElementId) || null;
+  }
+
+  loadPresentation(doc) {
+    this.state.fileName = doc.fileName || '未命名簡報.pptx';
+    this.state.widthPt = Number(doc.widthPt) > 0 ? Number(doc.widthPt) : 960;
+    this.state.heightPt = Number(doc.heightPt) > 0 ? Number(doc.heightPt) : 540;
+    this.state.slides = Array.isArray(doc.slides) && doc.slides.length > 0
+      ? cloneSlides(doc.slides)
+      : [createBlankSlide()];
+    this.state.activeSlideIndex = 0;
+    this.state.selectedElementId = null;
+    this.state.dirty = false;
+    this.state.lossyImport = Boolean(doc.lossyImport);
+    this.state.unsupported = Array.isArray(doc.unsupported) ? cloneSlides(doc.unsupported) : [];
+    this._undoStack = [];
+    this._redoStack = [];
+    this._emit('doc:loaded', this.state);
+  }
+
+  goToSlide(idx) {
+    const clamped = Math.max(0, Math.min(this.state.slides.length - 1, Number(idx) || 0));
+    this.state.activeSlideIndex = clamped;
+    this.state.selectedElementId = null;
+    this._emit('slide:change', clamped);
+  }
+
+  selectElement(id) {
+    this.state.selectedElementId = id || null;
+    this._emit('selection:change', this.state.selectedElementId);
+  }
+
+  addSlide(afterIndex = this.state.activeSlideIndex) {
+    this._pushUndo();
+    const cur = this.getActiveSlide();
+    const bg = cur ? cur.background : '#FFFFFF';
+    const matchedTheme = SLIDE_THEMES.find((t) => t.bg.toLowerCase() === String(bg).toLowerCase()) || SLIDE_THEMES[0];
+    const s = createBlankSlide('新增投影片標題', '點擊編輯內文', {
+      ...matchedTheme,
+      bg,
+    });
+    const pos = Math.max(0, Math.min(this.state.slides.length, afterIndex + 1));
+    this.state.slides.splice(pos, 0, s);
+    this.state.activeSlideIndex = pos;
+    this.state.selectedElementId = null;
+    this._emit('slides:mutated');
+    return s;
+  }
+
+  duplicateSlide(idx = this.state.activeSlideIndex) {
+    const src = this.state.slides[idx];
+    if (!src) return null;
+    this._pushUndo();
+    const copy = cloneSlides([src])[0];
+    copy.id = uid('s');
+    for (const el of copy.elements) el.id = uid('el');
+    this.state.slides.splice(idx + 1, 0, copy);
+    this.state.activeSlideIndex = idx + 1;
+    this.state.selectedElementId = null;
+    this._emit('slides:mutated');
+    return copy;
+  }
+
+  deleteSlide(idx = this.state.activeSlideIndex) {
+    if (this.state.slides.length <= 1) return false;
+    this._pushUndo();
+    this.state.slides.splice(idx, 1);
+    this.state.activeSlideIndex = Math.max(0, Math.min(this.state.slides.length - 1, idx));
+    this.state.selectedElementId = null;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  moveSlide(idx, delta) {
+    const target = idx + delta;
+    if (target < 0 || target >= this.state.slides.length) return false;
+    this._pushUndo();
+    const [item] = this.state.slides.splice(idx, 1);
+    this.state.slides.splice(target, 0, item);
+    this.state.activeSlideIndex = target;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  addElement(spec) {
+    const slide = this.getActiveSlide();
+    if (!slide) return null;
+    this._pushUndo();
+    const el = {
+      id: uid('el'),
+      kind: spec.kind || 'text',
+      x: Number.isFinite(spec.x) ? spec.x : 120,
+      y: Number.isFinite(spec.y) ? spec.y : 140,
+      w: Number.isFinite(spec.w) ? spec.w : 320,
+      h: Number.isFinite(spec.h) ? spec.h : 100,
+      text: spec.text !== undefined ? String(spec.text) : (spec.kind === 'text' ? '新文字方塊' : ''),
+      fontSize: spec.fontSize || 20,
+      bold: Boolean(spec.bold),
+      italic: Boolean(spec.italic),
+      color: spec.color || '#111827',
+      align: spec.align || 'left',
+      fill: spec.fill || (spec.kind === 'text' ? 'transparent' : '#FDF0EC'),
+      stroke: spec.stroke || (spec.kind === 'text' ? 'transparent' : '#C43E1C'),
+      imageDataUrl: spec.imageDataUrl || null,
+    };
+    slide.elements.push(el);
+    this.state.selectedElementId = el.id;
+    this._emit('slides:mutated');
+    return el;
+  }
+
+  updateElement(id, patch, { recordUndo = true } = {}) {
+    const slide = this.getActiveSlide();
+    if (!slide) return false;
+    const el = slide.elements.find((e) => e.id === id);
+    if (!el || el.readonly) return false;
+    if (recordUndo) this._pushUndo();
+    if (patch && patch.text !== undefined && patch.text !== el.text && el.paragraphs) {
+      delete el.paragraphs;
+    }
+    Object.assign(el, patch);
+    this.state.dirty = true;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  deleteElement(id = this.state.selectedElementId) {
+    const slide = this.getActiveSlide();
+    if (!slide || !id) return false;
+    const idx = slide.elements.findIndex((e) => e.id === id);
+    if (idx < 0) return false;
+    this._pushUndo();
+    slide.elements.splice(idx, 1);
+    if (this.state.selectedElementId === id) this.state.selectedElementId = null;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  setSlideBackground(color) {
+    const slide = this.getActiveSlide();
+    if (!slide) return false;
+    this._pushUndo();
+    slide.background = color;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  setSlideNotes(notes) {
+    const slide = this.getActiveSlide();
+    if (!slide) return false;
+    slide.notes = String(notes || '');
+    this.state.dirty = true;
+    this._emit('notes:change');
+    return true;
+  }
+
+  applyTheme(themeId) {
+    const theme = SLIDE_THEMES.find((t) => t.id === themeId);
+    if (!theme) return false;
+    this._pushUndo();
+    for (const s of this.state.slides) {
+      s.background = theme.bg;
+      for (const el of s.elements) {
+        if (el.kind === 'text') {
+          el.color = (el.fontSize || 20) >= 28 ? theme.titleColor : theme.bodyColor;
+        }
+      }
+    }
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  undo() {
+    const snap = this._undoStack.pop();
+    if (!snap) return false;
+    this._redoStack.push({
+      slides: cloneSlides(this.state.slides),
+      activeSlideIndex: this.state.activeSlideIndex,
+      selectedElementId: this.state.selectedElementId,
+    });
+    this.state.slides = snap.slides;
+    this.state.activeSlideIndex = snap.activeSlideIndex;
+    this.state.selectedElementId = snap.selectedElementId;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  redo() {
+    const snap = this._redoStack.pop();
+    if (!snap) return false;
+    this._undoStack.push({
+      slides: cloneSlides(this.state.slides),
+      activeSlideIndex: this.state.activeSlideIndex,
+      selectedElementId: this.state.selectedElementId,
+    });
+    this.state.slides = snap.slides;
+    this.state.activeSlideIndex = snap.activeSlideIndex;
+    this.state.selectedElementId = snap.selectedElementId;
+    this._emit('slides:mutated');
+    return true;
+  }
+
+  onCommand(cmdId, payload = null, requirement = 'live') {
+    const known = KNOWN_COMMANDS.has(cmdId);
+    const effectiveReq = known ? requirement : 'pending:shell';
+    const entry = { cmdId, payload, requirement: effectiveReq, at: Date.now() };
+    this.state.commandLog.push(entry);
+    if (this.state.commandLog.length > 200) this.state.commandLog.shift();
+    return { handled: known && effectiveReq === 'live', requirement: effectiveReq };
+  }
+}

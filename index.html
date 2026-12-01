@@ -336,14 +336,13 @@
       </svg>
       <span>試算表</span>
     </a>
-    <button type="button" class="m365-rail-item app-ppt is-disabled" aria-disabled="true" title="Quire 簡報（PPTX，開發中）">
-      <span class="m365-rail-soon" aria-hidden="true"></span>
+    <a class="m365-rail-item app-ppt" href="./slides.html" title="Quire 簡報（PPTX）">
       <svg viewBox="0 0 256 256" aria-hidden="true">
         <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
         <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
       </svg>
       <span>簡報</span>
-    </button>
+    </a>
   </aside>
 
   <div class="m365-main">
@@ -400,7 +399,7 @@
           <div class="d">建立空白活頁簿，支援公式即時求值與 .xlsx／.csv 匯出。</div>
         </button>
 
-        <button class="tile" id="btn-ppt-new" aria-disabled="true" title="簡報功能於路線圖排程中，尚未開放">
+        <button class="tile" id="btn-ppt-new" title="開啟空白簡報（支援 .pptx 匯入與多格式另存新檔）">
           <div class="tile-top">
             <div class="tile-icon-box ppt">
               <svg viewBox="0 0 256 256" aria-hidden="true">
@@ -408,10 +407,10 @@
                 <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
               </svg>
             </div>
-            <span class="pill ppt">開發中</span>
+            <span class="pill ppt">PPTX</span>
           </div>
           <div class="t">空白簡報</div>
-          <div class="d">PPTX 投影片工作區規劃中，將沿用同一渲染契約。</div>
+          <div class="d">16:9 投影片工作區，支援 .pptx 匯入、放映與另存新檔。</div>
         </button>
 
         <button class="tile" id="btn-open">
@@ -469,7 +468,7 @@
   </div>
 </div>
 
-<input type="file" id="pick" accept=".docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm,.xlsx,.ods,.csv,.tsv,.json,.xls" />
+<input type="file" id="pick" accept=".docx,.doc,.odt,.rtf,.txt,.md,.markdown,.html,.htm,.xlsx,.ods,.csv,.tsv,.json,.xls,.pptx" />
 <script type="module" src="./js/home.js"></script>
 </body>
 </html>

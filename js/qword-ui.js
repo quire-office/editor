@@ -57,6 +57,9 @@ export class QWordUI {
     this._ac = new AbortController();
     this._dragRafId = null;
     this._reanchorRafId = null;
+    // H1：單飛載入序號與啟動認領旗標，確保 pending／sample／blank 載入互斥、晚到不覆蓋新開文件
+    this._loadSeq = 0;
+    this._bootLoadClaimed = false;
 
     // 將核心、外殼與引擎適配器掛載至 window 供探針與外部腳本呼叫
     window.QWordCore = this.core;
@@ -160,6 +163,7 @@ export class QWordUI {
     this.viewportEl = document.querySelector('.qword-workspace-viewport');
     this.fileInput = document.getElementById('qword-file-input');
     this.mockPageEl = document.querySelector('.qword-doc-mock');
+    this.loadingSheetEl = document.getElementById('qword-loading-sheet');
     this.inputSink = document.getElementById('qword-input-sink');
     this.qatTitleEl = document.querySelector('.qword-qat-title');
     this.statusPageEl = document.querySelector('.qword-status-page-text');
@@ -574,10 +578,10 @@ export class QWordUI {
         // C1 修復（真點擊無法打字根因，實測事件軌跡坐實）：真實滑鼠輸入下
         // pointerdown 之後瀏覽器仍派發相容 mousedown，其**預設行為按命中測試
         // 把焦點收回 body**——pointerdown handler 同步呼叫的 inputSink.focus()
-        // 先成功（focusin 實錄）再被这道预設撤銷（blur→BODY 實錄），真鍵盤
+        // 先成功（focusin 實錄）再被這道預設撤銷（blur→BODY 實錄），真鍵盤
         // 事件全部落空（探針走程式化 focus 路徑所以綠，放過了這條）。
         // 注意：pointerdown 上的 preventDefault() **擋不住**相容 mouse 事件
-        // （那是 touch 語義），必須在 mousedown 本身拦——見下方 mousedown
+        // （那是 touch 語義），必須在 mousedown 本身攔——見下方 mousedown
         // 監聽。代價是原生文字選取/拖曳預設一併禁用——本外殼的跨段選取由
         // pointermove 自行實作（自繪 selection rect），本來就不依賴原生選取。
 
@@ -905,7 +909,7 @@ export class QWordUI {
       // → compositionend(data=中文)。舊 handler 不辨 isComposing，合成中途的
       // **拼音**就被寫進文件（「zhong」混入正文＋commit 再入一次＝手機打字
       // 必亂碼，用戶「手機無法編輯」的輸入面根因）。修法：合成期 input 一律
-      // 略過（也不清 value，清 value 會打断 IME 合成窗）；compositionend 才是
+      // 略過（也不清 value，清 value 會打斷 IME 合成窗）；compositionend 才是
       // 定稿字串的唯一入文點。value 在 compositionend 清空＝老 Safari
       // 「compositionend 後才發 isComposing=false input」的第二道防線（屆時
       // value 已空，no-op）。
@@ -1104,8 +1108,11 @@ export class QWordUI {
   }
 
   async loadFile(bytes, fileName) {
+    const loadSeq = (this._loadSeq = (this._loadSeq || 0) + 1);
+    this._bootLoadClaimed = true;
     try {
       await this.adapter.init();
+      if (loadSeq !== this._loadSeq) return false;
       const normName = docFormats && typeof docFormats.normalizeImportFileName === 'function'
         ? docFormats.normalizeImportFileName(fileName)
         : String(fileName || '').trim();
@@ -1129,6 +1136,7 @@ export class QWordUI {
       this._abortComposition();
       this.resetImagePickMode();
       await this.renderDocument({ passive: true });
+      if (loadSeq !== this._loadSeq) return false;
       if (typeof window !== 'undefined' && window.innerWidth <= 768) {
         this.dispatchCommand('view:zoom:fit', {}, 'live');
       }
@@ -1367,9 +1375,12 @@ export class QWordUI {
   async renderDocument(opts = {}) {
     if (!this.adapter.engine) return;
 
-    // 隱藏靜態 mock 頁
+    // 隱藏靜態 mock 頁與載入中佔位頁
     if (this.mockPageEl) {
       this.mockPageEl.style.display = 'none';
+    }
+    if (this.loadingSheetEl) {
+      this.loadingSheetEl.style.display = 'none';
     }
 
     // 移除先前繪製的真頁面
@@ -1412,7 +1423,7 @@ export class QWordUI {
    * 修法（禁第二把尺）：基準線用 renderer fillText 的同一算式 (Text.y＋size)，
    * ascent/descent 用同頁 canvas、renderer 同款 font 串對該行 Text 項做
    * measureText().actualBoundingBox——畫面墨跡正是這支尺畫的，caret 蓋墨跡＝
-   * 「高度與文字一致、垂直居中」由幾何保证，跨字級自動對（26pt 標題同式）。
+   * 「高度與文字一致、垂直居中」由幾何保證，跨字級自動對（26pt 標題同式）。
    * 取不到 Text 項／度量支援缺位（empty string 全零框）→ 回 null，呼叫端退 em 框。
    */
   _measureInkAt(canvas, pageIdx, rectJson, sizePt) {
@@ -3398,17 +3409,27 @@ if (typeof window !== 'undefined') {
     //   三條路都在起始頁完成選檔，位元組經本機 pending 鍵交接，零上傳）。
     // 探針照舊呼叫 openDefaultSample()／setFileInputFiles，不走這條，零擾動。
     const params = new URLSearchParams(location.search);
+    const pendingToken = params.get('pending');
     if (params.get('sample') === '1') {
       ui.loadDefaultSample();
     } else if (params.get('blank') === '1') {
       ui.loadBlankDocument();
-    } else {
-      const pendingToken = params.get('pending') || undefined;
+    } else if (pendingToken) {
+      // H1：僅明確帶 ?pending=<token> 才取交接檔；與使用者主動開檔單飛互斥，逾時或錯誤自動退回空白頁免灰底黑洞
       recentStore.takePending(pendingToken).then((rec) => {
-        if (rec && rec.bytes) ui.loadFile(rec.bytes, rec.name || 'document.docx');
+        if (ui._bootLoadClaimed) return;
+        if (rec && rec.bytes) {
+          ui.loadFile(rec.bytes, rec.name || 'document.docx');
+        } else {
+          ui.loadBlankDocument();
+          ui.showFormatHint('暫存交接檔已逾時或已被取用，已為您開啟空白文件');
+        }
       }).catch((err) => {
         console.warn('[QWordUI] 讀取 pending 文件失敗:', err);
+        if (!ui._bootLoadClaimed) ui.loadBlankDocument();
       });
+    } else {
+      ui.loadBlankDocument();
     }
   });
 }

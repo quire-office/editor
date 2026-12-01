@@ -46,9 +46,10 @@ function bootGuard() {
 }
 
 const MAX_FILE_BYTES = MAX_STORE_FILE_BYTES || 50 * 1024 * 1024;
-// S1：起點頁依副檔名路由——試算表走 sheet.html，其餘文件走 word.html。
-const ALLOWED_EXT_RE = /\.(docx|doc|odt|rtf|txt|md|markdown|html|htm|xlsx|ods|csv|tsv|json|xls)$/i;
+// S1／P1：起點頁依副檔名路由——簡報走 slides.html、試算表走 sheet.html，其餘文件走 word.html。
+const ALLOWED_EXT_RE = /\.(docx|doc|odt|rtf|txt|md|markdown|html|htm|xlsx|ods|csv|tsv|json|xls|pptx)$/i;
 const SHEET_EXT_RE = /\.(xlsx|ods|csv|tsv|json|xls)$/i;
+const SLIDE_EXT_RE = /\.(pptx)$/i;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const rows = document.getElementById('rows');
@@ -60,14 +61,18 @@ let cachedItems = [];
 const btnSample = document.getElementById('btn-sample');
 const btnSheetNew = document.getElementById('btn-sheet-new');
 const btnSheetSample = document.getElementById('btn-sheet-sample');
+const btnPptNew = document.getElementById('btn-ppt-new');
 const pick = document.getElementById('pick');
 const drop = document.getElementById('drop');
 const errorBanner = document.getElementById('home-error');
 
 function targetPage(name) {
   // MEDIUM-2（覆核）：路由判斷必須先過 normalizeFileName（剝除零寬等不可見尾碼），
-  // 否則行動端帶尾碼的 .tsv 會誤導向 word.html（檔名比對與實際開檔不同源）。
-  return SHEET_EXT_RE.test(normalizeFileName(name || '')) ? './sheet.html' : './word.html';
+  // 否則行動端帶尾碼的 .tsv／.pptx 會誤導向 word.html（檔名比對與實際開檔不同源）。
+  const norm = normalizeFileName(name || '');
+  if (SLIDE_EXT_RE.test(norm)) return './slides.html';
+  if (SHEET_EXT_RE.test(norm)) return './sheet.html';
+  return './word.html';
 }
 
 function showError(msg) {
@@ -125,7 +130,11 @@ function setEmptyMessage(text) {
 }
 
 function createDocIcon(name = '') {
-  const isSheet = SHEET_EXT_RE.test(normalizeFileName(name || ''));
+  // M3：與 targetPage() 同源——先經 normalizeFileName 剝除行動端零寬／BOM 尾碼，
+  // 再依 SLIDE_EXT_RE（橘紅）／SHEET_EXT_RE（綠）／其餘文件（藍）三色分流。
+  const norm = normalizeFileName(name || '');
+  const isSlide = SLIDE_EXT_RE.test(norm);
+  const isSheet = SHEET_EXT_RE.test(norm);
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', '20');
   svg.setAttribute('height', '20');
@@ -133,10 +142,10 @@ function createDocIcon(name = '') {
   svg.setAttribute('aria-hidden', 'true');
 
   const p1 = document.createElementNS(SVG_NS, 'path');
-  p1.setAttribute('fill', isSheet ? '#107C41' : '#185ABD');
+  p1.setAttribute('fill', isSlide ? '#C43E1C' : (isSheet ? '#107C41' : '#185ABD'));
   p1.setAttribute('d', 'M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z');
   const p2 = document.createElementNS(SVG_NS, 'path');
-  p2.setAttribute('fill', isSheet ? '#33C481' : '#41A5EE');
+  p2.setAttribute('fill', isSlide ? '#F3835D' : (isSheet ? '#33C481' : '#41A5EE'));
   p2.setAttribute('d', 'M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z');
 
   svg.appendChild(p1);
@@ -150,7 +159,7 @@ function validateFile(file) {
   // 尾端附加零寬／雙向／BOM 字元，正則對 raw name 直測會把合法 .odt 硬擋在門外
   // （同 renderer.js normalizeFileName 處理過的 11-09 行動端缺陷，不得回退）。
   if (!ALLOWED_EXT_RE.test(normalizeFileName(file.name || ''))) {
-    showError('僅支援 .docx／.doc／.odt／.rtf／.txt／.md／.html／.xlsx／.ods／.csv／.tsv／.json／.xls 格式的檔案。');
+    showError('僅支援 .docx／.doc／.odt／.rtf／.txt／.md／.html／.xlsx／.ods／.csv／.tsv／.json／.xls／.pptx 格式的檔案。');
     return false;
   }
   if (!file.size || file.size <= 0) {
@@ -289,6 +298,11 @@ if (btnSheetNew) {
 if (btnSheetSample) {
   btnSheetSample.addEventListener('click', () => {
     location.href = './sheet.html?sample=1';
+  });
+}
+if (btnPptNew) {
+  btnPptNew.addEventListener('click', () => {
+    location.href = './slides.html';
   });
 }
 

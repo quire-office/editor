@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';">
+  <link rel="icon" type="image/svg+xml" href="./icons/quire-mark.svg" />
+  <title>Quire 簡報</title>
+  <link rel="stylesheet" href="./css/m365-shell.css">
+  <link rel="stylesheet" href="./css/slides.css">
+</head>
+<body>
+<div class="m365-shell">
+  <aside class="m365-rail" aria-label="Quire 應用程式切換">
+    <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>首頁</span>
+    </a>
+    <div class="m365-rail-divider" role="separator"></div>
+    <a class="m365-rail-item app-word" href="./word.html?blank=1" title="Quire 文件（Word / DOCX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>文件</span>
+    </a>
+    <a class="m365-rail-item app-excel" href="./sheet.html" title="Quire 試算表（Excel / XLSX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>試算表</span>
+    </a>
+    <a class="m365-rail-item app-ppt active" href="./slides.html" aria-current="page" title="Quire 簡報（PPTX）">
+      <svg viewBox="0 0 256 256" aria-hidden="true">
+        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+      </svg>
+      <span>簡報</span>
+    </a>
+  </aside>
+
+  <div class="m365-main">
+    <div class="qp-root">
+      <header class="qp-qat">
+        <div class="qp-qat-left">
+          <a class="qp-brand" href="./index.html">
+            <svg viewBox="0 0 256 256" width="20" height="20" aria-hidden="true">
+              <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
+              <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
+            </svg>
+            <span>Quire 簡報</span>
+          </a>
+          <button type="button" class="qp-btn" data-cmd="file.new" data-requirement="live" aria-label="新建空白簡報">新建</button>
+          <button type="button" class="qp-btn" data-cmd="file.open" data-requirement="live" aria-label="開啟 PPTX 簡報">開啟 .pptx</button>
+          <button type="button" class="qp-btn primary" id="qp-btn-save" data-cmd="file.savePptx" data-requirement="live" title="匯出 .pptx（支援文字、圖形、圖片、表格唯讀投影、超連結與備忘稿；含未支援物件之簡報將改走另存確認）" aria-label="儲存 PPTX 簡報">存為 .pptx</button>
+          <button type="button" class="qp-btn" id="qp-btn-saveas" data-cmd="file.saveAs" data-requirement="live" title="另存為 .pptx、獨立 HTML5、Markdown 或透過列印輸出 PDF" aria-label="另存新檔（可選多種格式）">另存新檔</button>
+          <button type="button" class="qp-btn" data-cmd="edit.undo" data-requirement="live" aria-label="復原">復原</button>
+          <button type="button" class="qp-btn" data-cmd="edit.redo" data-requirement="live" aria-label="重做">重做</button>
+          <input class="qp-filename" id="qp-filename" type="text" value="未命名簡報.pptx" aria-label="簡報檔名">
+        </div>
+        <div class="qp-qat-right">
+          <button type="button" class="qp-btn primary" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片開始放映 (F5)">開始放映</button>
+        </div>
+      </header>
+
+      <div class="qp-toolbar" role="toolbar" aria-label="簡報編輯工具列">
+        <button type="button" class="qp-btn" data-cmd="slide.add" data-requirement="live" aria-label="新增投影片">+ 新增投影片</button>
+        <button type="button" class="qp-btn" data-cmd="slide.duplicate" data-requirement="live" aria-label="複製目前投影片">複製頁</button>
+        <button type="button" class="qp-btn" data-cmd="slide.moveUp" data-requirement="live" aria-label="投影片上移">上移</button>
+        <button type="button" class="qp-btn" data-cmd="slide.moveDown" data-requirement="live" aria-label="投影片下移">下移</button>
+        <button type="button" class="qp-btn" data-cmd="slide.delete" data-requirement="live" aria-label="刪除目前投影片">刪除頁</button>
+        <span class="qp-sep"></span>
+        <button type="button" class="qp-btn" data-cmd="insert.text" data-requirement="live" aria-label="插入文字方塊">文字方塊</button>
+        <button type="button" class="qp-btn" data-cmd="insert.rect" data-requirement="live" aria-label="插入矩形">矩形</button>
+        <button type="button" class="qp-btn" data-cmd="insert.ellipse" data-requirement="live" aria-label="插入圓形">圓形</button>
+        <button type="button" class="qp-btn" data-cmd="insert.image" data-requirement="live" aria-label="插入圖片">圖片</button>
+        <span class="qp-sep"></span>
+        <select class="qp-select" id="qp-font-size" aria-label="字級">
+          <option value="14">14 pt</option>
+          <option value="18">18 pt</option>
+          <option value="20" selected>20 pt</option>
+          <option value="24">24 pt</option>
+          <option value="32">32 pt</option>
+          <option value="44">44 pt</option>
+        </select>
+        <button type="button" class="qp-btn" data-cmd="element.bold" data-requirement="live" aria-label="粗體"><strong>B</strong></button>
+        <button type="button" class="qp-btn" data-cmd="element.italic" data-requirement="live" aria-label="斜體"><em>I</em></button>
+        <input class="qp-color" id="qp-text-color" type="color" value="#111827" title="文字色彩" aria-label="文字色彩">
+        <input class="qp-color" id="qp-fill-color" type="color" value="#fdf0ec" title="填滿色彩" aria-label="填滿色彩">
+        <button type="button" class="qp-btn" data-cmd="element.delete" data-requirement="live" aria-label="刪除選取物件">刪物件</button>
+        <span class="qp-sep"></span>
+        <label style="font-size:12px;color:#605e5c;">背景</label>
+        <input class="qp-color" id="qp-bg-color" type="color" value="#ffffff" title="投影片背景色彩" aria-label="投影片背景色彩">
+        <select class="qp-select" id="qp-theme" aria-label="佈景主題">
+          <option value="">套用主題…</option>
+        </select>
+      </div>
+
+      <div class="qp-lossy-banner" id="qp-lossy-banner" role="alert" hidden></div>
+
+      <div class="qp-workspace">
+        <aside class="qp-thumbs" id="qp-thumbs" aria-label="投影片縮圖清單"></aside>
+        <div class="qp-stage-wrap">
+          <div class="qp-stage-area">
+            <div class="qp-canvas" id="qp-canvas" aria-label="投影片畫布"></div>
+          </div>
+          <div class="qp-notes">
+            <label for="qp-notes">講者備忘稿</label>
+            <textarea id="qp-notes" placeholder="在此輸入本頁講者備忘稿…"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <footer class="qp-status">
+        <span id="qp-status-left">投影片 1 / 1</span>
+        <span id="qp-status-right">已就緒（本機離線）</span>
+      </footer>
+    </div>
+  </div>
+</div>
+
+<div class="qp-present-overlay" id="qp-present-overlay" role="dialog" aria-label="簡報放映模式">
+  <div class="qp-present-stage" id="qp-present-stage"></div>
+  <div class="qp-present-bar">
+    <button type="button" class="qp-btn" id="qp-present-prev" data-requirement="live" aria-label="上一頁">← 上一頁</button>
+    <span id="qp-present-counter">1 / 1</span>
+    <button type="button" class="qp-btn" id="qp-present-next" data-requirement="live" aria-label="下一頁">下一頁 →</button>
+    <button type="button" class="qp-btn" id="qp-present-close" data-requirement="live" aria-label="結束放映">結束放映 (Esc)</button>
+  </div>
+</div>
+
+<input type="file" id="qp-file-pick" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
+<input type="file" id="qp-img-pick" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>
+<div class="qp-toast" id="qp-toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="./js/qslides-ui.js"></script>
+</body>
+</html>

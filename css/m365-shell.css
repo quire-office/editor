@@ -139,6 +139,12 @@
 }
 .m365-rail-item.app-excel.active::before { background: var(--m365-excel); }
 
+.m365-rail-item.app-ppt.active {
+  background: var(--m365-ppt-soft);
+  color: var(--m365-ppt);
+}
+.m365-rail-item.app-ppt.active::before { background: var(--m365-ppt); }
+
 .m365-rail-item.app-ppt.is-disabled {
   opacity: 0.52;
   cursor: not-allowed;
