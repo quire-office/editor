@@ -1,6 +1,6 @@
 {
     "$schema": "編輯器外殼的引擎 wasm 資產清單（進 git 的唯一信任來源）",
-    "version": "0.1.0-beta.18",
+    "version": "0.1.0-beta.19",
     "release_url_template": "https://github.com/quire-office/quire/releases/download/v{version}/{file}",
     "local_fallback_dir": "QUIRE_ENGINE_PKG",
     "local_fallback_hint": "設 QUIRE_ENGINE_PKG=/path/to/quire/shells/web/pkg 允許本機引擎建置降級（僅開發用，CI 禁用）",
@@ -8,13 +8,13 @@
     "assets": [
         {
             "file": "quire_web_bg.wasm",
-            "sha256": "4281a96850ef6816e50b2f8662def1654d1073ff70012e03057e99207ec140ad",
-            "note": "引擎 wasm（CI 建置，v0.1.0-beta.18：X3 XLSX 公式引擎五輪收線（展開預算誠實把關 ExpansionLimit、總幀預算 512 唯一硬閘門、重函式深鏈不爆棧、SUBTOTAL 巢狀／單格、循環引用不落地）＋HOTFIX-R1B 出貨 wasm 殼 Instant panic 死路修復＋structural 標記（打字／刪除必觸 rebuild_derived）＋R1-e 派生層單趟 Scan 效能＋batch2 核心補丁；raw 3,234,032 bytes，digest 實測自 release 下載件）。"
+            "sha256": "1ac1296e114b88a5348ad9ef6592d0ac3c6ac32c0eaacc97b1474975ad4afa00",
+            "note": "引擎 wasm（CI 建置，v0.1.0-beta.19：段落縮排＋頁面尺寸外部包收線——無損 <w:ind> 未動屬性保留（w:firstLineChars／w:start／w:end）、空補丁誠實拒絕（比照 SetSectionProperties，不推 Undo／不設髒旗標）、ECMA-376 hanging 優先讀取修正、caret 縮排尺納入 ParaGrid 三端同尺（caret_rect／caret_at／顯示列表，修「縮排後點字游標錯位一整個縮排寬」）；紅燈卷 w_ind_lossless_guard＋互逆卷 w_ind_caret_roundtrip 雙臂入庫；已知未修邊界：縮排後斷行寬度未縮（不動 break_para 語料分頁）；raw 3,247,695 bytes，digest 實測自 release 下載件）。"
         },
         {
             "file": "quire_web.js",
             "sha256": "a76e05d82d4a4a565b550db634616b79db3c54a3d19ae2535752c27f1117c048",
-            "note": "wasm-bindgen 膠水層（ESM），必須與 wasm 同版本。本版膠水層與 beta.17 逐 bytes 相同（綁定未改），sha 照抄。"
+            "note": "wasm-bindgen 膠水層（ESM），必須與 wasm 同版本。本版膠水層與 beta.17／beta.18 逐 bytes 相同（wasm-bindgen 綁定未改，縮排修復全在 Rust 側），sha 照抄。"
         }
     ]
 }
