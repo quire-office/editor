@@ -84,7 +84,7 @@ const pass = (name, detail) => { results.push({ name, ok: true, detail }); conso
 // ---------- 起環境（headless Chrome 自起，獨立 profile，不借用戶瀏覽器）----------
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'u6-ime-probe-'));
 const chromeChild = spawn(CDP_BIN, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
 
 let cdp = null, ws = null;
 for (let i = 0; i < 50 && !cdp; i++) {
@@ -126,7 +126,7 @@ const pageErrors = [];
 cdp.ws.addEventListener('message', (m) => {
   const d = JSON.parse(m.data);
   if (d.method === 'Runtime.exceptionThrown') pageErrors.push(String(d.params?.exceptionDetails?.exception?.description || d.params?.exceptionDetails?.text || '').slice(0, 160));
-  // 真產品行為自适配（非放縱缺陷）：離頁未儲存提醒（beforeunload）是正確功能——
+  // 真產品行為自適應（非放縱缺陷）：離頁未儲存提醒（beforeunload）是正確功能——
   // 探針以 Page.navigate 程式化換頁必須自動 accept，否則 DPR 第二輪 boot（前輪
   // 已真打字致 isDirty）永久卡在原生確認框，Page.navigate 25s 逾時＝環境假紅。
   if (d.method === 'Page.javascriptDialogOpening') {

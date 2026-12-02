@@ -2,7 +2,7 @@
  * ruler_margin_probe.mjs — 尺標邊界跟隨修復的回退鎖
  *
  * 背景：外部包 v6 的 syncRulerGeometry 宣稱「依邊界預設動態渲染尺標」，但讀的是
- * this.core.state.margins——該鍵在 qword-core 從不存在，實際永远退回 normal 72pt。
+ * this.core.state.margins——該鍵在 qword-core 從不存在，實際永遠退回 normal 72pt。
  * 負控制實錄：修復前切「窄」邊界，主刻度 17→17（不動，假修復）；改用引擎
  * paper_json（getPaper）後 17→19 且內容寬 602→698px。本探針把這個差釘死。
  *
@@ -40,7 +40,7 @@ const pass = (n, d) => { results.push({ n, ok: true, d }); console.log(`  ✓ ${
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-probe-'));
 const chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
 let cdp = null;
 for (let i = 0; i < 40 && !cdp; i++) {
   await new Promise((r) => setTimeout(r, 400));

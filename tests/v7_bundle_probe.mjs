@@ -35,7 +35,7 @@ const pass = (n, d) => { results.push({ n, ok: true, d }); console.log(`  ✓ ${
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v7-probe-'));
 const chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
 let cdp = null;
 for (let i = 0; i < 40 && !cdp; i++) {
   await new Promise((r) => setTimeout(r, 400));
@@ -157,7 +157,7 @@ try {
     else fail('L3 dblclick word', `sel=${sel1} prev=${sel0} err=${JSON.stringify(await evalIn('window.__v7err||[]'))}`);
 
     // 燈4：三擊 → 選段（範圍應 ≥ 雙擊）。
-    // 注意：headless 逐次 clickCount=3 派发間隔 >420ms，產品的連擊推斷閘門會把它
+    // 注意：headless 逐次 clickCount=3 派發間隔 >420ms，產品的連擊推斷閘門會把它
     // 視為新單擊（e.detail 亦為 0），選區誠實歸零——那是探針時序，不是產品缺陷。
     // 真滑鼠三連擊的時序是 ≤420ms，故本燈照實打快速三連擊。
     const fastClick = async (cc) => {
@@ -297,7 +297,7 @@ try {
 
       // 燈10a：智能標記（自動填滿選項鈕）必須在下次互動時收掉——缺陷回歸鎖。
       // 修復前：該鈕只在「下次拖填充柄」時才收，之後永久蓋在填滿範圍右下的儲存格上，
-      // 該格的所有點擊與右鍵都被吞掉（CDP 實錄：填滿後 hit-test 命中钮的 <span>）。
+      // 該格的所有點擊與右鍵都被吞掉（CDP 實錄：填滿後 hit-test 命中鈕的 <span>）。
       const far = await cellPos(8, 6);
       const tagBefore = await evalIn(`(() => { const b=document.querySelector('.qs-autofill-btn'); return b?getComputedStyle(b).display:'no-el'; })()`);
       await mouse('mousePressed', far.x, far.y); await mouse('mouseReleased', far.x, far.y);

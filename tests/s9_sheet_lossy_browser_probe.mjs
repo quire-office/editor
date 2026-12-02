@@ -79,7 +79,7 @@ if (!BASE_URL) {
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 's9s_prof_'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${prof}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank',
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank',
 ], { stdio: 'ignore' });
 procs.push(chrome);
 let ws = null;

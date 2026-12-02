@@ -48,7 +48,7 @@ const pass = (name, detail) => { results.push({ name, ok: true, detail }); conso
 const created = null; // 自起 Chrome（下方），不用用戶瀏覽器的 tab
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'u4h-probe-'));
 const chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
 let ws = null;
 let cdp = null;
 for (let i = 0; i < 40 && !cdp; i++) {
@@ -146,7 +146,7 @@ const typedOk = await evalIn(`(window.QWordEngine.paragraphText(window.__u4hPara
 if (typedOk) pass('燈2 真鍵盤打字進段', `段落 ${target.p} 已含 "${TYPED}"`);
 else fail('燈2 真鍵盤打字進段', `段落 ${target.p} 未見 "${TYPED}"（打字鏈斷點）`);
 
-// 燈3：打完字 focus 仍在（打字後焦点不被搶）＋ caret 推進
+// 燈3：打完字 focus 仍在（打字後焦點不被搶）＋ caret 推進
 const afterState = await evalIn(`(() => ({
   focus: document.activeElement && document.activeElement.id,
   caret: window.QWordEngine.caret,

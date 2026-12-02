@@ -874,7 +874,7 @@ async function runBrowserArm() {
   const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 's9l-label-dl-'));
   const chromeChild = spawn(CHROME, [
     '--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', 'about:blank',
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', '--hide-scrollbars', 'about:blank',
   ], { stdio: 'ignore' });
   const cleanup = () => {
     try { process.kill(-httpChild.pid, 'SIGKILL'); } catch {}

@@ -28,7 +28,7 @@ const pass = (n, d) => { results.push({ n, ok: true, d }); console.log(`  ✓ ${
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'u4k-probe-'));
 const chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
-  '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
 let cdp = null; let ws = null;
 for (let i = 0; i < 40 && !cdp; i++) {
   await new Promise((r) => setTimeout(r, 400));

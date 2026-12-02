@@ -28,6 +28,10 @@ BASE="http://127.0.0.1:${PORT}"
 
 # 需瀏覽器的探針清單（全部實測過：在本 worktree 自起站＋自起 Chrome 下 rc=0）。
 # 逐條列在此處而非 CI 檔，是因為本地開發者也要能用同一條命令跑到同一組閘門。
+# u4k_paragraph_semantics_probe 曾列觀察（CDP 逾時指紋）。實錄更正：真因是本機堆了
+# 69 個孤兒 headless Chrome 搶 CDP（清乾淨後單跑 PASS），屬「同機同時有其他 Chrome」
+# 那一類環境抖動（見 u6 條目），非斷言缺陷；CI 乾淨 runner 無此問題。故轉回 DEFAULT，
+# 且它與 u6 同指紋——若日後 CI 再現同一逾時，先查本機孤兒 Chrome 再懷疑探針。
 DEFAULT_PROBES="u4l_format_scope_probe u5_caret_geometry_probe u5_mobile_editing_probe \
 u5_n_font_ruler_probe u5_ui_fuzz_probe u4f_underline_style_live_probe u4c_ribbon_probe \
 u4g_underline_canvas_probe u4h_typing_focus_probe u4j_startpage_probe \
@@ -63,7 +67,13 @@ if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${PORT}/word.html"; then
   exit 1
 fi
 PROFILE=$(mktemp -d /tmp/gate-honesty-chrome-XXXX)
-"$CHROME" --headless=new --disable-gpu --no-sandbox --user-data-dir="$PROFILE" \
+# --disable-dev-shm-usage：CI runner 的 /dev/shm 通常只有 64MB，Chrome 不打這條起
+# renderer 時會整個崩掉——本倉自己的探針 spawn Chrome 一律帶這條（u4f/u5 系列同規）。
+# 本批次首輪 CI 實測：dev-server 正常 listen（日誌 88B＝listening 行），CDP 30 秒
+# 等不到，chrome.log 爆到 4.5KB（崩潰輸出）。少了這條＝環境缺件型紅燈，與斷言無關，
+# 會把整批瀏覽器閘門永久壓成紅，反而讓「紅燈可見」這個設計目的失效。
+"$CHROME" --headless=new --disable-gpu --no-sandbox --disable-dev-shm-usage \
+  --user-data-dir="$PROFILE" \
   --remote-debugging-port="$CDP_PORT" --remote-allow-origins='*' --no-first-run \
   --no-default-browser-check --hide-scrollbars about:blank >"$OUT_DIR/chrome.log" 2>&1 &
 CHR=$!
@@ -86,6 +96,16 @@ for _ in $(seq 1 30); do
 done
 if [ "$READY" != 1 ]; then
   echo "❌ 就緒失敗：自己的 dev-server 沒起來（EADDRINUSE？）或 CDP 沒起來（見 $OUT_DIR/dev-server.log 與 chrome.log）"
+  # 證據必須進 CI 日誌，不能只留一行「見某某檔案」：本倉首輪 CI 就是栽在這裡——
+  # workflow 的 failure() 步驟用 tail 抓 glob 結果什麼都沒印出來（Chrome 的 \r 型輸出
+  # 讓 GitHub 日誌渲染吞掉整段），根因只能靠檔案尺寸猜。失敗路徑直接 cat 兩份日誌，
+  # 每行加前綴避開 \r 吞噬，證據必現。
+  echo "--- dev-server.log（前 40 行）---"
+  head -40 "$OUT_DIR/dev-server.log" 2>/dev/null | sed 's/^/[dev-server] /' || true
+  echo "--- chrome.log（前 60 行，\r 已轉 \n）---"
+  tr '\r' '\n' < "$OUT_DIR/chrome.log" 2>/dev/null | head -60 | sed 's/^/[chrome] /' || true
+  echo "--- 端口佔用狀態 ---"
+  (ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null) | grep -E ":$PORT|:$CDP_PORT" | sed 's/^/[ports] /' || echo "[ports] $PORT/$CDP_PORT 無人監聽"
   exit 1
 fi
 # 內容指紋：serve 的 word.html 必須逐 bytes 等於本 worktree 的 word.html，否則就是
