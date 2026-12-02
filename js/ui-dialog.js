@@ -362,7 +362,7 @@ export function promptText(opts = {}) {
     input.type = 'text';
     input.id = `${uid}-i`;
     input.value = String(value ?? '');
-    // maxLength 只接受合理整數：null／負數指派進去會丟 DOMException，呼叫端一个小
+    // maxLength 只接受合理整數：null／負數指派進去會丟 DOMException，呼叫端一個小
     // 疏忽就能讓對話框根本開不出來。
     if (Number.isInteger(maxLength) && maxLength > 0) input.maxLength = maxLength;
     input.placeholder = placeholder;

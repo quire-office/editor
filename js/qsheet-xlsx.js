@@ -292,7 +292,7 @@ export const XLSX_UNSUPPORTED_LABELS = Object.freeze({
   hyperlink: '超連結',
 });
 
-/** 掃描 zip 成員與工作表 XML，回報我們讀不进去的內容清單 [{kind, count}]。 */
+/** 掃描 zip 成員與工作表 XML，回報我們讀不進去的內容清單 [{kind, count}]。 */
 function detectUnsupportedParts(entries) {
   const tally = new Map();
   const bump = (kind) => tally.set(kind, (tally.get(kind) || 0) + 1);

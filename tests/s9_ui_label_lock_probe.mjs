@@ -1130,7 +1130,7 @@ export async function runS9LabelLockProbe(opts = {}) {
   // 誠實計數契約（S9-E gate_report 口徑）：跳過必須具名且與「通過」分開寫。
   // 只有兩種情形算跳過：(a) 呼叫端明確要求跳（opts.skipBrowser／S9L_SKIP_BROWSER），
   // (b) Chrome 前提真的缺件（CHROME_BIN 與預設路徑都不存在）。其他一律照跑，
-  // 跑壞了擲錯＝紅燈（B* 可執行斷言），不准把環境問題靜吞成綠。
+  // 跑壞了擲錯＝紅燈（B* 可執行斷言），不得把環境問題靜吞成綠。
   const chromeMissing = !fs.existsSync(CHROME);
   const skipRequested = !!(opts.skipBrowser || process.env.S9L_SKIP_BROWSER);
   let browserSkipReason = '';

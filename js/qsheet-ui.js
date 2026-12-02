@@ -1330,7 +1330,7 @@ function executeAutoFillInner(src, dst, dir, requestedMode) {
   // core.undo() 會靜默抹掉填滿之前的無關編輯（資料遺失）。
   // 現在：① 快照直接當作回滾點（不靠 undo 猜），② 版本／工作表不符就拒絕重套。
   // H7 修復（5）：填滿不得寫進「被合併範圍遮蔽」的儲存格——那些格畫面上看不見，
-  // 但 SUM() 之类公式會把它們算進去，形成隱性資料污染。命中就整格跳過。
+  // 但 SUM() 之類公式會把它們算進去，形成隱性資料污染。命中就整格跳過。
   const mergesAtFill = (sheet.merges || []);
   const hiddenByMerge = (r, c) => mergesAtFill.some((m) =>
     r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2 && !(r === m.r1 && c === m.c1));

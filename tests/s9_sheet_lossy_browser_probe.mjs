@@ -8,7 +8,7 @@
  * 三盞燈（全部走用戶真實路徑，不程式化注入值）：
  *  T1 開「僅圖表」檔 → 必須看到拒開提示，且不得出現「已開啟」假成功
  *  T2 開「含樞紐分析表」檔 → 橫幅 visible 且 role=alert、狀態列示「唯讀」、
- *     真鍵盤敲字必須不落进儲存格（且給出反饋，不是靜默無反應）
+ *     真鍵盤敲字必須不落進儲存格（且給出反饋，不是靜默無反應）
  *  T3 開正常檔 → 橫幅 hidden、真打字照常寫入（證明紅線沒誤殺正常編輯）
  *
  * 用法：node tests/s9_sheet_lossy_browser_probe.mjs
@@ -66,7 +66,7 @@ const procs = [];
 const cleanup = () => { for (const p of procs) { try { p.kill('SIGKILL'); } catch {} } };
 process.on('exit', cleanup);
 
-// ---- 靜態伺服（未給 URL 時自起，绝不借他人的 port）----
+// ---- 靜態伺服（未給 URL 時自起，絕不借他人的 port）----
 let BASE_URL = process.env.S9S_URL;
 if (!BASE_URL) {
   const srv = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
