@@ -294,18 +294,24 @@
 
   /* 手機版響應式微調 */
   @media (max-width: 900px) {
-    .create-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .create-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 768px) {
-    .hub-header { padding: 0 14px; height: 52px; }
+    .hub-header { padding: 0 12px; height: 52px; gap: 10px; }
     .hub-privacy-pill, .hub-badge { display: none; }
-    .hub-brand { font-size: 15px; gap: 7px; }
-    .hub-search-wrap { max-width: none; }
-    .hub-content { padding: 18px 14px 28px; }
-    .hub-greeting { font-size: 18px; margin-bottom: 14px; }
-    .create-grid { gap: 10px; }
-    .tile { padding: 14px 12px; gap: 8px; }
-    .sample-strip { grid-template-columns: 1fr; }
+    .hub-brand { font-size: 14px; gap: 6px; white-space: nowrap; flex-shrink: 0; }
+    .hub-search-wrap { max-width: none; min-width: 0; flex: 1; }
+    .hub-search { font-size: 12.5px; padding: 6px 10px 6px 32px; }
+    .hub-content { padding: 16px 12px 28px; }
+    .hub-greeting { font-size: 18px; margin-bottom: 12px; }
+    .create-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .tile { padding: 13px 12px; gap: 8px; }
+    .tile-icon-box { width: 34px; height: 34px; border-radius: 8px; }
+    .tile-icon-box svg { width: 21px; height: 21px; }
+    .tile .t { font-size: 13.5px; }
+    .tile .d { font-size: 11.5px; line-height: 1.45; }
+    .sample-strip { grid-template-columns: 1fr; gap: 10px; }
+    .sample-btn { padding: 11px 12px; }
     .row { padding: 11px 12px; }
     .row .meta { display: none; }
   }

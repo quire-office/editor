@@ -36,6 +36,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_URL = process.env.U4F_URL || 'http://127.0.0.1:8791/word.html';
 const OUT = process.env.U4F_OUT || path.join(ROOT, 'evidence/word-ui-u4f-underline-live-evidence.json');
+// 全新 checkout（CI／新 worktree）沒有 evidence/ 目錄：不自己建就會 writeFileSync
+// ENOENT → rc=2 假紅（本機綠只是工作樹剛好留了這目錄，不是探針沒問題）。
+fs.mkdirSync(path.dirname(OUT), { recursive: true });
 const CDP_HTTP = process.env.CDP_URL || 'http://127.0.0.1:9222';
 
 /** 頁面 main world 內執行（序列化注入，禁閉包引用）。 */

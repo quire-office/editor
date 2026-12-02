@@ -1441,57 +1441,6 @@ body, html {
   stroke: #104599;
 }
 
-/* 剪貼簿／字型／段落／編輯／插入／版面配置 M365 Fluent 圖示配色 */
-[data-command="clipboard:paste"] svg,
-[data-command="clipboard:format-painter"] svg,
-[data-command="insert:header"] svg,
-[data-command="insert:footer"] svg,
-[data-command="insert:page-number"] svg {
-  color: #c27d14;
-}
-[data-command="clipboard:cut"] svg {
-  color: #5b6978;
-}
-[data-command="clipboard:copy"] svg,
-[data-command="editing:find"] svg,
-[data-command="editing:replace"] svg,
-[data-command="editing:select"] svg,
-[data-command="paragraph:bullets"] svg,
-[data-command="paragraph:numbering"] svg,
-[data-command="paragraph:multilevel"] svg,
-[data-command="paragraph:decrease-indent"] svg,
-[data-command="paragraph:increase-indent"] svg,
-[data-command="paragraph:line-spacing"] svg,
-[data-command="cell:v-align-top"] svg,
-[data-command="cell:v-align-center"] svg,
-[data-command="cell:v-align-bottom"] svg,
-[data-command="insert:table"] svg,
-[data-command="insert:pictures"] svg,
-[data-command="insert:shapes"] svg,
-[data-command="insert:icons"] svg,
-[data-command="insert:chart"] svg,
-[data-command="insert:hyperlink"] svg,
-[data-command="insert:equation"] svg,
-[data-command="insert:symbol"] svg,
-[data-command="design:layout-margins"] svg,
-[data-command="design:layout-direction"] svg,
-[data-command="design:layout-size"] svg,
-[data-command="design:layout-columns"] svg,
-[data-command="file:save"] svg,
-[data-command="file:open"] svg,
-[data-command="file:new-blank"] svg {
-  color: #185abd;
-}
-[data-command="font:clear-formatting"] svg {
-  color: #c43e5c;
-}
-[data-command="format:highlight"] svg {
-  color: #c8960c;
-}
-[data-command="insert:comment"] svg,
-[data-command="review:new-comment"] svg {
-  color: #107c41;
-}
 .qword-btn.is-pending svg {
   opacity: 0.55;
 }
@@ -1694,4 +1643,71 @@ body, html {
   height: 1px;
   background: #edebe9;
   margin: 4px 6px;
+}
+
+/* === 手機觸控文字選取控點（水滴滑桿）與懸浮操作列 === */
+.qword-real-page,
+.qword-page-canvas,
+.qword-caret-layer {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
+}
+.qword-sel-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 12;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  cursor: ew-resize;
+}
+.qword-sel-handle::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: #185abd;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  border-radius: 50%;
+}
+.qword-sel-handle.start::before {
+  border-top-right-radius: 2px;
+}
+.qword-sel-handle.end::before {
+  border-top-left-radius: 2px;
+}
+.qword-touch-bar {
+  position: fixed;
+  z-index: 3250;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  background: #ffffff;
+  border: 1px solid #d1d1d1;
+  border-radius: 999px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18);
+  user-select: none;
+}
+.qword-touch-bar button {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #242424;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qword-touch-bar button:active,
+.qword-touch-bar button:hover {
+  background: #f3f2f1;
 }

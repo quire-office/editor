@@ -91,7 +91,7 @@ export class QWordUI {
     this.syncStateToUI();
     if (typeof window !== 'undefined') {
       // M1 修復：這三條監聽原本**沒綁 this._ac.signal** → destroy() 的 abort()
-      // 解不掉它們，整個 QWordUI 實例（含 adapter/wasm 引用）被闭包永久釘住。
+      // 解不掉它們，整個 QWordUI 實例（含 adapter/wasm 引用）被閉包永久釘住。
       const sig = { signal: this._ac.signal };
       // M2 修復：捲動/縮放每顆事件都同步重算尺標（含 getPaper()＋整頁 DisplayList
       // 反序列化）→ 高刷螢幕下每幀好幾輪。改 rAF 節流：同幀內多顆事件合併一次。
@@ -151,7 +151,7 @@ export class QWordUI {
     this._ac.abort();
     this._disarmCompositionWatchdog();
     // M1 修復：destroy 原本沒清 rAF 節流、沒關右鍵選單、沒收邊界導引線 →
-    // 導覽線與浮層殘留在 DOM（且 _hMarginGuidelineEl 还被已死實例闭抱住）。
+    // 導覽線與浮層殘留在 DOM（且 _hMarginGuidelineEl 還被已死實例閉抱住）。
     if (this._syncRulerSoon) this._syncRulerSoon.cancel();
     this._closeWordContextMenu();
     if (this._hMarginGuidelineEl) { this._hMarginGuidelineEl.remove(); this._hMarginGuidelineEl = null; }
@@ -601,7 +601,22 @@ export class QWordUI {
       let isPointerDown = false;
       let startPos = null;
 
+      const clearTouchLongPress = () => {
+        if (this._touchLongPressTimer) {
+          clearTimeout(this._touchLongPressTimer);
+          this._touchLongPressTimer = null;
+        }
+      };
+
+      this.pageContainer.addEventListener('touchstart', () => {
+        this._lastPointerType = 'touch';
+      }, { passive: true, signal: this._ac.signal });
+
       this.pageContainer.addEventListener('pointerdown', (e) => {
+        this._lastPointerType = e.pointerType || 'mouse';
+        if (e.target && e.target.closest && e.target.closest('.qword-sel-handle')) return;
+        clearTouchLongPress();
+        this._touchLongPressHandled = false;
         // HIGH（PM 親驗實錄）：原本這裡 `if (e.button !== 0) return` 直接早退，
         // 使得下方 `e.button === 2` 的「右鍵保留選區」分支**永遠是死碼**，而且
         // 游標在表外時直接對表格格按右鍵，adapter.caret 沒進去該格 →
@@ -692,6 +707,31 @@ export class QWordUI {
               this._dragMoved = false;
               this.adapter.caret = pos;
               this.adapter.selection = null;
+              if (this._lastPointerType === 'touch' && e.button === 0) {
+                const pressX = e.clientX;
+                const pressY = e.clientY;
+                const pressPos = pos;
+                this._touchLongPressTimer = setTimeout(() => {
+                  this._touchLongPressTimer = null;
+                  this._touchLongPressHandled = true;
+                  isPointerDown = false;
+                  startPos = null;
+                  const range = this._wordRangeAt(this.adapter.paragraphText(pressPos.para) || '', pressPos.cp);
+                  if (range.end > range.start) {
+                    this.adapter.selection = {
+                      target: 'Body',
+                      start: { para: pressPos.para, cp: range.start },
+                      end: { para: pressPos.para, cp: range.end }
+                    };
+                    this.adapter.caret = { para: pressPos.para, cp: range.end };
+                    this.renderCaret();
+                    this.renderSelection();
+                    this.syncEngineStats();
+                  } else {
+                    this._openWordContextMenu(pressX, pressY);
+                  }
+                }, 380);
+              }
             } else {
               isPointerDown = false;
               startPos = null;
@@ -766,6 +806,11 @@ export class QWordUI {
         });
       };
       window.addEventListener('pointermove', (e) => {
+        if (this._touchLongPressTimer && this._dragOriginPx) {
+          if (Math.hypot(e.clientX - this._dragOriginPx.x, e.clientY - this._dragOriginPx.y) > 8) {
+            clearTouchLongPress();
+          }
+        }
         if (!isPointerDown || !startPos || !this.adapter.engine) return;
         if (!this._dragMoved && this._dragOriginPx) {
           if (Math.hypot(e.clientX - this._dragOriginPx.x, e.clientY - this._dragOriginPx.y) < 3) return;
@@ -798,6 +843,7 @@ export class QWordUI {
       }, { signal: this._ac.signal });
 
       const onPointerEnd = () => {
+        clearTouchLongPress();
         if (isPointerDown) {
           isPointerDown = false;
           startPos = null;
@@ -825,6 +871,43 @@ export class QWordUI {
       this.pageContainer.addEventListener('contextmenu', (e) => {
         if (!e.target || !e.target.closest || !e.target.closest('.qword-real-page')) return;
         e.preventDefault();
+        clearTouchLongPress();
+        const isTouchCtx = e.pointerType === 'touch'
+          || this._lastPointerType === 'touch'
+          || Boolean(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents);
+        if (isTouchCtx) {
+          isPointerDown = false;
+          startPos = null;
+          if (!this.adapter.getSelectedText()) {
+            const realPage = e.target.closest('.qword-real-page');
+            const pageIndex = realPage ? parseInt(realPage.getAttribute('data-page-index'), 10) : 0;
+            const canvas = realPage ? realPage.querySelector('.qword-page-canvas') : null;
+            const rect = canvas ? canvas.getBoundingClientRect() : null;
+            if (rect && rect.width > 0 && this.adapter.engine) {
+              const dl = this.adapter.getPageDisplayList(pageIndex);
+              const widthPt = (dl && dl.width_pt) || 595;
+              const scale = rect.width / widthPt;
+              const pos = this.adapter.caretAt(pageIndex, (e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
+              if (pos) {
+                const range = this._wordRangeAt(this.adapter.paragraphText(pos.para) || '', pos.cp);
+                if (range.end > range.start) {
+                  this.adapter.selection = {
+                    target: 'Body',
+                    start: { para: pos.para, cp: range.start },
+                    end: { para: pos.para, cp: range.end }
+                  };
+                  this.adapter.caret = { para: pos.para, cp: range.end };
+                  this.renderCaret();
+                  this.renderSelection();
+                  this.syncEngineStats();
+                }
+              }
+            }
+          } else {
+            this._renderSelectionHandles();
+          }
+          return;
+        }
         this._openWordContextMenu(e.clientX, e.clientY);
       }, { signal: this._ac.signal });
     }
@@ -1712,7 +1795,8 @@ export class QWordUI {
 
   renderSelection() {
     if (!this.pageContainer) return;
-    this.pageContainer.querySelectorAll('.qword-selection-rect').forEach(el => el.remove());
+    this.pageContainer.querySelectorAll('.qword-selection-rect, .qword-sel-handle').forEach(el => el.remove());
+    document.getElementById('qword-touch-bar')?.remove();
     // M2 修復（PM 親驗實錄）：本輪繪製中每行都會要 DisplayList（_appendSelectionRect
     // 取一次、_measureLineEnvelope 又取一次）。40 行選取 = 每幀 80 次整頁
     // JSON 反序列化，拖曳選取直接掉幀。改成本輪快取：同頁只取一次。
@@ -1768,6 +1852,128 @@ export class QWordUI {
         this._appendSelectionRect(currentLine);
       }
     }
+    this._renderSelectionHandles();
+  }
+
+  _renderSelectionHandles() {
+    if (!this.pageContainer || !this.adapter.selection) return;
+    const isTouchLike = this._lastPointerType === 'touch'
+      || (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    if (!isTouchLike) return;
+
+    const rects = Array.from(this.pageContainer.querySelectorAll('.qword-selection-rect'));
+    if (!rects.length) return;
+    const first = rects[0];
+    const last = rects[rects.length - 1];
+
+    const attachHandle = (rectEl, side) => {
+      const layer = rectEl.parentElement;
+      if (!layer) return;
+      const h = document.createElement('div');
+      h.className = `qword-sel-handle ${side}`;
+      h.setAttribute('data-handle', side);
+      h.setAttribute('aria-label', side === 'start' ? '調整選取起點' : '調整選取終點');
+      const leftPx = side === 'start'
+        ? parseFloat(rectEl.style.left || '0')
+        : (parseFloat(rectEl.style.left || '0') + parseFloat(rectEl.style.width || '0'));
+      const topPx = parseFloat(rectEl.style.top || '0') + parseFloat(rectEl.style.height || '0') - 2;
+      h.style.left = `${Math.round(leftPx)}px`;
+      h.style.top = `${Math.round(topPx)}px`;
+
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this._lastPointerType = e.pointerType || 'touch';
+        try { h.setPointerCapture(e.pointerId); } catch {}
+
+        const cmpPos = (a, b) => (a.para !== b.para ? a.para - b.para : a.cp - b.cp);
+        let sel = this.adapter.selection;
+        let anchor = cmpPos(sel.start, sel.end) <= 0
+          ? (side === 'start' ? { ...sel.end } : { ...sel.start })
+          : (side === 'start' ? { ...sel.start } : { ...sel.end });
+
+        const pages = Array.from(this.pageContainer.querySelectorAll('.qword-real-page')).map(p => {
+          const cv = p.querySelector('.qword-page-canvas');
+          return cv ? { el: p, rect: cv.getBoundingClientRect() } : null;
+        }).filter(Boolean);
+
+        const onMove = (mv) => {
+          mv.preventDefault();
+          let best = null; let bestD = Infinity;
+          for (const it of pages) {
+            const dx = Math.max(it.rect.left - mv.clientX, 0, mv.clientX - it.rect.right);
+            const dy = Math.max(it.rect.top - mv.clientY, 0, mv.clientY - it.rect.bottom);
+            if (dx + dy < bestD) { bestD = dx + dy; best = it; }
+          }
+          if (!best || !best.rect.width) return;
+          const pageIndex = parseInt(best.el.getAttribute('data-page-index'), 10);
+          const dl = this.adapter.getPageDisplayList(pageIndex);
+          const widthPt = (dl && dl.width_pt) || 595;
+          const scale = best.rect.width / widthPt;
+          const cx = Math.min(Math.max(mv.clientX, best.rect.left), best.rect.right - 1);
+          const cy = Math.min(Math.max(mv.clientY - 12, best.rect.top), best.rect.bottom - 1);
+          const nextPos = this.adapter.caretAt(pageIndex, (cx - best.rect.left) / scale, (cy - best.rect.top) / scale);
+          if (!nextPos) return;
+          if (cmpPos(nextPos, anchor) === 0) return;
+          this.adapter.selection = cmpPos(nextPos, anchor) < 0
+            ? { target: 'Body', start: nextPos, end: anchor }
+            : { target: 'Body', start: anchor, end: nextPos };
+          this.adapter.caret = nextPos;
+          this.renderCaret();
+          this.renderSelection();
+        };
+
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          this.syncEngineStats();
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+
+      layer.appendChild(h);
+    };
+
+    attachHandle(first, 'start');
+    attachHandle(last, 'end');
+
+    const bar = document.createElement('div');
+    bar.id = 'qword-touch-bar';
+    bar.className = 'qword-touch-bar';
+    const actions = [
+      { label: '複製', run: () => this.handleClipboardCopy(false) },
+      { label: '剪下', run: () => this.handleClipboardCopy(true) },
+      { label: '貼上', run: () => this.handleClipboardPaste() },
+      { label: '全選', run: () => this.dispatchCommand('editing:select', { mode: 'all' }, 'live') },
+      { label: '格式…', run: () => {
+        const br = bar.getBoundingClientRect();
+        this._openWordContextMenu(br.left, br.bottom + 6);
+      }},
+    ];
+    for (const a of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = a.label;
+      btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        bar.remove();
+        a.run();
+      });
+      bar.appendChild(btn);
+    }
+    document.body.appendChild(bar);
+    const fr = first.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const x = Math.min(Math.max(8, fr.left), Math.max(8, window.innerWidth - br.width - 8));
+    const y = fr.top - br.height - 10 > 56
+      ? fr.top - br.height - 10
+      : Math.min(window.innerHeight - br.height - 64, last.getBoundingClientRect().bottom + 34);
+    bar.style.left = `${Math.round(x)}px`;
+    bar.style.top = `${Math.round(y)}px`;
   }
 
   _appendSelectionRect(rectData) {
