@@ -151,9 +151,9 @@
               </button>
             </div>
             <div class="qs-row">
-              <button class="qs-btn qs-btn-sm" data-cmd="format.merge" data-requirement="live" aria-label="合併或取消合併儲存格">
+              <button class="qs-btn qs-btn-sm" data-cmd="format.merge" data-requirement="live" title="合併或取消合併選取範圍（僅合併範圍，不改變儲存格對齊）" aria-label="合併或取消合併儲存格">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4.5 8h7M6 6.5L4.5 8 6 9.5M10 6.5L11.5 8 10 9.5"/></svg>
-                <span>跨欄置中</span>
+                <span>合併儲存格</span>
               </button>
             </div>
           </div>
@@ -313,6 +313,9 @@
     </div>
   </nav>
 
+  <!-- S9-01：降級匯入橫幅（對照 Slides qp-lossy-banner；role=alert 讓報讀器立即播報） -->
+  <div class="qs-lossy-banner" id="qs-lossy-banner" role="alert" hidden></div>
+
   <!-- 3. Excel 經典公式列（名稱方塊 + ✕ ✓ fx + 公式輸入） -->
   <div class="qs-formula-bar">
     <input class="qs-name-box" id="qs-name-box" type="text" value="A1" aria-label="儲存格參照位置" title="輸入儲存格位址（如 B5）並按 Enter 跳轉" />
@@ -342,7 +345,7 @@
 
   <!-- 5. 工作表分頁列 -->
   <div class="qs-sheet-bar">
-    <div class="qs-sheet-tabs" id="qs-sheet-tabs" role="tablist"></div>
+    <div class="qs-sheet-tabs" id="qs-sheet-tabs" role="tablist" aria-label="工作表分頁"></div>
     <button class="qs-sheet-add" data-cmd="sheet.addSheet" data-requirement="live" title="新增工作表" aria-label="新增工作表">+</button>
   </div>
 

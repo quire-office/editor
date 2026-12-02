@@ -6,18 +6,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as coreMod from '../js/qslides-core.js';
 import * as pptxMod from '../js/qslides-pptx.js';
+import { createGateReporter, skipTail, strictNotice, strictFailLine } from './gate_report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-let skipped = 0;
+// S9-E 誠實計數：跳過項一律逐條具名進尾語，嚴格模式（QUIRE_GATE_STRICT=1）算紅。
+const gate = createGateReporter();
+let redFailures = 0;
 
 const assert = (cond, msg) => {
-  if (!cond) throw new Error(`FAIL: ${msg}`);
+  if (!cond) {
+    redFailures += 1;
+    throw new Error(`FAIL: ${msg}`);
+  }
   console.log(`  ✓ ${msg}`);
 };
 
+// 呼叫端傳「舊 [SKIP] 行」的訊息文字（保持同族輸出），此處拆出名稱與原因再入冊。
 const skip = (msg) => {
-  skipped += 1;
-  console.log(`  [SKIP] ${msg}`);
+  const bare = String(msg).replace(/^跳過/, '').trim();
+  const m = /^外部語料實測(.*)$/.exec(bare);
+  if (m) gate.skip('外部真實 .pptx 語料實測', `未執行原因：${m[1]}`, '真實政府簡報的解析回歸（合成 PPTX 覆蓋不到群組／表格／佔位符實態）');
+  else gate.skip(bare || '未命名檢查', '原因未標', '無法歸檔——請補原因');
 };
 
 /** 構造最小合法合成 PPTX，供離線對抗回退鎖使用（零外部檔依賴）。 */
@@ -451,10 +460,98 @@ function makeSyntheticPptxWithMedia({ slideXml, slideRelsXml, mediaName, mediaBy
     'R2-F 內部跳頁連結匯出不帶 TargetMode="External"');
 }
 
-console.log('======================================================================');
-if (skipped > 0) {
-  console.log(` 自檢結果: PASS（跳過 ${skipped} 項）— Quire Slides (P1) 已通過其餘全部檢查。`);
-} else {
-  console.log(' 自檢結果: PASS — Quire Slides (P1) 通過全部檢查（0 跳過）。');
+// ============ S9 z 序回退鎖（右鍵「上移一層／下移一層」必崩潰缺陷，逐條釘死） ============
+{
+  // S9-A：nudgeElementZOrder 不得拋錯（改前 this.notify 不存在 → TypeError），
+  // 且呼叫後 elements 陣列順序真的改變（渲染與匯出皆依陣列順序＝圖層）。
+  const zc = new coreMod.QSlidesCore();
+  zc.loadPresentation({ fileName: 'z.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 'z1', kind: 'text', x: 10, y: 10, w: 200, h: 40, text: '底' },
+    { id: 'z2', kind: 'text', x: 30, y: 30, w: 200, h: 40, text: '中' },
+    { id: 'z3', kind: 'text', x: 50, y: 50, w: 200, h: 40, text: '頂' },
+  ] }], widthPt: 960, heightPt: 540 });
+  const idsBefore = zc.getState().slides[0].elements.map((e) => e.id);
+  let zErr = null;
+  let zOk = null;
+  try {
+    zOk = zc.nudgeElementZOrder('z1', 1);
+  } catch (err) {
+    zErr = err;
+  }
+  assert(zErr === null, `S9-A nudgeElementZOrder 不得拋例外（改前 this.notify 不存在→TypeError 崩潰）${zErr ? `：${zErr.message}` : ''}`);
+  assert(zOk === true, 'S9-A nudgeElementZOrder 成功路徑回 true（非假成功）');
+  const idsAfter = zc.getState().slides[0].elements.map((e) => e.id);
+  assert(String(idsBefore) === 'z1,z2,z3' && String(idsAfter) === 'z2,z1,z3',
+    `S9-A z 序回退鎖：上移一層後陣列順序確實改寫 (${idsBefore}→${idsAfter}) 預期 z2,z1,z3`);
 }
+{
+  // S9-B：事件必須真的發出，且事件名沿用同族 'slides:mutated'（UI 的 core.subscribe
+  // 只認既有家族名；發出第三種命名或不發，右鍵選單對使用者一律零反應）。
+  const zc = new coreMod.QSlidesCore();
+  zc.loadPresentation({ fileName: 'z.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 'z1', kind: 'text', x: 10, y: 10, w: 200, h: 40, text: '底' },
+    { id: 'z2', kind: 'text', x: 30, y: 30, w: 200, h: 40, text: '頂' },
+  ] }], widthPt: 960, heightPt: 540 });
+  const seen = [];
+  zc.subscribe((type, payload) => seen.push({ type, payload }));
+  const ok = zc.nudgeElementZOrder('z1', 1);
+  assert(ok === true && seen.length === 1 && seen[0].type === 'slides:mutated',
+    `S9-B z 序變動必須發出 'slides:mutated'（同族命名）實得 ${JSON.stringify(seen.map((s) => s.type))}`);
+}
+{
+  // S9-C：已在頂層須誠實回絕 false —— 不改順序、不推 undo、不發事件，
+  // 且不得被改成「假成功回 true」（UI 靠 false 彈「已在最上層」提示）。
+  const zc = new coreMod.QSlidesCore();
+  zc.loadPresentation({ fileName: 'z.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 'z1', kind: 'text', x: 10, y: 10, w: 200, h: 40, text: '底' },
+    { id: 'z2', kind: 'text', x: 30, y: 30, w: 200, h: 40, text: '頂' },
+  ] }], widthPt: 960, heightPt: 540 });
+  const seen = [];
+  zc.subscribe((type) => seen.push(type));
+  const idsBefore = zc.getState().slides[0].elements.map((e) => e.id);
+  const topFalse = zc.nudgeElementZOrder('z2', 1);   // 已在頂層
+  const botFalse = zc.nudgeElementZOrder('z1', -1);  // 已在底層
+  const missingFalse = zc.nudgeElementZOrder('nope', 1);
+  const idsAfter = zc.getState().slides[0].elements.map((e) => e.id);
+  assert(topFalse === false && botFalse === false && missingFalse === false,
+    `S9-C 已在頂／底層與查無物件一律誠實回 false（頂=${topFalse} 底=${botFalse} 查無=${missingFalse}）`);
+  assert(String(idsBefore) === String(idsAfter) && seen.length === 0,
+    `S9-C 誠實回絕不得順手改順序或亂發事件（順序=${idsAfter} 事件=${JSON.stringify(seen)}）`);
+}
+{
+  // S9-D：唯讀投影不得被 z 序指令推動（與 updateElement/deleteElement 同一守門）。
+  const zc = new coreMod.QSlidesCore();
+  zc.loadPresentation({ fileName: 'z.pptx', slides: [{ background: '#FFFFFF', elements: [
+    { id: 't1', kind: 'table', readonly: true, x: 0, y: 0, w: 100, h: 50, rows: [['a']], text: 'a' },
+    { id: 'z2', kind: 'text', x: 30, y: 30, w: 200, h: 40, text: '頂' },
+  ] }], widthPt: 960, heightPt: 540 });
+  const idsBefore = zc.getState().slides[0].elements.map((e) => e.id);
+  assert(zc.nudgeElementZOrder('t1', 1) === false
+    && String(zc.getState().slides[0].elements.map((e) => e.id)) === String(idsBefore),
+    'S9-D nudgeElementZOrder 唯讀守門（readonly 不得被推層）');
+}
+// S9-E：靜態回退鎖——notify 於 qslides-core.js 的**可執行碼**零命中（防止同型崩潰再次被引入）。
+// 先剝掉行註解與區塊註解再掃，否則本檔解釋此缺陷的註解會自己踩雷（已踩過一次）。
+const coreSrcForNotify = fs.readFileSync(path.join(ROOT, 'js/qslides-core.js'), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
+assert(!/\bthis\.notify\s*\(/.test(coreSrcForNotify),
+  'S9-E 靜態鎖：js/qslides-core.js 可執行碼不得出現 this.notify(（該類別只有 _emit）');
+
 console.log('======================================================================');
+// S9-E 尾語：跳過項逐條具名寫進尾語＋明細列「未執行」，嚴格模式下未執行即算紅。
+if (redFailures > 0) {
+  console.log(` 自檢結果: FAIL（${redFailures} 紅）— Quire Slides (P1) 未通過。`);
+  process.exit(1);
+}
+// 嚴格模式且有跳過時，螢幕上也不得寫 PASS（rc 已經是紅，字面綠燈就是瞞螢幕）。
+const strictLine = strictFailLine(gate, ' 自檢結果: ');
+if (strictLine) {
+  console.log(strictLine);
+} else {
+  console.log(` 自檢結果: PASS${skipTail(gate, 0)} — Quire Slides (P1) 已通過全部「有執行」的檢查。`);
+}
+for (const l of gate.detailLines()) console.log(l);
+for (const l of strictNotice(gate)) console.log(l);
+console.log('======================================================================');
+process.exit(gate.exitCode(0));

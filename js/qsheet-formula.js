@@ -540,7 +540,7 @@ function ymdToSerial(year, month, day) {
   return raw >= 60 ? raw + 1 : raw;
 }
 
-function serialToYmd(serial) {
+export function serialToYmd(serial) {
   if (!Number.isFinite(serial) || serial < 0) return null;
   const whole = Math.floor(serial);
   if (whole === 60) return { year: 1900, month: 2, day: 29 };
@@ -548,6 +548,248 @@ function serialToYmd(serial) {
   const ms = (adj - 25568) * 86400000;
   const d = new Date(ms);
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
+/**
+ * S9-01：序列號 → 顯示字串。日期儲存格在 xlsx 本質是序列號，過去開檔顯示成
+ * 45000 這類數字（用戶看到的是「日期變成一整數」）。這裡只做顯示層轉換，
+ * raw 仍是數字，公式（SUM/比較/YEAR）語意完全不受影響。
+ * numFmt: 'date' | 'datetime' | 'time'；秒以下不顯示（我們不保留毫秒語意）。
+ */
+export function serialToDisplayDate(serial, numFmt = 'date') {
+  if (!Number.isFinite(serial)) return null;
+  if (numFmt === 'time') {
+    const totalSec = Math.round((serial - Math.floor(serial)) * 86400);
+    const h = Math.floor(totalSec / 3600) % 24;
+    const mi = Math.floor((totalSec % 3600) / 60);
+    const se = totalSec % 60;
+    const p = (n) => String(n).padStart(2, '0');
+    return se ? `${p(h)}:${p(mi)}:${p(se)}` : `${p(h)}:${p(mi)}`;
+  }
+  const ymd = serialToYmd(serial);
+  if (!ymd) return null;
+  const p = (n) => String(n).padStart(2, '0');
+  const datePart = `${ymd.year}/${p(ymd.month)}/${p(ymd.day)}`;
+  if (numFmt !== 'datetime') return datePart;
+  const frac = serial - Math.floor(serial);
+  const totalSec = Math.round(frac * 86400);
+  const h = Math.floor(totalSec / 3600) % 24;
+  const mi = Math.floor((totalSec % 3600) / 60);
+  return `${datePart} ${p(h)}:${p(mi)}`;
+}
+
+// ---------------------------------------------------------------- S9-B 補齊的主力函式輔助
+// 通用規矩（刻意與既有 AVERAGE/COUNT 完全一致，不在同檔留兩套規矩）：
+// 統計類只取 number；範圍內的文字／布林依 Excel 慣例忽略；錯誤值一律先冒泡。
+
+/** 取數值序列並讓錯誤先冒泡（MEDIAN/LARGE/SMALL/RANK/統計族共用）。 */
+function numericVals(vals) {
+  const nums = [];
+  for (const v of vals) {
+    if (isErrorVal(v)) return { err: v };
+    if (v && v.kind === 'number') nums.push(v.value);
+  }
+  return { nums };
+}
+
+/** 樣本／母體變異數與標準差共用的平方和。 */
+function varianceOf(nums, sample) {
+  const n = nums.length;
+  if (n === 0) return makeError(ERR.DIV0);
+  if (sample && n < 2) return makeError(ERR.DIV0);
+  const mean = nums.reduce((a, b) => a + b, 0) / n;
+  const ss = nums.reduce((a, b) => a + (b - mean) * (b - mean), 0);
+  return finiteNum(ss / (sample ? n - 1 : n));
+}
+
+/** XLOOKUP / XMATCH 共用：依 match_mode 比對。回傳 index（0 基）或 -1。 */
+function lookupIndexOf(needle, vals, mode, searchLast) {
+  const order = searchLast ? [...vals].map((v, i) => i).reverse() : vals.map((v, i) => i);
+  if (mode === 2) {
+    // 萬用字元：? 與 * 只在文字對文字時有意義（沿用既有 wildcardMatch）
+    if (!(needle && needle.kind === 'text')) {
+      const exact = order.find((i) => compareExcel(vals[i], needle) === 0);
+      return exact === undefined ? -1 : exact;
+    }
+    for (const i of order) {
+      const v = vals[i];
+      if (v && v.kind === 'text' && wildcardMatch(needle.value, v.value)) return i;
+    }
+    return -1;
+  }
+  if (mode === 0) {
+    const exact = order.find((i) => compareExcel(vals[i], needle) === 0);
+    return exact === undefined ? -1 : exact;
+  }
+  // mode -1（無相符則取較小者）／mode 1（無相符則取較大者）：
+  // Excel 的近似比對以「已排序」為前提；本實作探針式掃描取第一個符合方向者，
+  // 未排序輸入的差異已寫入卡片 known_limits，不對使用者假裝等同 Excel。
+  const want = mode < 0 ? -1 : 1;
+  for (const i of order) {
+    const cmp = compareSameType(vals[i], needle);
+    if (cmp === null) continue;
+    if (cmp === 0) return i;
+    if (Math.sign(cmp) === want) return i;
+  }
+  return -1;
+}
+
+/** 序號 → 日/時分秒（TEXT 的日期格式用；秒以下不保留，與 serialToDisplayDate 同規矩）。 */
+function serialToClock(serial) {
+  const frac = serial - Math.floor(serial);
+  const totalSec = Math.round(frac * 86400) % 86400;
+  return {
+    h: Math.floor(totalSec / 3600),
+    mi: Math.floor((totalSec % 3600) / 60),
+    se: totalSec % 60,
+  };
+}
+
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * S9-B：TEXT(value, format_text) 的格式碼子集（自足實作，刻意不 import core 的
+ * formatCellDisplay —— cache-skew 閘門禁止 js/ 內的靜態具名跨檔匯入；兩套實作的
+ * 漂移由 tests/s9_formula_probe.mjs 的對照鎖釘住，不是靠約定）。
+ * 涵蓋：數字（0/#/? 佔位、小數點、千分位逗號、%）、日期時間（yyyy/yy、mm/m、
+ * dd/d/ddd/dddd、hh/h/mm/m/ss/s、AM/PM 與 A/P）、文字與布林原樣回傳、未辨識字母
+ * 依 Excel 慣例視為字面字元。
+ * 不涵蓋（誠實債，已記卡片 known_limits）：區段格式（正;負;零;文字）、萬/億單位、
+ * 紅色負數、本地語系月份與星期名（一律英文，與本倉 TRUE/FALSE 同採英文）。
+ */
+function fmtNumberPattern(n, pat) {
+  let body = pat;
+  const percent = body.includes('%');
+  if (percent) body = body.replace(/%/g, '');
+  const useComma = /\d,\d|,\s*[#0?]/.test(body);
+  body = body.replace(/,/g, ' ');
+  const dot = body.indexOf('.');
+  const intPat = dot >= 0 ? body.slice(0, dot) : body;
+  const fracPat = dot >= 0 ? body.slice(dot + 1) : '';
+  const fracDigits = (fracPat.match(/[0#?]/g) || []).length;
+  const minInt = (intPat.match(/0/g) || []).length;
+  const allowLeadingZero = minInt > 0;
+  let abs = Math.abs(n);
+  if (percent) abs *= 100;
+  const fixed = abs.toFixed(fracDigits);
+  let [ip, fp] = fixed.split('.');
+  ip = (ip || '0').replace(/^0+(?=\d)/, '');
+  if (!allowLeadingZero) ip = ip === '0' ? '' : ip.replace(/^0+/, '');
+  if (ip.length < minInt) ip = '0'.repeat(minInt - ip.length) + ip;
+  if (useComma && ip) ip = ip.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  let out = `${ip}${fp ? `.${fp}` : ''}`;
+  if (n < 0 && out !== '') out = `-${out}`;
+  if (percent) out += '%';
+  return out;
+}
+
+function fmtDatePattern(serial, fmt) {
+  const ymd = serialToYmd(Math.floor(serial));
+  if (!ymd) return null;
+  const clock = serialToClock(serial);
+  // AM/PM 出現時，h 代碼走 12 小時制（Excel 慣例：AM/PM 存在 → 12 小時）。
+  const ampm = /am\/pm|a\/p/i.test(fmt);
+  const h = ampm ? (clock.h % 12 === 0 ? 12 : clock.h % 12) : clock.h;
+  const { mi, se } = clock;
+  // 'm' 的歧義（月 vs 分）依位置判定：前面出現過 h、或後面還有 s → 分鐘。
+  const hPos = fmt.search(/[hH]/);
+  const sPos = fmt.search(/[sS]/);
+  const two = (x) => String(x).padStart(2, '0');
+  let out = '';
+  let i = 0;
+  while (i < fmt.length) {
+    const ch = fmt[i];
+    const low = ch.toLowerCase();
+    const run = (pred) => { let k = 0; while (i + k < fmt.length && pred(fmt[i + k])) k++; return k; };
+    if (low === 'a' && /^am\/pm/i.test(fmt.slice(i))) {
+      // AM/PM 是「午前/午後標記」代碼，只輸出標記本身；小時由 h 代碼負責。
+      out += fmt[i] === 'A' ? (h < 12 ? 'AM' : 'PM') : (h < 12 ? 'am' : 'pm');
+      i += 5;
+      continue;
+    }
+    if (low === 'a' && /^a\/p/i.test(fmt.slice(i))) {
+      out += fmt[i] === 'A' ? (h < 12 ? 'A' : 'P') : (h < 12 ? 'a' : 'p');
+      i += 3;
+      continue;
+    }
+    if (low === 'y') {
+      const k = run((c) => c.toLowerCase() === 'y');
+      const y = String(ymd.year);
+      out += k >= 4 ? y : y.slice(-2);
+      i += k;
+      continue;
+    }
+    if (low === 'd') {
+      const k = run((c) => c.toLowerCase() === 'd');
+      if (k >= 4) out += WEEKDAY_LONG[(new Date(Date.UTC(ymd.year, ymd.month - 1, ymd.day))).getUTCDay()];
+      else if (k === 3) out += WEEKDAY_SHORT[(new Date(Date.UTC(ymd.year, ymd.month - 1, ymd.day))).getUTCDay()];
+      else out += k === 2 ? two(ymd.day) : String(ymd.day);
+      i += k;
+      continue;
+    }
+    if (low === 'h') {
+      const k = run((c) => c.toLowerCase() === 'h');
+      out += k >= 2 ? two(h) : String(h);
+      i += k;
+      continue;
+    }
+    if (low === 'm') {
+      const k = run((c) => c.toLowerCase() === 'm');
+      const asMinute = (hPos >= 0 && hPos < i) || (sPos >= 0 && sPos > i);
+      if (asMinute) out += k >= 2 ? two(mi) : String(mi);
+      else out += k >= 3 ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][ymd.month - 1]
+        : k >= 2 ? two(ymd.month) : String(ymd.month);
+      i += k;
+      continue;
+    }
+    if (low === 's') {
+      const k = run((c) => c.toLowerCase() === 's');
+      out += k >= 2 ? two(se) : String(se);
+      i += k;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function applyTextFormat(v, fmt) {
+  if (v.kind === 'text') return v.value;
+  if (v.kind === 'bool') return v.value ? 'TRUE' : 'FALSE';
+  if (v.kind === 'empty') return '';
+  if (v.kind !== 'number') return String(fmt === '@' ? '' : valToDisplay(v));
+  const looksDate = /[ymdh]/i.test(fmt);
+  if (looksDate) {
+    const s = fmtDatePattern(v.value, fmt);
+    return s === null ? valToDisplay(v) : s;
+  }
+  // 無日期碼也無數字佔位符（如 "@"/"General"）→ 依 Excel 回傳數值的顯示字串，
+  // 絕不可把格式字串本身當成結果回傳（那是「看起來像 bug 又像對」的答案）。
+  if (!/[#0?]/.test(fmt)) return valToDisplay(v);
+  return fmtNumberPattern(v.value, fmt);
+}
+
+/** 30/360（NASD 美式）日數差，YEARFRAC basis 0 用。 */
+function days360US(d1, d2) {
+  const dd1 = Math.min(d1.day, 30);
+  const dd2 = (dd1 === 30) ? Math.min(d2.day, 30) : (d1.day !== 30 && d1.month === d2.month && d2.day === 31 ? 30 : d2.day);
+  return (d2.year - d1.year) * 360 + (d2.month - d1.month) * 30 + (dd2 - dd1);
+}
+
+/** 30/360 歐洲式（basis 4）。 */
+function days360EU(d1, d2) {
+  const dd1 = Math.min(d1.day, 30);
+  const dd2 = Math.min(d2.day, 30);
+  return (d2.year - d1.year) * 360 + (d2.month - d1.month) * 30 + (dd2 - dd1);
+}
+
+/** 兩序號間的實際日數（含端點差；NETWORKDAYS/YEARFRAC 共用）。 */
+function serialToUTC(serial) {
+  const ymd = serialToYmd(Math.floor(serial));
+  if (!ymd) return null;
+  return { ...ymd, date: new Date(Date.UTC(ymd.year, ymd.month - 1, ymd.day)) };
 }
 
 /**
@@ -1237,6 +1479,211 @@ export class SheetEvaluator {
         const dt = serialToYmd(r.n);
         if (!dt) return makeError(ERR.NUM);
         return { kind: 'number', value: name === 'YEAR' ? dt.year : name === 'MONTH' ? dt.month : dt.day };
+      }
+      // ---------------------------------------------------------- S9-B 補齊的主力函式
+      case 'MEDIAN': {
+        const res = this.collectArgs(args, sheetIdx, origin, depth);
+        if (res.err) return res.err;
+        const nv = numericVals(res.vals);
+        if (nv.err) return nv.err;
+        const n = nv.nums.length;
+        if (n === 0) return makeError(ERR.NUM);
+        const s = [...nv.nums].sort((a, b) => a - b);
+        const mid = Math.floor(n / 2);
+        return finiteNum(n % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2);
+      }
+      case 'STDEV': case 'STDEV.S': case 'STDEVP': case 'STDEV.P':
+      case 'VAR': case 'VAR.S': case 'VARP': case 'VAR.P': {
+        const res = this.collectArgs(args, sheetIdx, origin, depth);
+        if (res.err) return res.err;
+        const nv = numericVals(res.vals);
+        if (nv.err) return nv.err;
+        const sample = !/P$/.test(name);
+        const v = varianceOf(nv.nums, sample);
+        if (isErrorVal(v)) return v;
+        return /^STDEV/.test(name) ? finiteNum(Math.sqrt(v.value)) : v;
+      }
+      case 'LARGE': case 'SMALL': {
+        if (args.length !== 2) return makeError(ERR.VALUE);
+        const m = this.evalMatrix(args[0], sheetIdx, origin, depth);
+        if (m.err) return m.err;
+        const nv = numericVals(m.vals);
+        if (nv.err) return nv.err;
+        const k = num(1);
+        if (!k.ok) return k.err;
+        const kk = Math.trunc(k.n);
+        if (kk < 1 || kk > nv.nums.length) return makeError(ERR.NUM);
+        const s = [...nv.nums].sort((a, b) => (name === 'LARGE' ? b - a : a - b));
+        return finiteNum(s[kk - 1]);
+      }
+      case 'RANK': case 'RANK.EQ': {
+        if (args.length < 2 || args.length > 3) return makeError(ERR.VALUE);
+        const x = num(0);
+        if (!x.ok) return x.err;
+        const m = this.evalMatrix(args[1], sheetIdx, origin, depth);
+        if (m.err) return m.err;
+        const nv = numericVals(m.vals);
+        if (nv.err) return nv.err;
+        const desc = args.length === 3 ? num(2) : { ok: true, n: 0 };
+        if (!desc.ok) return desc.err;
+        // Excel 慣例：order 省略或 0 → 由大到小排（最大值 rank 1）；非 0 → 由小到大。
+        const descending = desc.n === 0;
+        let better = 0, equal = 0;
+        for (const v of nv.nums) {
+          if (v === x.n) equal++;
+          else if (descending ? v > x.n : v < x.n) better++;
+        }
+        if (equal === 0) return makeError(ERR.NA);
+        return { kind: 'number', value: better + 1 };
+      }
+      case 'TEXTJOIN': {
+        if (args.length < 3) return makeError(ERR.VALUE);
+        const d = txt(0);
+        if (!d.ok) return d.err;
+        const ie = toBool(ev(1));
+        if (!ie.ok) return ie.err;
+        const res = this.collectArgs(args.slice(2), sheetIdx, origin, depth);
+        if (res.err) return res.err;
+        const parts = [];
+        for (const v of res.vals) {
+          if (isErrorVal(v)) return v;
+          const s = valToDisplay(v);
+          if (ie.b && s === '') continue;
+          parts.push(s);
+        }
+        return { kind: 'text', value: parts.join(d.s) };
+      }
+      case 'TEXT': {
+        if (args.length !== 2) return makeError(ERR.VALUE);
+        const v = ev(0);
+        if (isErrorVal(v)) return v;
+        const f = txt(1);
+        if (!f.ok) return f.err;
+        return { kind: 'text', value: applyTextFormat(v, f.s) };
+      }
+      case 'XLOOKUP': {
+        if (args.length < 3 || args.length > 6) return makeError(ERR.VALUE);
+        const needle = ev(0);
+        if (isErrorVal(needle)) return needle;
+        const lm = this.evalMatrix(args[1], sheetIdx, origin, depth);
+        if (lm.err) return lm.err;
+        const rm = this.evalMatrix(args[2], sheetIdx, origin, depth);
+        if (rm.err) return rm.err;
+        const mode = args.length >= 5 ? num(4) : { ok: true, n: 0 };
+        if (!mode.ok) return mode.err;
+        const sm = args.length >= 6 ? num(5) : { ok: true, n: 1 };
+        if (!sm.ok) return sm.err;
+        const mm = Math.trunc(mode.n);
+        if (![-1, 0, 1, 2].includes(mm)) return makeError(ERR.VALUE);
+        if (lm.rows !== 1 && lm.cols !== 1) return makeError(ERR.VALUE);
+        const searchLast = Math.trunc(sm.n) === -1;
+        const i = lookupIndexOf(needle, lm.vals, mm, searchLast);
+        const notFound = args.length >= 4 && args[3].type !== 'emptyArg' ? ev(3) : null;
+        if (i < 0) return notFound ?? makeError(ERR.NA);
+        // 傳回範圍若是二維（rows>1 且 cols>1），Excel 會「溢出」成多個儲存格；本編輯器
+        // 的求值模型是單值（無 spill 支援）。此時寧可誠實報錯，也不回一個「看起來對、
+        // 其實只取了spill第一格」的錯值 —— 靜默錯值正是本輪卡片要消滅的那類缺陷。
+        if (rm.rows > 1 && rm.cols > 1) return makeError(ERR.VALUE, 'spill-unsupported');
+        if (rm.vals.length === 1) return rm.vals[0];
+        if (rm.vals.length !== lm.vals.length) return makeError(ERR.VALUE, 'size-mismatch');
+        return rm.vals[i];
+      }
+      case 'XMATCH': {
+        if (args.length < 2 || args.length > 3) return makeError(ERR.VALUE);
+        const needle = ev(0);
+        if (isErrorVal(needle)) return needle;
+        const m = this.evalMatrix(args[1], sheetIdx, origin, depth);
+        if (m.err) return m.err;
+        const mode = args.length === 3 ? num(2) : { ok: true, n: 0 };
+        if (!mode.ok) return mode.err;
+        const mm = Math.trunc(mode.n);
+        if (![-1, 0, 1, 2].includes(mm)) return makeError(ERR.VALUE);
+        const i = lookupIndexOf(needle, m.vals, mm, false);
+        return i < 0 ? makeError(ERR.NA) : { kind: 'number', value: i + 1 };
+      }
+      case 'TODAY': case 'NOW': {
+        // 易變函式：值取自求值當下的系統時鐘。SheetEvaluator 每次 recalc() 重建、
+        // 快取只在一次 recalc 內有效，故同一次重算中 TODAY() 恆定（與 Excel 行為一致），
+        // 跨重算則跟隨時鐘前進。測試不得釘死確切數值，只能釘結構關係。
+        const now = new Date();
+        const serial = ymdToSerial(now.getFullYear(), now.getMonth() + 1, now.getDate());
+        if (serial === null) return makeError(ERR.NUM);
+        if (name === 'TODAY') return { kind: 'number', value: serial };
+        const frac = (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()) / 86400;
+        return finiteNum(serial + frac);
+      }
+      case 'NETWORKDAYS': {
+        if (args.length < 2 || args.length > 4) return makeError(ERR.VALUE);
+        const s = num(0), e = num(1);
+        if (!s.ok) return s.err;
+        if (!e.ok) return e.err;
+        const sd = serialToUTC(s.n), ed = serialToUTC(e.n);
+        if (!sd || !ed) return makeError(ERR.NUM);
+        let weekendMask = '1111100';
+        if (args.length >= 4) {
+          const w = txt(3);
+          if (!w.ok) return w.err;
+          if (!/^[01]{7}$/.test(w.s)) return makeError(ERR.VALUE);
+          weekendMask = w.s;
+        }
+        const hol = new Set();
+        if (args.length >= 3 && args[2].type !== 'emptyArg') {
+          const hm = this.evalMatrix(args[2], sheetIdx, origin, depth);
+          if (hm.err) return hm.err;
+          for (const v of hm.vals) {
+            if (isErrorVal(v)) return v;
+            if (v.kind === 'number') hol.add(Math.floor(v.value));
+          }
+        }
+        const from = Math.min(Math.floor(s.n), Math.floor(e.n));
+        const to = Math.max(Math.floor(s.n), Math.floor(e.n));
+        const sign = s.n <= e.n ? 1 : -1;
+        let cnt = 0;
+        for (let ser = from; ser <= to; ser++) {
+          const d = serialToUTC(ser);
+          if (!d) return makeError(ERR.NUM);
+          const dow = d.date.getUTCDay(); // 0=週日
+          const idx = (dow + 6) % 7;      // 0=週一（Excel weekend 字串首位為週一）
+          if (weekendMask[idx] !== '1') continue;
+          if (hol.has(ser)) continue;
+          cnt++;
+        }
+        return { kind: 'number', value: sign * cnt };
+      }
+      case 'YEARFRAC': {
+        if (args.length < 2 || args.length > 3) return makeError(ERR.VALUE);
+        const s = num(0), e = num(1);
+        if (!s.ok) return s.err;
+        if (!e.ok) return e.err;
+        const sd = serialToUTC(s.n), ed = serialToUTC(e.n);
+        if (!sd || !ed) return makeError(ERR.NUM);
+        const b = args.length === 3 ? num(2) : { ok: true, n: 0 };
+        if (!b.ok) return b.err;
+        const basis = Math.trunc(b.n);
+        if (![0, 1, 2, 3, 4].includes(basis)) return makeError(ERR.NUM);
+        const dayNo = Math.round((ed.date.getTime() - sd.date.getTime()) / 86400000);
+        const leap = (y) => ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365);
+        // basis 0／4：以 30/360 日數除以 360（這是 30/360 的定義，不是 actual/days360；
+        // 混用會讓「整半年」算成 1.0056 而不是 0.5 —— 金融上差異會被當成正常誤差，
+        // 屬難察覺的錯值，故這裡對照 Excel 文件定義實作）。
+        if (basis === 0) return finiteNum(days360US(sd, ed) / 360);
+        if (basis === 4) return finiteNum(days360EU(sd, ed) / 360);
+        if (basis === 2) return finiteNum(dayNo / 360);
+        if (basis === 3) return finiteNum(dayNo / 365);
+        // basis 1（actual/actual）：逐年切段、各段除以該年實際天數後相加
+        // （閏年跨越因此正確；直接「平均兩年長度」會讓整年得 0.9986 而非 1）。
+        const lo = dayNo >= 0 ? sd : ed;
+        const hi = dayNo >= 0 ? ed : sd;
+        let sum = 0;
+        for (let y = lo.year; y <= hi.year; y++) {
+          const yStart = new Date(Date.UTC(y, 0, 1));
+          const yEnd = new Date(Date.UTC(y + 1, 0, 1));
+          const from = Math.max(lo.date.getTime(), yStart.getTime());
+          const to = Math.min(hi.date.getTime(), yEnd.getTime());
+          if (to <= from) continue;
+          sum += (to - from) / 86400000 / leap(y);
+        }
+        return finiteNum(dayNo >= 0 ? sum : -sum);
       }
       default:
         return makeError(ERR.NAME, `fn:${name}`);

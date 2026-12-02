@@ -163,6 +163,68 @@ try {
   fail(`Node.js 功能驗證失敗: ${err.stack || err}`);
 }
 
+// [檢查 5] S9-A：結構性操作（插列／刪列／插欄／刪欄）與排序的公式參照重寫閘門。
+// 直接匯入 tests/s9_core_structural_probe.mjs 跑——它自帶 BUGGY 對照臂：FIXED 臂必全綠、
+// BUGGY 臂必紅（拔掉修復都不會紅＝斷言無鑑別力，同樣判 FAIL），兩關都過才算通過。
+console.log('\n[檢查 5] S9-A 結構性參照重寫／排序包絡閘門（含 BUGGY 鑑別力對照）...');
+try {
+  const { runS9CoreStructuralProbe } = await import('../tests/s9_core_structural_probe.mjs');
+  const res = await runS9CoreStructuralProbe({ log: () => {} }); // 細節由探針自身輸出時再看
+  if (res.fixedFailed !== 0) {
+    fail(`S9-A FIXED 臂 ${res.fixedFailed} 條紅燈：${res.failedNames.filter((n) => !n.includes('BUGGY')).slice(0, 3).join('；')}`);
+  } else {
+    ok(`S9-A 結構性參照重寫／整列排序斷言全綠（FIXED 臂 ${res.total - res.buggyTotal} 條）`);
+  }
+  if (res.buggyRed === 0) {
+    fail('S9-A BUGGY 對照臂全綠——斷言無鑑別力（拔掉修復都不會紅），不接受只交綠燈');
+  } else {
+    ok(`S9-A BUGGY 對照臂 ${res.buggyRed}/${res.buggyTotal} 條變紅（鑑別力成立）`);
+  }
+} catch (err) {
+  fail(`S9-A 探針載入／執行失敗: ${err.stack || err}`);
+}
+
+// [檢查 6] S9-D：按鈕標籤機械鎖——把「標籤宣稱」與「真實實作狀態」釘在一起。
+// 匯入 tests/s9_ui_label_lock_probe.mjs：靜態臂（L1–L9 查標籤／接手面／payload／缺口實據／
+// 文案動詞兌現／動態控件 title 宣稱）＋ BUGGY 對照臂（逐條拔鎖，拔了不紅＝裝飾鎖，直接判 FAIL）
+// ＋真瀏覽器臂
+// （CDP Input.dispatchMouseEvent 真滑鼠逐鈕點擊：掛 live 必有用戶可觀察效果、掛 pending 必零效果）。
+// 誠實債紅線：掛 live 卻零反應＝高報（比掛 pending 更糟）；做完卻掛 pending＝低報（撒謊兼勸退）。
+console.log('\n[檢查 6] S9-D 按鈕標籤機械鎖（標籤 vs 實作；含真滑鼠逐鈕查證與 BUGGY 鑑別力對照）...');
+try {
+  const { runS9LabelLockProbe } = await import('../tests/s9_ui_label_lock_probe.mjs');
+  const res = await runS9LabelLockProbe({ log: null }); // 細節由探針自身輸出時再看
+  if (res.staticFailed !== 0) {
+    fail(`S9-D 標籤與實作不符 ${res.staticFailed} 條紅燈：${res.failedDetails.filter((d) => !d.startsWith('BUGGY') && !d.startsWith('B')).slice(0, 3).join('；')}`);
+  } else {
+    ok(`S9-D 標籤機械鎖靜態臂全綠（${res.staticTotal} 條：live 鈕必被接手／pending 鈕必零副作用／文案動詞與動態控件 title 必兌現）`);
+  }
+  if (res.buggyCaught === 0) {
+    fail('S9-D BUGGY 對照臂全綠——鎖無鑑別力（拔掉都不會紅），不接受只交綠燈');
+  } else if (res.buggyCaught !== res.buggyTotal) {
+    fail(`S9-D BUGGY 對照臂只抓到 ${res.buggyCaught}/${res.buggyTotal} 種拔鎖（漏抓＝那幾條鎖是裝飾）`);
+  } else {
+    ok(`S9-D BUGGY 對照臂 ${res.buggyCaught}/${res.buggyTotal} 種拔鎖全變紅（鑑別力成立）`);
+  }
+  if (res.browserFailed !== 0) {
+    fail(`S9-D 真滑鼠臂 ${res.browserFailed} 條紅燈：${res.failedDetails.filter((d) => d.startsWith('B')).slice(0, 3).join('；')}`);
+  } else if (res.browserTotal === 0) {
+    // 真滑鼠臂未執行＝具名跳過，不得冒充通過（與 scripts/gate_report.mjs 同口徑）：
+    // 本地預設 rc 不阻斷但逐條具名；CI 的 QUIRE_GATE_STRICT=1 一律算紅。
+    const reason = res.browserSkipReason || '未知原因（探針沒講為什麼跳）';
+    console.log(`  [SKIP] S9-D 真滑鼠逐鈕查證臂（${reason}）`);
+    console.log('  [未執行] S9-D 真滑鼠逐鈕查證臂 — 前提缺件 ⇒ 丟了它會漏：掛 live 卻零反應的高報鈕（靜態臂查得出「無人接手」，查不出「接了手但沒副作用」）');
+    if (process.env.QUIRE_GATE_STRICT === '1') {
+      fail('S9-D 真滑鼠臂未執行且處於嚴格模式（QUIRE_GATE_STRICT=1）——跳過不得冒充通過');
+    }
+  } else {
+    ok(`S9-D 真滑鼠臂全綠（${res.browserTotal} 條：逐鈕 CDP 真點擊，掛 live 有反應、掛 pending 零反應）`);
+  }
+  if (res.cleanup) res.cleanup();
+} catch (err) {
+  fail(`S9-D 標籤機械鎖探針載入／執行失敗: ${err.stack || err}`);
+}
+
 console.log('\n======================================================================');
 if (failed === 0) {
   console.log(' 自檢結果: PASS — Quire Sheet 試算表編輯器外殼 (S1) 通過全部檢查。');

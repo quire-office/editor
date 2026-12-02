@@ -39,6 +39,13 @@ jobs:
           ENGINE_VER=$(node -p "JSON.parse(require('fs').readFileSync('engine.assets.json','utf8')).version")
           git clone --depth 1 --branch "v${ENGINE_VER}" https://github.com/quire-office/quire.git /tmp/quire-engine
           export QUIRE_ENGINE_REPO=/tmp/quire-engine
+          # S9-E 誠實紀律：CI 一律跑嚴格模式——任何「跳過」（前提缺件／env 未設）都算紅。
+          # 本地開發仍可用預設口徑（缺件跳過＋rc=0，但逐條具名），兩者口徑分開。
+          # CI 把前提補齊（引擎源碼 clone、.pptx 語料用外殼匯出器現場生成），所以這裡
+          # 不該有任何跳過；出現跳過代表前提掉了，必須紅而不是混進 PASS。
+          export QUIRE_GATE_STRICT=1
+          # 外部 .pptx 語料：以真 OOXML 封裝現場產出（不佔倉庫空間、不需網路憑證）。
+          export QUIRE_GOV_PPTX_DIR=$(node tests/gate_honesty_pptx_corpus.mjs /tmp/gate-honesty-pptx | tail -1)
           node scripts/wordui_u1_selfcheck.mjs
           node scripts/u2_selfcheck.mjs
           node scripts/u3_selfcheck.mjs
@@ -46,8 +53,43 @@ jobs:
           node scripts/u4b_selfcheck.mjs
           node scripts/u4d_selfcheck.mjs
           node scripts/u4e_selfcheck.mjs
+          # 多格式考卷（MF 五盞燈）此前從未被 CI 叫過＝五盞綠燈從不擋回歸，S9-E 補上。
+          # 燈 1 的 .doc 語料走引擎倉 checkout（corpus-doc/ext，tag 已追蹤 12 份）。
+          node scripts/mf_selfcheck.mjs
           node scripts/qsheet_s1_selfcheck.mjs
           node scripts/qslides_p1_selfcheck.mjs
+          # S9-B 公式引擎語意（19 個 dispatch case 的逐函式判準）：錯值是靜默的、
+          # 不會讓按鈕盤點變紅，所以獨立一盞燈，必須獨立被叫到。
+          node scripts/qsheet_s2_formula_selfcheck.mjs
+          # S9 fixture 一次產好給這一步的三個 S9 閘門共用（倉內產生器：純 stdlib
+          # zipfile 手刻 OOXML，無 openpyxl／無網路相依）。產得出來就沒有「前提缺件」
+          # 可跳 —— 嚴格模式下這三支都是實跑燈，不是綠色的空轉。
+          export S9F_FIXTURES=$(node tests/s9_fixtures.mjs /tmp/s9_fixtures-ci | tail -1)
+          echo "S9 fixture：$S9F_FIXTURES"
+          # S9-F 對話框規範（靜態鎖 10 條＋瀏覽器臂 56 盞：真滑鼠雙擊、Esc、焦點歸還、
+          # IME 組字模擬、刪除確認）。原生 alert/confirm/prompt 回潮、IME 判準被拆、
+          # 危險確認框預設焦點跑掉、分頁 keydown 漏擋冒泡，四類都由同一支擋。
+          # Ubuntu runner 自帶 chromium-browser；探針用 CHROME_BIN 定位，找不到時會
+          # 明確 rc=2＋「請用 CHROME_BIN 指定」（嚴格模式下 rc=2 即紅，不會靜默綠）。
+          export CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium || true)"
+          test -n "$CHROME_BIN" || { echo '找不到 Chrome，瀏覽器臂會紅（這是要的：跳過冒充通過）'; CHROME_BIN=/usr/bin/chromium-browser; }
+          node scripts/qsheet_s3_dialog_selfcheck.mjs
+          # S9-01 資料遺失紅線（Node 側 38 條：缺口記帳／拒開／降唯讀／型別欄位）。
+          node tests/s9_sheet_dataloss_probe.mjs "$S9F_FIXTURES"
+
+      - name: 閘門誠實性與覆蓋自我審查（S9-E：跳過不得冒充通過、閘門不得只活在本地）
+        run: |
+          set -euo pipefail
+          # 1) 誠實計數契約的自我考卷：含 BUGGY 對照臂（摘掉 strict 判定或摘掉具名
+          #    清單，考卷必須翻紅）——證明這條紀律有鑑別力，不是寫給自己看的註解。
+          node tests/gate_honesty_contract_probe.mjs
+          GATE_HONESTY_BUGGY=strict-never node tests/gate_honesty_contract_probe.mjs && {
+            echo "鑑別失效：BUGGY 臂仍綠"; exit 1; } || echo "  ✓ 鑑別 strict-never → 紅（預期）"
+          GATE_HONESTY_BUGGY=ids-empty node tests/gate_honesty_contract_probe.mjs && {
+            echo "鑑別失效：BUGGY 臂仍綠"; exit 1; } || echo "  ✓ 鑑別 ids-empty → 紅（預期）"
+          # 2) 覆蓋閘門：每支 selfcheck／check／探針都必須被 CI 叫到（或被已叫到的
+          #    考卷包住），豁免項要附理由且不得留殭屍項。
+          node scripts/gate-coverage-check.mjs
 
       - name: 組裝部署目錄 dist/（只放執行時需要的靜態檔）
         run: |
@@ -78,6 +120,12 @@ jobs:
           set -euo pipefail
           node tests/e2b_underline_shared_probe.mjs
           node tests/u4b_e1_probe.mjs
+          # S9-E 補收錄：以下兩支一直是綠的、卻從未被 CI 叫過（＝從不擋回歸）。
+          # e_celltext_dl_probe 是「打字進了引擎、畫面看不見」的發射面考卷（讀引擎
+          # 回讀真值＋顯示列表，禁讀自報旗標）；v7_fill_series_probe 是拖曳填補序列
+          # 的逐案例語意考卷。兩者只需 wasm，免瀏覽器，直接進必跑 job。
+          node scripts/e_celltext_dl_probe.mjs
+          node tests/v7_fill_series_probe.mjs
           command -v google-chrome >/dev/null 2>&1 || { echo "google-chrome 未安裝或不在 PATH"; exit 1; }
           google-chrome --version
           node tests/u6_mac_ime_probe.mjs
@@ -86,6 +134,59 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # S9-E 瀏覽器閘門批次（獨立 job）
+  # 取捨寫清楚，不得用「跳過但綠」的寫法：
+  #   - 照跑、照報紅：缺 Chrome／缺 fixture／CDP 起不來都是 rc=1 並留日誌。
+  #   - 為什麼 continue-on-error（紅但不擋部署）：這批探針對環境敏感——本機實測
+  #     u5_caret_ink_align 在同機不同 DPR／站點組合下會翻紅、u6_mac_ime 的 CDP 會
+  #     逾時（實錄 rc=1，見 docs/gate-honesty.md）。把它們釘成必跑，CI 會因環境抖動
+  #     常駐紅燈，反而訓練大家無視紅燈——那是另一種不誠實。先收錄（紅燈可見可追），
+  #     環境穩定度確認後逐支轉必跑（轉必跑時要連 continue-on-error 一起拔掉）。
+  #   - 為什麼另開 job：與 build 的免瀏覽器閘門分開，瀏覽器環境問題不會淹沒外殼
+  #     結構考卷的結論，也便於單獨升降級這組閘門。
+  # ─────────────────────────────────────────────────────────────────────────
+  browser-gates:
+    name: 瀏覽器閘門批次（需 Chrome；紅燈可見但不擋部署）
+    needs: build
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 取得引擎 wasm 產物（探針要載入真引擎）
+        run: node scripts/fetch-wasm.mjs --strict
+      - name: 瀏覽器閘門批次（自起靜態站＋自起 headless Chrome，嚴禁沿用外部站）
+        # 嚴格模式：任何「跳過」（缺 Chrome、缺 fixture、CDP 起不來）都算紅。
+        # S9 fixture 現場產生（tests/s9_fixtures.py 是純 stdlib zipfile 手刻 OOXML，
+        # 無 openpyxl／無網路相依）——這是為什麼 s9_sheet_lossy_browser_probe 不再需要
+        # 豁免：它的「CI 無該前提」已經不成立了，留著豁免項會被覆蓋閘門判成殭屍項。
+        run: |
+          set -euo pipefail
+          export S9F_FIXTURES=$(node tests/s9_fixtures.mjs /tmp/s9_fixtures | tail -1)
+          export S9S_FIXTURES="$S9F_FIXTURES"
+          echo "S9 fixture 目錄：$S9F_FIXTURES"
+          QUIRE_GATE_STRICT=1 bash scripts/gate_honesty_browser_gates.sh
+
+      - name: Rust 核心交叉驗證（qslides 外殼產物餵 PresentationPackage::from_bytes）
+        # 誠實處理「缺核心倉就 [SKIP] rc=0」：本支探針自己找不到核心倉時印 [SKIP] 並
+        # rc=0——正是跳過冒充通過。這裡用 gate_honesty_run.mjs 外掛計數＋嚴格模式，
+        # 讓它在本 job 照樣翻紅（紅燈可見）；本 job 是 continue-on-error，不擋部署，
+        # 因為 cargo build 屬分鐘級、且核心倉 main 的建置狀態不在本倉控制內。
+        run: |
+          set -uo pipefail
+          git clone --depth 1 https://github.com/quire-office/quire.git /tmp/quire-core
+          export QUIRE_PPTX_CORE_REPO=/tmp/quire-core
+          QUIRE_GATE_STRICT=1 node scripts/gate_honesty_run.mjs \
+            --label "Rust 核心交叉驗證" -- node tests/qslides_core_compat_probe.mjs
+      - name: 失敗時保留日誌（紅燈必須可追，不得只留一句 FAIL）
+        if: failure()
+        run: |
+          echo "=== 日誌目錄 ==="; ls -la /tmp/gate-honesty-browser-* 2>/dev/null || true
+          tail -40 /tmp/gate-honesty-browser-*/*.log 2>/dev/null || true
 
   deploy:
     if: github.event_name != 'pull_request'

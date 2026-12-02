@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGateReporter, skipTail, strictNotice, strictFailLine } from './gate_report.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +39,10 @@ const WASM_JS_PATH = path.join(ROOT_DIR, 'vendor/pkg/quire_web.js');
 const WASM_BIN_PATH = path.join(ROOT_DIR, 'vendor/pkg/quire_web_bg.wasm');
 const ENGINE_REPO = process.env.QUIRE_ENGINE_REPO || '';
 const LIB_RS_PATH = path.join(ENGINE_REPO, 'shells/web/src/lib.rs');
+
+// S9-E 誠實計數：原本「未設 QUIRE_ENGINE_REPO ⇒ 那段斷言根本沒跑」只進 warnings，
+// 尾語仍是一行 PASS。改由 gate 逐條具名，嚴格模式（QUIRE_GATE_STRICT=1）算紅。
+const gate = createGateReporter();
 
 let pass = true;
 const errors = [];
@@ -79,6 +84,9 @@ if (ENGINE_REPO) {
   console.log(`  ${exists ? '✓' : '✗'} Wasm 殼導出層 (引擎倉 shells/web/src/lib.rs)`);
 } else {
   warnings.push('未設 QUIRE_ENGINE_REPO：跳過引擎源碼斷言（lib.rs）——獨立倉屬預期，CI 請設此變數以跑全斷言');
+  gate.skip('引擎倉 shells/web/src/lib.rs 綁定斷言',
+    '未設 QUIRE_ENGINE_REPO（獨立倉無引擎源碼）',
+    'wasm 殼未綁新引擎導出時的連結期 TypeError（外殼呼叫不存在函式，整頁功能失效）');
   console.log('  - Wasm 殼導出層（引擎倉源碼）：未設 QUIRE_ENGINE_REPO，跳過');
 }
 
@@ -302,10 +310,17 @@ if (warnings.length > 0) {
 }
 
 if (pass) {
-  console.log(' 自檢結果: PASS');
-  console.log(' 恭喜！AGY-U2 真引擎接線與打字閉環通過所有規格與紅線檢查。');
+  const strictLine = strictFailLine(gate, ' 自檢結果: ');
+  if (strictLine) {
+    console.log(strictLine);
+  } else {
+    console.log(` 自檢結果: PASS${skipTail(gate, 0)}`);
+    console.log(' 恭喜！AGY-U2 真引擎接線與打字閉環通過所有「有執行」的規格與紅線檢查。');
+  }
+  for (const l of gate.detailLines()) console.log(l);
+  for (const l of strictNotice(gate)) console.log(l);
   console.log('='.repeat(70));
-  process.exit(0);
+  process.exit(gate.exitCode(0));
 } else {
   console.error(' 自檢結果: FAIL');
   console.error(' 發現以下不符合規格問題：');

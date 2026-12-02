@@ -365,9 +365,24 @@ td.qs-cell.active-cell {
 }
 .qs-sheet-del {
   border: none; background: transparent; color: var(--qs-text-muted);
-  cursor: pointer; font-size: 12px; padding: 0 2px; line-height: 1;
+  cursor: pointer; font-size: 12px; line-height: 1;
+  /* WCAG 2.5.8（目標尺寸）：原本只有約 12×12 CSS px，緊貼分頁文字，切換工作表時
+     很容易誤觸刪整張表。下限 24×24，並用負 margin 收回視覺佔位，不撐高分頁列。 */
+  min-width: 24px; min-height: 24px;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin: 0 -6px 0 0; border-radius: 4px;
 }
-.qs-sheet-del:hover { color: var(--qs-err); }
+.qs-sheet-del:hover { color: var(--qs-err); background: var(--qs-primary-soft); }
+/* 焦點可見（WCAG 2.4.7）：分頁列 overflow-x:auto 會裁掉外擴 outline，故用內縮式。 */
+.qs-sheet-tab:focus-visible,
+.qs-sheet-del:focus-visible {
+  outline: 2px solid #0078d4; outline-offset: -2px;
+}
+/* 表名過長時截斷（保留完整 DOM 文字作為無障礙名稱），否則分頁列會被撐爆、
+   把「新增工作表」鈕擠出可見區。 */
+.qs-sheet-tab > span {
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* 6. 底部狀態列 */
 .qs-status {
@@ -378,6 +393,21 @@ td.qs-cell.active-cell {
   padding: 0 12px; font-size: 11px; flex-shrink: 0;
 }
 .qs-status-stats { display: flex; align-items: center; gap: 14px; color: var(--qs-text); font-weight: 500; }
+
+/* S9-01：降級匯入橫幅（配色沿用 Slides .qp-lossy-banner，全站同一語言） */
+.qs-lossy-banner {
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom: 1px solid #f59e0b;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.qs-lossy-banner strong {
+  color: #78350f;
+}
 
 .qs-toast {
   position: fixed; right: 16px; bottom: 64px; z-index: 40;

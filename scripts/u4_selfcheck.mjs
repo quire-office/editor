@@ -30,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { createGateReporter, skipTail, strictNotice, strictFailLine } from './gate_report.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,6 +49,10 @@ const WASM_JS_PATH = path.join(ROOT_DIR, 'vendor/pkg/quire_web.js');
 let pass = true;
 const errors = [];
 const warnings = [];
+// S9-E 誠實計數：引擎源碼斷言原本只進 warnings／裸 console.log「跳過」，尾語仍是
+// PASS 看不出那段根本沒跑。改由 gate 逐條具名＋嚴格模式算紅。
+// 註：Ribbon 入口缺口（warnings）是「已執行、回報缺口」，屬 PM 決策面，不列入跳過。
+const gate = createGateReporter();
 
 function assert(condition, message) {
   if (!condition) {
@@ -80,6 +85,9 @@ if (HAS_ENGINE_SRC) {
   assert(fs.existsSync(MUTATION_RS_PATH), `缺少必要檔案：mutation.rs（${MUTATION_RS_PATH}）`);
 } else {
   warnings.push('未設 QUIRE_ENGINE_REPO：跳過引擎源碼斷言（mutation.rs 欄位逐欄比對）——獨立倉屬預期，CI 請設此變數以跑全斷言');
+  gate.skip('引擎源碼存在性前提斷言（mutation.rs 檔案在位）',
+    '未設 QUIRE_ENGINE_REPO（獨立倉無引擎源碼）',
+    '引擎倉結構搬家（檔路徑改了）時外殼考卷無預警失焦');
   console.log('  - mutation.rs 欄位斷言（引擎倉源碼）：未設 QUIRE_ENGINE_REPO，跳過');
 }
 if (errors.length) {
@@ -172,6 +180,9 @@ assert(/pub\s+borders:\s*Option<TableBordersPatch>/.test(mutationRs),
   'mutation.rs 的 borders 欄位需為具型別 TableBordersPatch（若退化成自由欄位代表引擎契約又變了，需重估）');
 console.log('  ✓ 邊框欄位實態：TablePropsPatch／CellPropsPatch 具 borders: Option<TableBordersPatch>（E 卡），外殼仍未接線');
 } else {
+  gate.skip('mutation.rs 欄位逐欄真相斷言（TablePropsPatch／CellPropsPatch／borders 型別）',
+    '未設 QUIRE_ENGINE_REPO（獨立倉無引擎源碼）',
+    '引擎契約漂移（欄位改名／退化成自由欄位）時外殼仍照舊送欄位，serde 靜默吞欄→操作靜默失敗');
   console.log('  - （跳過：未設 QUIRE_ENGINE_REPO，引擎欄位真相斷言未跑）');
 }
 
@@ -766,5 +777,14 @@ if (errors.length) {
   for (const e of errors) console.log('  ✗ ' + e);
   process.exit(1);
 }
-console.log('自檢結果：PASS — U4 表格家族與圖片插入接線通過全部規格與誠實紅線檢查。');
+const u4Strict = strictFailLine(gate, '自檢結果：');
+if (u4Strict) {
+  console.log(u4Strict);
+} else {
+  console.log('自檢結果：PASS — U4 表格家族與圖片插入接線'
+    + (gate.skippedCount() ? `通過全部「有執行」的規格與誠實紅線檢查${skipTail(gate, 0)}。` : `通過全部規格與誠實紅線檢查${skipTail(gate, 0)}。`));
+}
+for (const l of gate.detailLines()) console.log(l);
+for (const l of strictNotice(gate)) console.log(l);
 console.log('='.repeat(70));
+process.exit(gate.exitCode(0));

@@ -27,7 +27,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-const CORPUS_DOC_DIR = process.env.QUIRE_CORPUS_DOC_DIR || '/home/jerry/projects/quire/corpus-doc/lo_out';
+const CORPUS_DOC_DIR = (() => {
+  // 語料來源優先序：
+  //   1) 顯式 QUIRE_CORPUS_DOC_DIR —— 照原樣採用，缺了就是紅（既有行為，不得改成靜默退回）
+  //   2) 引擎倉 checkout 的 corpus-doc/ext（引擎倉 tag 已追蹤 12 份 .doc，CI 用既有
+  //      clone 即可，不需額外網路憑證）
+  //   3) 本機慣用的 lo_out
+  // 2/3 都找不到時燈 1 自己會紅（誠實：語料缺席不得當通過）。
+  if (process.env.QUIRE_CORPUS_DOC_DIR) return process.env.QUIRE_CORPUS_DOC_DIR;
+  const cand = [
+    process.env.QUIRE_ENGINE_REPO ? path.join(process.env.QUIRE_ENGINE_REPO, 'corpus-doc', 'ext') : '',
+    '/home/jerry/projects/quire/corpus-doc/lo_out'].filter(Boolean);
+  return cand.find((d) => fs.existsSync(d)) || cand[cand.length - 1];
+})();
 
 const docFormats = await import(path.join(ROOT_DIR, 'js/doc-formats.js'));
 const sheetCoreMod = await import(path.join(ROOT_DIR, 'js/qsheet-core.js'));

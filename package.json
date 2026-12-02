@@ -14,6 +14,14 @@
     "drift": "node scripts/live-drift-check.mjs",
     "cache-skew": "node scripts/cache-skew-check.mjs",
     "selfcheck:sheet": "node scripts/qsheet_s1_selfcheck.mjs",
-    "selfcheck:slides": "node scripts/qslides_p1_selfcheck.mjs"
+    "selfcheck:slides": "node scripts/qslides_p1_selfcheck.mjs",
+    "selfcheck:mf": "node scripts/mf_selfcheck.mjs",
+    "selfcheck:formula": "node scripts/qsheet_s2_formula_selfcheck.mjs",
+    "selfcheck:dialog": "node scripts/qsheet_s3_dialog_selfcheck.mjs",
+    "fixtures:s9": "node tests/s9_fixtures.mjs",
+    "selfcheck:strict": "QUIRE_GATE_STRICT=1 npm run selfcheck && QUIRE_GATE_STRICT=1 npm run selfcheck:sheet && QUIRE_GATE_STRICT=1 npm run selfcheck:slides && QUIRE_GATE_STRICT=1 npm run selfcheck:mf && QUIRE_GATE_STRICT=1 npm run selfcheck:formula",
+    "gate:coverage": "node scripts/gate-coverage-check.mjs",
+    "gate:honesty": "node tests/gate_honesty_contract_probe.mjs",
+    "gate:browser": "bash scripts/gate_honesty_browser_gates.sh"
   }
 }

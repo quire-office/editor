@@ -37,6 +37,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGateReporter, skipTail, strictNotice, strictFailLine } from './gate_report.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,6 +51,10 @@ const ADAPTER_JS_PATH = path.join(ROOT_DIR, 'js/engine-adapter.js');
 const RENDERER_JS_PATH = path.join(ROOT_DIR, 'vendor/renderer.js');
 const WASM_JS_PATH = path.join(ROOT_DIR, 'vendor/pkg/quire_web.js');
 const WASM_BIN_PATH = path.join(ROOT_DIR, 'vendor/pkg/quire_web_bg.wasm');
+
+// S9-E 誠實計數：原本「fixture 找不到 ⇒ 樣式斷言整個沒跑」只進 warnings，尾語照樣
+// PASS。改由 gate 逐條具名，嚴格模式（QUIRE_GATE_STRICT=1）算紅。
+const gate = createGateReporter();
 
 let pass = true;
 const errors = [];
@@ -378,6 +383,9 @@ try {
     console.log('  ✓ M2.2 樣式 style_id (Normal) 閉環與 Undo 驗證通過');
   } else {
     warnings.push(`未找到 reader-styles.docx fixture，跳過樣式 fixture 驗證`);
+    gate.skip('段落樣式 style_id 閉環（真 styles.xml fixture）',
+      `未找到 fixture：${fixturePath}（設 QUIRE_ENGINE_REPO 指向引擎倉即可取得）`,
+      'style_id 寫入端回歸：樣式套用錯 ID 或 undo 不清樣式，合成開檔偵測不到');
   }
 
   // (5.5) K29e 上下標閉環（U4b）：檢查 4 的「閉環背書」在此如實兌現——
@@ -447,10 +455,17 @@ if (warnings.length > 0) {
 }
 
 if (pass) {
-  console.log(' 自檢結果: PASS');
-  console.log(' 恭喜！AGY-U3 樣式命令啟用（K29b 引擎能力進 Ribbon）通過所有規格與紅線檢查。');
+  const strictLine = strictFailLine(gate, ' 自檢結果: ');
+  if (strictLine) {
+    console.log(strictLine);
+  } else {
+    console.log(` 自檢結果: PASS${skipTail(gate, 0)}`);
+    console.log(' 恭喜！AGY-U3 樣式命令啟用（K29b 引擎能力進 Ribbon）通過所有「有執行」的規格與紅線檢查。');
+  }
+  for (const l of gate.detailLines()) console.log(l);
+  for (const l of strictNotice(gate)) console.log(l);
   console.log('='.repeat(70));
-  process.exit(0);
+  process.exit(gate.exitCode(0));
 } else {
   console.error(' 自檢結果: FAIL（紅燈預期中）');
   console.error(' 發現以下不符合規格問題：');

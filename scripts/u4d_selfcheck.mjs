@@ -32,6 +32,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGateReporter, skipTail, strictNotice, strictFailLine } from './gate_report.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -44,6 +45,10 @@ const UI_JS_PATH = path.join(ROOT_DIR, 'js/qword-ui.js');
 const ENGINE_REPO = process.env.QUIRE_ENGINE_REPO || '';
 const MUTATION_RS_PATH = path.join(ENGINE_REPO, 'core/engine-api/src/mutation.rs');
 const SHELL_RS_PATH = path.join(ENGINE_REPO, 'shells/web/src/lib.rs');
+
+// S9-E 誠實計數：檢查 0 未設 QUIRE_ENGINE_REPO 時直接 return，但該盞仍顯示「綠」，
+// 讀的人看不出引擎源碼前提斷言整盞沒跑。改由 gate 逐條具名＋嚴格模式算紅。
+const gate = createGateReporter();
 
 let pass = true;
 const errors = [];
@@ -126,7 +131,13 @@ function shapeProbeLocks(adapter) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 await lamp('檢查 0｜真索引綁定前提', async () => {
-  if (!ENGINE_REPO) { okLog('  - （跳過：未設 QUIRE_ENGINE_REPO，引擎源碼前提斷言未跑）'); return; }
+  if (!ENGINE_REPO) {
+    gate.skip('引擎源碼真索引綁定前提斷言（table_count／tables_summary_json／table_locator_json＋nested_steps 契約）',
+      '未設 QUIRE_ENGINE_REPO（獨立倉無引擎源碼）',
+      '引擎側撤掉真索引綁定或改 nested_steps 形態時，本考卷的越界探針禁令失去前提，U4d 修復靜默失效');
+    okLog('  - （跳過：未設 QUIRE_ENGINE_REPO，引擎源碼前提斷言未跑）');
+    return;
+  }
   for (const fn of ['table_count', 'tables_summary_json', 'table_locator_json']) {
     assert(new RegExp(`pub fn ${fn}\\s*\\(`).test(shellRs),
       `shells/web/src/lib.rs 未綁 ${fn}()——撤除越界探針的前提失效`);
@@ -438,8 +449,16 @@ await lamp('檢查 10｜自我鑑別（摘除修復 → 對應燈必紅）', asy
 console.log('\n' + '='.repeat(72));
 if (notes.length) console.log(`附註 ${notes.length} 項`);
 if (pass) {
-  console.log('自檢結果：PASS — U4d 九盞燈全綠（先紅後綠實錄見 docs/word-ui-u4d-fixes-report.md）');
-  process.exit(0);
+  const strictLine = strictFailLine(gate, '自檢結果：');
+  if (strictLine) {
+    console.log(strictLine);
+  } else {
+    console.log(`自檢結果：PASS — U4d 九盞燈全綠（先紅後綠實錄見 docs/word-ui-u4d-fixes-report.md）`
+      + `${skipTail(gate, 0)}`);
+  }
+  for (const l of gate.detailLines()) console.log(l);
+  for (const l of strictNotice(gate)) console.log(l);
+  process.exit(gate.exitCode(0));
 }
 console.log(`自檢結果：FAIL（${errors.length} 項違規）`);
 for (const e of errors) console.log(`  ✗ ${e}`);

@@ -55,6 +55,16 @@ export function formatCellDisplay(val, numFmt = 'general') {
   if (numFmt === 'number') return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (numFmt === 'currency') return 'NT$ ' + Math.round(n).toLocaleString('en-US');
   if (numFmt === 'percent') return `${(n * 100).toFixed(1)}%`;
+  // S9-01：日期／時間格式。xlsx 的日期本質是序列號，過去沒有這三個分支，
+  // 使所有日期欄位開檔顯示成 45000 這類整數（用戶看到的是「日期變成數字」）。
+  // 只做顯示層轉換，raw 仍是數字 → SUM/比較/YEAR 等公式語意不受影響。
+  if (numFmt === 'date' || numFmt === 'datetime' || numFmt === 'time') {
+    // 命名空間取用（非直接解構呼叫）：混合快取殘留時舊版 formula 模組無此符號，
+    // 直接呼叫會 TypeError 整格崩潰；這裡降級回顯示序列號（舊行為）而非白屏。
+    const fn = formulaMod.serialToDisplayDate;
+    const shown = typeof fn === 'function' ? fn(n, numFmt) : null;
+    if (shown !== null && shown !== undefined) return shown;
+  }
   return valToDisplay(val);
 }
 
@@ -131,6 +141,321 @@ export function createSampleWorkbook() {
   return { fileName: 'Q4-預算示範.xlsx', sheets: [s1, s2] };
 }
 
+/**
+ * S9-A：結構性操作（插列／刪列／插欄／刪欄）與排序對公式字串的參照重寫。
+ *
+ * 為什麼不沿用 formulaMod.shiftFormulaRefs（複製貼上語意）：兩者語意根本不同——
+ *  1. 結構性操作是「門檻式」位移：只有座標落在插入點／刪除點之後（或跨過）的參照才動，
+ *     shiftFormulaRefs 只能表達「所有參照一律加同一個位移」。
+ *  2. $ 鎖定的參照也必須動：用戶鎖 $A$1 是要公式永遠盯住「那一個儲存格」，在它上面插列後
+ *     它換了位址，若因 $ 而不動，公式就悄悄改指到隔壁那格（本卡片要修的靜默錯值之一）。
+ *     這裡只改座標、原樣保留 $ 符號。
+ *  3. 指向「被刪掉那一列／欄」的參照在 Excel 語意下變成 #REF!。我們誠實標錯，
+ *     絕不讓它悄悄指向隔壁那格（那正是靜默錯值的來源）。
+ *  4. 範圍（SUM(B3:B6)）要依端點規則長縮：插入點落在範圍內（含邊界）→ 範圍成長一格；
+ *     刪除點落在範圍內 → 範圍縮一格；把端點當一般儲存格位移會讓 SUM 在刪端點列時整個
+ *     炸成 #REF!，是另一種靜默錯值。
+ *  5. 排序是「列置換」：公式若指向被排序區塊內的單一儲存格，必須跟著那筆資料的新列號走
+ *     （對齊 Excel「排序後參照仍指向同一儲存格」的公開語意）；範圍列文字保持原樣
+ *     （Excel 自己對「範圍混到已排序＋未排序格」也保留文字並在文件裡聲明結果可能改變）。
+ *
+ * 詞法守則刻意與 shiftFormulaRefs 保持一致（跳過雙引號字串、跳過單引號表名、
+ * 識辨函式名／名稱／已存在的 #REF!），但只重寫「指向被重排那一張表」的參照：
+ * 在 A 表插列卻把 `部門明細!A2` 跟著位移才是真的錯值。表名比對不分大小寫
+ * （與 SheetEvaluator.resolveSheet 一致）。
+ *
+ * 回傳 { text, changed, broken }：broken 是被降成 #REF! 的參照數，供呼叫端誠實回報。
+ */
+const S9_CELL_RE = /^(\$?)([A-Za-z]{1,3})(\$?)([0-9]{1,7})/;
+const S9_COLRANGE_RE = /^(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/;
+const S9_ROWRANGE_RE = /^([0-9]{1,7}):([0-9]{1,7})/;
+const S9_IDENT_BEFORE = /[A-Za-z0-9_.]/;
+const S9_IDENT_AFTER = /[(!A-Za-z0-9_.]/;
+const MAX_SHEET_ROW = 1048576;
+const MAX_SHEET_COL = 16384;
+
+function s9ColLetters(n) { return formulaMod.colToLetters(n); }
+function s9ColNumber(letters) { return formulaMod.lettersToCol(letters); }
+
+/**
+ * 識別字元（表名掃描用）：ASCII 英數字、底線、點號，以及任何非 ASCII 字元（CJK 表名）。
+ * 刻意不用 \p{L}：反斜線在「JS 字串 → 正規式」之間容易走樣（本檔初稿就因此把
+ * `sheet1!A1`、`部門明細!A2` 誤判成未限定參照，跟著錯誤位移）。明確碼位比較最穩。
+ */
+function s9IsIdentChar(ch) {
+  const code = ch.codePointAt(0);
+  if (code >= 0x80) return true;
+  return (code >= 0x30 && code <= 0x39)
+    || (code >= 0x41 && code <= 0x5A)
+    || (code >= 0x61 && code <= 0x7A)
+    || code === 0x5F || code === 0x2E; // _ 與 .
+}
+
+/**
+ * 掃描公式並對每個 A1 型參照 token 呼叫 apply(token)。token：
+ *   { type: 'cell', absCol, absRow, row, col, qual }
+ *   { type: 'range', absCol1, absRow1, r1, c1, absCol2, absRow2, r2, c2, qual }
+ *   { type: 'colRange', c1, c2, qual }          // A:A／$A:$A（整欄）
+ *   { type: 'rowRange', r1, r2, qual }          // 3:3（整列）
+ * apply 回傳 { text } 覆寫該 token；回傳 null／undefined 表示「這個 token 不動」，
+ * 但 token 整段仍會被吃掉（不得回頭逐字元重掃，否則 B1:B3 被拒後會再把 B3 當成
+ * 第二個 token 重寫一次——那是另一種靜默錯值）。
+ * qual 為 null 代表未限定表名（屬 ownerSheet）。
+ */
+function scanFormulaRefs(formula, ownerSheet, apply) {
+  const owner = String(ownerSheet || '').toLowerCase();
+  let out = '';
+  let i = 0;
+  let broken = 0;
+  // 剛讀到、尚未吐出的表限定文字（`部門明細!`／`'X'!`）。刻意先緩衝：後面的參照若整組
+  // 降成 #REF!，限定名必須一起消失（Excel 寫成 =#REF! 而不是 =部門明細!#REF!）。
+  let pendingSheetText = '';
+  let pendingSheet = null; // 同上，但只留小寫表名供比對；null＝接下來的參照未限定（屬 owner 表）
+  const len = formula.length;
+  const flushSheet = () => { out += pendingSheetText; pendingSheetText = ''; };
+
+  while (i < len) {
+    const ch = formula[i];
+
+    // 雙引號字串：原樣複製（含 "" 跳脫），裡面的 A1 之類不是參照
+    if (ch === '"') {
+      flushSheet();
+      out += ch;
+      i++;
+      while (i < len) {
+        out += formula[i];
+        if (formula[i] === '"') {
+          if (i + 1 < len && formula[i + 1] === '"') { out += '"'; i += 2; continue; }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // 單引號表名：原樣記住，提供給後面的參照
+    if (ch === "'") {
+      let j = i + 1;
+      let name = '';
+      while (j < len) {
+        if (formula[j] === "'") {
+          if (j + 1 < len && formula[j + 1] === "'") { name += "'"; j += 2; continue; }
+          j++;
+          break;
+        }
+        name += formula[j];
+        j++;
+      }
+      flushSheet();
+      pendingSheetText = formula.slice(i, j);
+      pendingSheet = name.toLowerCase();
+      i = j;
+      continue;
+    }
+
+    const prev = i > 0 ? formula[i - 1] : '';
+
+    // id! 形式的表限定名（Sheet2!A1 / 部門明細!A1 / sheet1!A1）。
+    // `#` 之後的是錯誤常數（#REF!），不當表名；純數字（1!）也不是表名。
+    if (prev !== '#' && !S9_IDENT_BEFORE.test(prev) && ch !== '$' && ch !== ':' && s9IsIdentChar(ch)) {
+      let j = i;
+      let sawNonDigit = false;
+      while (j < len && s9IsIdentChar(formula[j])) {
+        if (formula[j] < '0' || formula[j] > '9') sawNonDigit = true;
+        j++;
+      }
+      if (sawNonDigit && formula[j] === '!') {
+        flushSheet();
+        pendingSheetText = formula.slice(i, j + 1);
+        pendingSheet = formula.slice(i, j).toLowerCase();
+        i = j + 1;
+        continue;
+      }
+    }
+
+    if (!S9_IDENT_BEFORE.test(prev) && (ch === '$' || /[A-Za-z0-9]/.test(ch))) {
+      const qual = pendingSheet;
+      const rest = formula.slice(i);
+
+      // 整欄 A:A（先於單格測試：A 後面是冒號）
+      const cm = S9_COLRANGE_RE.exec(rest);
+      if (cm) {
+        const end = i + cm[0].length;
+        const after = end < len ? formula[end] : '';
+        if (!(after && S9_IDENT_AFTER.test(after))) {
+          const res = apply({
+            type: 'colRange',
+            absCol1: cm[1] === '$', absCol2: cm[3] === '$',
+            c1: s9ColNumber(cm[2]), c2: s9ColNumber(cm[4]),
+            qual,
+          });
+          out += (res && res.text !== undefined)
+            ? (res.broken ? (broken += 1, '#REF!') : pendingSheetText + res.text)
+            : pendingSheetText + formula.slice(i, end);
+          pendingSheetText = '';
+          i = end;
+          pendingSheet = null;
+          continue;
+        }
+      }
+
+      // 整列 3:3
+      const rm = S9_ROWRANGE_RE.exec(rest);
+      if (rm) {
+        const end = i + rm[0].length;
+        const after = end < len ? formula[end] : '';
+        if (!(after && S9_IDENT_AFTER.test(after))) {
+          const res = apply({ type: 'rowRange', r1: parseInt(rm[1], 10), r2: parseInt(rm[2], 10), qual });
+          out += (res && res.text !== undefined)
+            ? (res.broken ? (broken += 1, '#REF!') : pendingSheetText + res.text)
+            : pendingSheetText + formula.slice(i, end);
+          pendingSheetText = '';
+          i = end;
+          pendingSheet = null;
+          continue;
+        }
+      }
+
+      // 儲存格 A1 / $A$1，含範圍 A1:B2（範圍兩個端點交給同一個 apply 一起判斷）
+      const m = S9_CELL_RE.exec(rest);
+      if (m) {
+        let end = i + m[0].length;
+        const ends = [m];
+        if (formula[end] === ':') {
+          const m2 = S9_CELL_RE.exec(formula.slice(end + 1));
+          if (m2) {
+            const end2 = end + 1 + m2[0].length;
+            const after2 = end2 < len ? formula[end2] : '';
+            if (!(after2 && S9_IDENT_AFTER.test(after2))) {
+              ends.push(m2);
+              end = end2;
+            }
+          }
+        }
+        const after = end < len ? formula[end] : '';
+        if (!(after && S9_IDENT_AFTER.test(after))) {
+          const parts = ends.map((mm) => ({
+            absCol: mm[1] === '$', absRow: mm[3] === '$',
+            col: s9ColNumber(mm[2]), row: parseInt(mm[4], 10),
+          }));
+          const token = ends.length === 2
+            ? {
+              type: 'range', qual,
+              absCol1: parts[0].absCol, absRow1: parts[0].absRow, r1: parts[0].row, c1: parts[0].col,
+              absCol2: parts[1].absCol, absRow2: parts[1].absRow, r2: parts[1].row, c2: parts[1].col,
+            }
+            : { type: 'cell', qual, ...parts[0] };
+          const res = apply(token);
+          out += (res && res.text !== undefined)
+            ? (res.broken ? (broken += 1, '#REF!') : pendingSheetText + res.text)
+            : pendingSheetText + formula.slice(i, end);
+          pendingSheetText = '';
+          i = end;
+          pendingSheet = null;
+          continue;
+        }
+      }
+    }
+
+    flushSheet();
+    out += ch;
+    i++;
+  }
+  flushSheet();
+
+  return { text: out, changed: out !== formula, broken };
+}
+
+/**
+ * 結構性操作（axis: 'row'|'col'，op: 'insert'|'delete'，at: 插入／刪除的列號／欄號）
+ * 對單一公式字串的參照重寫。targetSheet＝被動的那張表名；ownerSheet＝公式所在表名
+ * （未限定參照歸它）。座標規則（axis 方向）：
+ *  - 儲存格：insert 時 coord >= at → +1；delete 時 coord === at → #REF!、> at → -1。
+ *  - 範圍端點：insert 時 at <= coord → +1（插入點在範圍內即長一格）；
+ *    delete 時 at < coord → -1、at <= r2 時 r2 縮一格；縮到 r1 > r2 → 整組 #REF!。
+ *  - 整欄 A:A 只隨欄操作長縮；整列 3:3 只隨列操作長縮。
+ * $ 鎖定同樣位移（用戶鎖的是「那個儲存格」，不是「那個座標」）。
+ */
+export function shiftRefsForStructure(formula, { axis, op, at, targetSheet, ownerSheet = null } = {}) {
+  if (!formula || !(at >= 1) || (op !== 'insert' && op !== 'delete') || (axis !== 'row' && axis !== 'col')) {
+    return { text: formula || '', changed: false, broken: 0 };
+  }
+  const target = String(targetSheet || '').toLowerCase();
+  const owner = String(ownerSheet ?? (targetSheet || '')).toLowerCase();
+
+  const affects = (qual) => (qual ?? owner) === target;
+  const cellCoord = (coord) => {
+    if (op === 'insert') return coord >= at ? coord + 1 : coord;
+    if (coord === at) return null; // #REF!
+    return coord > at ? coord - 1 : coord;
+  };
+  // 範圍端點（Excel 語意）：起點只有當插入點「嚴格小於」起點才位移（在起點上插入＝
+  // 範圍吸收新列、頂端錨點不動）；終點在插入點「小於等於」時 +1（範圍長一格）。
+  // 刪除對稱：起點 at < coord → -1；終點 at <= coord → -1；縮到 lo > hi → 整組 #REF!。
+  const rangeLo = (coord) => (at < coord ? (op === 'insert' ? coord + 1 : coord - 1) : coord);
+  const rangeHi = (coord) => (at <= coord ? (op === 'insert' ? coord + 1 : coord - 1) : coord);
+  const okRow = (n) => n >= 1 && n <= MAX_SHEET_ROW;
+  const okCol = (n) => n >= 1 && n <= MAX_SHEET_COL;
+  const fmtCell = (absCol, col, absRow, row) =>
+    `${absCol ? '$' : ''}${s9ColLetters(col)}${absRow ? '$' : ''}${row}`;
+
+  return scanFormulaRefs(formula, owner, (t) => {
+    if (!affects(t.qual)) return null;
+    if (t.type === 'cell') {
+      const moved = axis === 'row' ? cellCoord(t.row) : cellCoord(t.col);
+      if (moved === null) return { text: '#REF!', broken: 1 };
+      const col = axis === 'col' ? moved : t.col;
+      const row = axis === 'row' ? moved : t.row;
+      if (!okRow(row) || !okCol(col)) return { text: '#REF!', broken: 1 };
+      return { text: fmtCell(t.absCol, col, t.absRow, row) };
+    }
+    if (t.type === 'range') {
+      let { r1, r2, c1, c2 } = t;
+      if (axis === 'row') { r1 = rangeLo(r1); r2 = rangeHi(r2); } else { c1 = rangeLo(c1); c2 = rangeHi(c2); }
+      if (r1 > r2 || c1 > c2 || !okRow(r1) || !okRow(r2) || !okCol(c1) || !okCol(c2)) {
+        return { text: '#REF!', broken: 1 };
+      }
+      return {
+        text: `${fmtCell(t.absCol1, c1, t.absRow1, r1)}:${fmtCell(t.absCol2, c2, t.absRow2, r2)}`,
+      };
+    }
+    if (t.type === 'colRange') {
+      if (axis !== 'col') return null;
+      const c1 = rangeLo(t.c1);
+      const c2 = rangeHi(t.c2);
+      if (c1 > c2 || !okCol(c1) || !okCol(c2)) return { text: '#REF!', broken: 1 };
+      return { text: `${t.absCol1 ? '$' : ''}${s9ColLetters(c1)}:${t.absCol2 ? '$' : ''}${s9ColLetters(c2)}` };
+    }
+    // rowRange
+    if (axis !== 'row') return null;
+    const r1 = rangeLo(t.r1);
+    const r2 = rangeHi(t.r2);
+    if (r1 > r2 || !okRow(r1) || !okRow(r2)) return { text: '#REF!', broken: 1 };
+    return { text: `${r1}:${r2}` };
+  });
+}
+
+/**
+ * 排序列置換的參照重寫：rowPerm 是「原列號 → 排序後落點列號」對應表。
+ * 只改「指向被排序那張表」且列號落在置換區間內的「單一儲存格」參照（$ 鎖定也照改——
+ * 它盯的是那筆資料）；範圍／整欄／整列 token 一律不動（範圍是位置集合，端點各自換算
+ * 會把 SUM(B1:B10) 縮成 SUM(B7:B3) 這種更壞的錯；Excel 對此也保留文字並在文件裡
+ * 聲明混排序範圍的結果可能改變）。
+ */
+export function remapRefsForRowPermutation(formula, { rowPerm, targetSheet, ownerSheet = null } = {}) {
+  if (!formula || !rowPerm || rowPerm.size === 0) return { text: formula || '', changed: false, broken: 0 };
+  const target = String(targetSheet || '').toLowerCase();
+  const owner = String(ownerSheet ?? (targetSheet || '')).toLowerCase();
+  return scanFormulaRefs(formula, owner, (t) => {
+    if ((t.qual ?? owner) !== target) return null;
+    if (t.type !== 'cell') return null;
+    const dest = rowPerm.get(t.row);
+    if (dest === undefined || dest === t.row) return null;
+    return { text: `${t.absCol ? '$' : ''}${s9ColLetters(t.col)}${t.absRow ? '$' : ''}${dest}` };
+  });
+}
+
 export class QSheetCore {
   constructor(initial = null) {
     this.state = {
@@ -144,6 +469,12 @@ export class QSheetCore {
       dirty: false,
       visibleRows: 50,
       visibleCols: 20,
+      // S9-01：匯入降級狀態。lossyImport = 檔案含我們無法承載的內容
+      // （圖表／樞紐／巨集／邊框／主題色…），readOnly = 禁止一切編輯以免「開檔→存檔」
+      // 把原檔蓋成降級版。對照 Slides 的 lossyImport＋唯讀降級三件套。
+      lossyImport: false,
+      unsupported: [],
+      readOnly: false,
     };
     this.sheets = [createEmptySheet('工作表1')];
     this.undoStack = [];
@@ -175,10 +506,30 @@ export class QSheetCore {
       sheetNames: this.sheets.map((s) => s.name),
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
+      lossyImport: this.state.lossyImport,
+      readOnly: this.state.readOnly,
+      unsupported: this.state.unsupported,
       selectionA1: this.getSelectionLabel(),
       activeCellRaw: this.getCellRaw(this.activeSheetIndex, this.state.selection.anchorR, this.state.selection.anchorC),
       stats: this.getSelectionStats(),
     };
+  }
+
+  /**
+   * S9-01 紅線閘門：唯讀降級態下拒絕一切寫入，回報 false 讓呼叫端如實告知用戶。
+   * 這是權威閘門（不是只有 UI 藏提示）：任何寫入路徑——包含被程式化直接呼叫——
+   * 都要先過這裡，否則降級檔一旦存檔就把原檔蓋成遺失內容的版本。
+   */
+  canEdit() {
+    return !this.state.readOnly;
+  }
+
+  /** 供 UI 顯示：降級來源摘要（空字串 = 無降級）。 */
+  getLossySummary() {
+    if (!this.state.lossyImport) return '';
+    const labels = (this.state.unsupported || [])
+      .map((u) => (u && u.label) || (u && u.kind) || String(u));
+    return labels.length ? labels.join('、') : '未支援內容';
   }
 
   recalc() {
@@ -208,6 +559,7 @@ export class QSheetCore {
   // 回到指定快照（填滿選單切換模式用）。走快照而非 undo，是因為 undo 只保證
   // 「撤掉堆疊頂端」，一旦頂端已不是那次填滿就會撤錯東西。
   restoreSnapshot(snap) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     if (!snap || !Array.isArray(snap.sheets)) return false;
     this.sheets = snap.sheets.map(cloneSheet);
     this.state.activeSheetIndex = Math.min(snap.activeSheetIndex ?? 0, this.sheets.length - 1);
@@ -220,6 +572,7 @@ export class QSheetCore {
   }
 
   undo() {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     if (this.undoStack.length === 0) return false;
     this.redoStack.push(this._snapshot());
     const snap = this.undoStack.pop();
@@ -233,6 +586,7 @@ export class QSheetCore {
   }
 
   redo() {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     if (this.redoStack.length === 0) return false;
     this.undoStack.push(this._snapshot());
     const snap = this.redoStack.pop();
@@ -245,9 +599,14 @@ export class QSheetCore {
     return true;
   }
 
-  loadWorkbook({ fileName, sheets }) {
+  loadWorkbook({ fileName, sheets, lossyImport = false, unsupported = [] } = {}) {
     this.sheets = sheets && sheets.length > 0 ? sheets.map(cloneSheet) : [createEmptySheet('工作表1')];
     this.state.fileName = fileName || '未命名試算表.xlsx';
+    // 每次載入都要重設降級狀態：上一份是降級檔、這一份是乾淨檔時，
+    // 沿用舊旗標會讓乾淨檔被無辜鎖成唯讀（反向不誠實）。
+    this.state.lossyImport = Boolean(lossyImport);
+    this.state.unsupported = Array.isArray(unsupported) ? unsupported.map((u) => ({ ...u })) : [];
+    this.state.readOnly = Boolean(lossyImport);
     this.state.activeSheetIndex = 0;
     this.state.selection = { r1: 1, c1: 1, r2: 1, c2: 1, anchorR: 1, anchorC: 1 };
     this.state.dirty = false;
@@ -328,6 +687,7 @@ export class QSheetCore {
   }
 
   setCellRaw(r, c, raw, sheetIdx = this.activeSheetIndex) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const sheet = this.sheets[sheetIdx];
     if (!sheet) return;
     const key = cellKey(r, c);
@@ -345,6 +705,7 @@ export class QSheetCore {
   }
 
   clearSelection(clearStyles = false) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const { r1, c1, r2, c2 } = this.state.selection;
     this._pushUndo();
     const sheet = this.activeSheet;
@@ -367,6 +728,7 @@ export class QSheetCore {
   }
 
   applyStyleToSelection(patch) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const { r1, c1, r2, c2 } = this.state.selection;
     this._pushUndo();
     const sheet = this.activeSheet;
@@ -381,12 +743,14 @@ export class QSheetCore {
   }
 
   toggleStyleFlag(flag) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const anchor = this.getCell(this.activeSheetIndex, this.state.selection.anchorR, this.state.selection.anchorC);
     const cur = !!(anchor && anchor.style && anchor.style[flag]);
     this.applyStyleToSelection({ [flag]: !cur });
   }
 
   toggleMergeSelection() {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const { r1, c1, r2, c2 } = this.state.selection;
     if (r1 === r2 && c1 === c2) return false;
     this._pushUndo();
@@ -419,6 +783,7 @@ export class QSheetCore {
   }
 
   pasteAtSelection() {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     if (!this.clipboard) return false;
     const { anchorR, anchorC } = this.state.selection;
     this._pushUndo();
@@ -454,9 +819,87 @@ export class QSheetCore {
     return true;
   }
 
+  /**
+   * S9-A：把「被重排那張表」（sheetIdx）的座標變動套到全活頁簿每一條公式字串——
+   * 含別表指向它的參照（`部門明細!$A$2:$A$9` 這種，在該表明細插列後必須跟著長，
+   * 否則 SUMIF 悄悄漏掉／多算一列）。回傳 { changedCells, broken }：
+   * broken＝被降成 #REF! 的參照數，老實回報不藏（不假裝無損成功）。
+   */
+  _rewriteFormulasForStructure({ axis, op, at, sheetIdx }) {
+    const target = this.sheets[sheetIdx] && this.sheets[sheetIdx].name;
+    if (!target) return { changedCells: 0, broken: 0 };
+    let changedCells = 0;
+    let broken = 0;
+    for (const sheet of this.sheets) {
+      for (const cell of sheet.cells.values()) {
+        const raw = cell.raw;
+        if (typeof raw !== 'string' || raw[0] !== '=') continue;
+        const res = shiftRefsForStructure(raw, { axis, op, at, targetSheet: target, ownerSheet: sheet.name });
+        if (res.changed) { cell.raw = res.text; changedCells++; }
+        broken += res.broken;
+      }
+    }
+    return { changedCells, broken };
+  }
+
+  /**
+   * S9-A：排序是「列置換」，rowPerm 為原列號 → 新落點列號。全活頁簿所有指向該表
+   * 的「單一儲存格」參照都跟著那筆資料走（範圍 token 不動，理由見 remapRefsForRowPermutation）。
+   */
+  _remapFormulasForRowPermutation({ rowPerm, sheetIdx }) {
+    const target = this.sheets[sheetIdx] && this.sheets[sheetIdx].name;
+    if (!target || !rowPerm || rowPerm.size === 0) return { changedCells: 0 };
+    let changedCells = 0;
+    for (const sheet of this.sheets) {
+      for (const cell of sheet.cells.values()) {
+        const raw = cell.raw;
+        if (typeof raw !== 'string' || raw[0] !== '=') continue;
+        const res = remapRefsForRowPermutation(raw, { rowPerm, targetSheet: target, ownerSheet: sheet.name });
+        if (res.changed) { cell.raw = res.text; changedCells++; }
+      }
+    }
+    return { changedCells };
+  }
+
+  _cellHasContent(sheet, r, c) {
+    const cell = sheet.cells.get(cellKey(r, c));
+    return Boolean(cell && String(cell.raw ?? '') !== '');
+  }
+
+  /**
+   * S9-A：排序的欄範圍決定「一筆資料」的邊界。用戶只選單欄時，若那些列的其他欄有資料，
+   * 卻只搬被選的那欄 → 同一筆資料被撕開（姓名往左、金額留原地）。這裡把左右相鄰的
+   * 連續有資料欄一併納入，讓整列一起移動。
+   * 刻意不自動擴展「列」範圍：示範活頁簿的標題列／合計列就在資料上下方，自動吞列
+   * 會把標題或合計排進資料裡，那是更難察覺的破壞；列範圍一律以用戶選區為準。
+   * 隔著空欄仍在範圍外的資料如實記在 outsideCols（誠實：那幾欄不會跟著動）。
+   */
+  _sortSpan(sheet, r1, r2, c1, c2) {
+    const rowHasContent = (c) => {
+      for (let r = r1; r <= r2; r++) if (this._cellHasContent(sheet, r, c)) return true;
+      return false;
+    };
+    let maxCol = c2;
+    for (const k of sheet.cells.keys()) {
+      const c = Number(k.split(',')[1]);
+      if (c > maxCol) maxCol = c;
+    }
+    let left = c1;
+    let right = c2;
+    while (left > 1 && rowHasContent(left - 1)) left--;
+    while (right < maxCol && rowHasContent(right + 1)) right++;
+    let outsideCols = 0;
+    for (let c = 1; c < left; c++) if (rowHasContent(c)) outsideCols++;
+    for (let c = right + 1; c <= maxCol; c++) if (rowHasContent(c)) outsideCols++;
+    return { c1: left, c2: right, outsideCols, expanded: left !== c1 || right !== c2 };
+  }
+
   insertRowAt(rowIdx = this.state.selection.r1) {
+    if (!this.canEdit()) return false; // S9-01 紅線：結構性寫入同樣要過閘門
     this._pushUndo();
     const sheet = this.activeSheet;
+    // S9-A：先用「變動前座標」重寫全活頁簿公式，再搬格子。順序顛倒會讓公式以為自己還在原位。
+    const report = this._rewriteFormulasForStructure({ axis: 'row', op: 'insert', at: rowIdx, sheetIdx: this.activeSheetIndex });
     const nextCells = new Map();
     for (const [k, v] of sheet.cells.entries()) {
       const [r, c] = k.split(',').map(Number);
@@ -471,13 +914,18 @@ export class QSheetCore {
       r1: m.r1 >= rowIdx ? m.r1 + 1 : m.r1,
       r2: m.r2 >= rowIdx ? m.r2 + 1 : m.r2,
     }));
+    this.lastStructureReport = { op: 'insertRow', at: rowIdx, ...report };
     this.recalc();
     this.notify('structure');
+    return true;
   }
 
   deleteRowAt(rowIdx = this.state.selection.r1) {
+    if (!this.canEdit()) return false; // S9-01 紅線：結構性寫入同樣要過閘門
     this._pushUndo();
     const sheet = this.activeSheet;
+    // S9-A：同 insertRowAt——先依變動前座標重寫公式（指向被刪列的降成 #REF!，跨過的下移一格）。
+    const report = this._rewriteFormulasForStructure({ axis: 'row', op: 'delete', at: rowIdx, sheetIdx: this.activeSheetIndex });
     const nextCells = new Map();
     for (const [k, v] of sheet.cells.entries()) {
       const [r, c] = k.split(',').map(Number);
@@ -485,6 +933,12 @@ export class QSheetCore {
       nextCells.set(cellKey(r > rowIdx ? r - 1 : r, c), v);
     }
     sheet.cells = nextCells;
+    const nextHeights = new Map();
+    for (const [r, h] of sheet.rowHeights.entries()) {
+      if (r === rowIdx) continue;
+      nextHeights.set(r > rowIdx ? r - 1 : r, h);
+    }
+    sheet.rowHeights = nextHeights;
     sheet.merges = sheet.merges
       .filter((m) => !(m.r1 === rowIdx && m.r2 === rowIdx))
       .map((m) => ({
@@ -492,13 +946,18 @@ export class QSheetCore {
         r1: m.r1 > rowIdx ? m.r1 - 1 : m.r1,
         r2: m.r2 >= rowIdx ? Math.max(m.r1, m.r2 - 1) : m.r2,
       }));
+    this.lastStructureReport = { op: 'deleteRow', at: rowIdx, ...report };
     this.recalc();
     this.notify('structure');
+    return true;
   }
 
   insertColAt(colIdx = this.state.selection.c1) {
+    if (!this.canEdit()) return false; // S9-01 紅線：結構性寫入同樣要過閘門
     this._pushUndo();
     const sheet = this.activeSheet;
+    // S9-A：同 insertRowAt，只是軸是欄。
+    const report = this._rewriteFormulasForStructure({ axis: 'col', op: 'insert', at: colIdx, sheetIdx: this.activeSheetIndex });
     const nextCells = new Map();
     for (const [k, v] of sheet.cells.entries()) {
       const [r, c] = k.split(',').map(Number);
@@ -513,13 +972,18 @@ export class QSheetCore {
       c1: m.c1 >= colIdx ? m.c1 + 1 : m.c1,
       c2: m.c2 >= colIdx ? m.c2 + 1 : m.c2,
     }));
+    this.lastStructureReport = { op: 'insertCol', at: colIdx, ...report };
     this.recalc();
     this.notify('structure');
+    return true;
   }
 
   deleteColAt(colIdx = this.state.selection.c1) {
+    if (!this.canEdit()) return false; // S9-01 紅線：結構性寫入同樣要過閘門
     this._pushUndo();
     const sheet = this.activeSheet;
+    // S9-A：同 deleteRowAt，只是軸是欄。
+    const report = this._rewriteFormulasForStructure({ axis: 'col', op: 'delete', at: colIdx, sheetIdx: this.activeSheetIndex });
     const nextCells = new Map();
     for (const [k, v] of sheet.cells.entries()) {
       const [r, c] = k.split(',').map(Number);
@@ -527,6 +991,12 @@ export class QSheetCore {
       nextCells.set(cellKey(r, c > colIdx ? c - 1 : c), v);
     }
     sheet.cells = nextCells;
+    const nextWidths = new Map();
+    for (const [c, w] of sheet.colWidths.entries()) {
+      if (c === colIdx) continue;
+      nextWidths.set(c > colIdx ? c - 1 : c, w);
+    }
+    sheet.colWidths = nextWidths;
     sheet.merges = sheet.merges
       .filter((m) => !(m.c1 === colIdx && m.c2 === colIdx))
       .map((m) => ({
@@ -534,29 +1004,37 @@ export class QSheetCore {
         c1: m.c1 > colIdx ? m.c1 - 1 : m.c1,
         c2: m.c2 >= colIdx ? Math.max(m.c1, m.c2 - 1) : m.c2,
       }));
+    this.lastStructureReport = { op: 'deleteCol', at: colIdx, ...report };
     this.recalc();
     this.notify('structure');
+    return true;
   }
 
   setColWidth(col, px) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     this.activeSheet.colWidths.set(col, Math.max(40, Math.min(480, Math.round(px))));
     this.state.dirty = true;
     this.notify('layout');
   }
 
   sortSelection(ascending = true) {
+    if (!this.canEdit()) return false; // S9-01 紅線：結構性寫入同樣要過閘門
     const { r1, c1, r2, c2, anchorC } = this.state.selection;
     if (r2 <= r1) return false;
-    this._pushUndo();
     const sheet = this.activeSheet;
+    // S9-A：先決定「一筆資料」的完整欄範圍。用戶只選單欄時舊實作只搬那一欄，
+    // 整列資料被撕開（部門名稱排了、金額留在原位）——靜默資料損壞。
+    const span = this._sortSpan(sheet, r1, r2, c1, c2);
+    const sortCol = (anchorC >= span.c1 && anchorC <= span.c2) ? anchorC : c1;
+    this._pushUndo();
     const rows = [];
     for (let r = r1; r <= r2; r++) {
-      const sortVal = this.getEvaluatedValue(this.activeSheetIndex, r, anchorC);
+      const sortVal = this.getEvaluatedValue(this.activeSheetIndex, r, sortCol);
       const cells = [];
-      for (let c = c1; c <= c2; c++) {
+      for (let c = span.c1; c <= span.c2; c++) {
         cells.push(sheet.cells.get(cellKey(r, c)) || null);
       }
-      rows.push({ sortVal, cells });
+      rows.push({ origR: r, sortVal, cells });
     }
     rows.sort((a, b) => {
       const va = a.sortVal, vb = b.sortVal;
@@ -566,22 +1044,34 @@ export class QSheetCore {
       let cmp = 0;
       if (va.kind === 'number' && vb.kind === 'number') cmp = va.value - vb.value;
       else cmp = valToDisplay(va).localeCompare(valToDisplay(vb), 'zh-Hant');
+      if (cmp === 0) return a.origR - b.origR; // 穩定排序：同值維持原相對順序
       return ascending ? cmp : -cmp;
     });
+    // 原列號 → 新落點列號（給公式做列置換；必須在搬格子之前算好）
+    const rowPerm = new Map();
+    rows.forEach((row, i) => { if (row.origR !== r1 + i) rowPerm.set(row.origR, r1 + i); });
     rows.forEach((row, i) => {
       const r = r1 + i;
       row.cells.forEach((cell, j) => {
-        const k = cellKey(r, c1 + j);
+        const k = cellKey(r, span.c1 + j);
         if (cell) sheet.cells.set(k, cell);
         else sheet.cells.delete(k);
       });
     });
+    const remap = this._remapFormulasForRowPermutation({ rowPerm, sheetIdx: this.activeSheetIndex });
+    this.lastStructureReport = {
+      op: 'sort', r1, r2, sortCol,
+      spanC1: span.c1, spanC2: span.c2,
+      expanded: span.expanded, outsideCols: span.outsideCols,
+      changedCells: remap.changedCells, broken: 0,
+    };
     this.recalc();
     this.notify('sort');
     return true;
   }
 
   insertAutoSum() {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const { r1, c1, r2, c2, anchorR, anchorC } = this.state.selection;
     if (r2 > r1) {
       // 選取多列 → 在下一列填入 SUM
@@ -617,6 +1107,7 @@ export class QSheetCore {
   }
 
   replaceAll(query, replacement) {
+    if (!this.canEdit()) return 0; // S9-01 紅線：回 0 筆 = 未取代任何格，誠實
     if (!query) return 0;
     let count = 0;
     this._pushUndo();
@@ -642,6 +1133,7 @@ export class QSheetCore {
   }
 
   addSheet(name = null) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     this._pushUndo();
     let idx = this.sheets.length + 1;
     let title = name || `工作表${idx}`;
@@ -655,6 +1147,7 @@ export class QSheetCore {
   }
 
   renameSheet(idx, newName) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     const trimmed = String(newName || '').trim();
     if (!trimmed || idx < 0 || idx >= this.sheets.length) return false;
     if (this.sheets.some((s, i) => i !== idx && s.name.toLowerCase() === trimmed.toLowerCase())) return false;
@@ -666,6 +1159,7 @@ export class QSheetCore {
   }
 
   deleteSheet(idx) {
+    if (!this.canEdit()) return false; // S9-01 紅線：降級檔禁止寫入（權威閘門在 core，不只 UI）
     if (this.sheets.length <= 1 || idx < 0 || idx >= this.sheets.length) return false;
     this._pushUndo();
     this.sheets.splice(idx, 1);
@@ -682,6 +1176,20 @@ export class QSheetCore {
   onCommand(cmdId, payload = null, requirement = 'live') {
     const entry = { ts: Date.now(), cmdId, payload, requirement, handled: false };
     if (requirement !== 'live') {
+      this.commandLog.push(entry);
+      return entry;
+    }
+    // S9-01 紅線：降級態僅放行視圖類指令（分頁/縮放/格線/凍結），任何會改資料的
+    // 指令一律標 handled=false 誠實不處理——降級檔存下去就是蓋原檔。
+    const MUTATING_CMDS = new Set([
+      'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste', 'edit.clear', 'edit.clearAll',
+      'format.bold', 'format.italic', 'format.underline', 'format.align', 'format.color',
+      'format.bg', 'format.numFmt', 'format.fontSize', 'format.merge',
+      'sheet.insertRow', 'sheet.deleteRow', 'sheet.insertCol', 'sheet.deleteCol',
+      'sheet.addSheet', 'formula.autosum', 'data.sortAsc', 'data.sortDesc',
+    ]);
+    if (!this.canEdit() && MUTATING_CMDS.has(cmdId)) {
+      entry.handled = false;
       this.commandLog.push(entry);
       return entry;
     }

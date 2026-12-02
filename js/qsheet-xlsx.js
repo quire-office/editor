@@ -266,7 +266,197 @@ function parseSharedStrings(xml) {
   return items;
 }
 
-function parseWorksheetXml(xml, sst) {
+// ---------------------------------------------------------------- 匯入相容性記帳（S9-01 資料遺失紅線）
+// 容器內明顯存在、但本外殼完全無法讀取/寫回的內容類型。匯入時逐類記帳，
+// 讓 UI 層據此降唯讀並禁止以原檔名覆寫（對照 Slides 的 EMPTY_OR_UNSUPPORTED_PPTX 三件套）。
+export const XLSX_UNSUPPORTED_LABELS = Object.freeze({
+  chart: '圖表',
+  drawing: '繪圖物件',
+  image: '圖片',
+  pivotTable: '樞紐分析表',
+  pivotCache: '樞紐分析快取',
+  comments: '儲存格批註',
+  threadedComments: '交談批註',
+  vmlDrawing: '舊式圖形層（批註／按鈕載體）',
+  slicer: ' slicer 篩選器',
+  timeline: '時間軸篩選器',
+  oleObject: '嵌入物件',
+  activeX: 'ActiveX 控制項（含巨集）',
+  macro: 'VBA 巨集',
+  queryTable: '外部資料查詢',
+  themeColor: '主題配色（非 RGB）',
+  border: '儲存格邊框',
+  protection: '儲存格保護',
+  conditionalFormat: '條件格式',
+  dataValidation: '資料驗證（下拉／規則）',
+  hyperlink: '超連結',
+});
+
+/** 掃描 zip 成員與工作表 XML，回報我們讀不进去的內容清單 [{kind, count}]。 */
+function detectUnsupportedParts(entries) {
+  const tally = new Map();
+  const bump = (kind) => tally.set(kind, (tally.get(kind) || 0) + 1);
+  for (const name of entries.keys()) {
+    if (/^xl\/charts\/chart\d+\.xml$/i.test(name)) bump('chart');
+    else if (/^xl\/drawings\/vmlDrawing/i.test(name)) bump('vmlDrawing');
+    else if (/^xl\/drawings\/drawing\d+\.xml$/i.test(name)) bump('drawing');
+    else if (/^xl\/media\/image/i.test(name)) bump('image');
+    else if (/^xl\/pivotTables\//i.test(name)) bump('pivotTable');
+    else if (/^xl\/pivotCache\//i.test(name)) bump('pivotCache');
+    else if (/^xl\/threadedComments\//i.test(name)) bump('threadedComments');
+    else if (/^xl\/comments\d*\.xml$/i.test(name)) bump('comments');
+    else if (/^xl\/slicers\//i.test(name)) bump('slicer');
+    else if (/^xl\/timelines\//i.test(name)) bump('timeline');
+    else if (/^xl\/embeddings\//i.test(name)) bump('oleObject');
+    else if (/^xl\/activeX\//i.test(name)) bump('activeX');
+    else if (/^xl\/queryTables\//i.test(name)) bump('queryTable');
+    else if (/vbaProject\.bin$/i.test(name)) bump('macro');
+  }
+  // 工作表內聯特性：不是獨立 part，藏在 sheet XML 裡
+  for (const [name, bytes] of entries) {
+    if (!/^xl\/worksheets\/sheet\d+\.xml$/i.test(name)) continue;
+    const xml = dec.decode(bytes);
+    if (/<conditionalFormatting\b/i.test(xml)) bump('conditionalFormat');
+    if (/<dataValidation\b/i.test(xml)) bump('dataValidation');
+    if (/<hyperlink\b/i.test(xml)) bump('hyperlink');
+  }
+  return [...tally.entries()].map(([kind, count]) => ({ kind, count }));
+}
+
+// ---- styles.xml 讀取（匯入端樣式保真；輸出端 getStyleIdx 是既有對應詞彙表）----
+// Excel 內建日期／時間數字格式 ID（ECMA-376 table 18 節選）
+const BUILTIN_DATE_FMTIDS = new Set([
+  ...range(14, 22), ...range(27, 36), ...range(45, 47), ...range(50, 58),
+]);
+function range(a, b) { const out = []; for (let i = a; i <= b; i++) out.push(i); return out; }
+
+/** 自訂格式代碼是否為日期／時間類：先剝引號字串與 [Red] 等括號段，再找 y/m/d/h/s 記號。 */
+function dateKindFromFmtCode(code) {
+  if (!code) return null;
+  const stripped = String(code)
+    .replace(/"[^"]*"/g, '')
+    .replace(/"[^"]*$/g, '')
+    .replace(/\[[^\]]*\]/g, '');
+  if (!/[ymdhs]/i.test(stripped)) return null;
+  if (/[hs]/i.test(stripped) && /[ymd]/i.test(stripped)) return 'datetime';
+  if (/[hs]/i.test(stripped)) return 'time';
+  return 'date';
+}
+
+function rgbToHex(rgb) {
+  if (!rgb || !/^[0-9a-fA-F]{8}$/.test(rgb)) return null;
+  return `#${rgb.slice(2).toUpperCase()}`;
+}
+
+/**
+ * 解析 styles.xml → cellXfs 索引對應的樣式表。
+ * 回傳 { xfs: [{bold,italic,underline,color,bg,align,fontSize,numFmt,isDate} | null, ...] }。
+ * 只收我們輸出端也認得的詞彙（theme/indexed 色、邊框、保護等如實不收，
+ * 由匯入記帳（lossyImport）如實告知，絕不假裝支援）。
+ */
+function parseStylesXml(xml) {
+  // cellXfs 陣列索引就是 <c s="N"> 的 N：s=0 → 第 1 個 <xf>。
+  // 曾誤以 [null] 當 index 0 佔位 → 整個樣式表錯位一格（s=2 吃到 s=1 的樣式）。
+  const xfs = [];
+  if (!xml) return { xfs, themeColorUsed: false, borderUsed: false, protectionUsed: false };
+  let themeColorUsed = false;
+  let borderUsed = false;
+  let protectionUsed = false;
+
+  // numFmtId → formatCode
+  const fmtById = new Map();
+  const nfRe = /<numFmt\b([^>]*)\/?>/g;
+  let m;
+  while ((m = nfRe.exec(xml)) !== null) {
+    const id = parseInt(getAttr(m[1], 'numFmtId') || '', 10);
+    const code = getAttr(m[1], 'formatCode');
+    if (Number.isFinite(id) && code) fmtById.set(id, code);
+  }
+
+  const sheet = /<styleSheet\b[\s\S]*<\/styleSheet>/.exec(xml);
+  const body = sheet ? sheet[0] : xml;
+  const section = (tag) => {
+    const s = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(body);
+    return s ? s[1] : '';
+  };
+
+  const fonts = [];
+  const fontsXml = section('fonts');
+  const fontRe = /<font\b[^>]*>([\s\S]*?)<\/font>|<font\b[^>]*\/>/g;
+  let fm;
+  while ((fm = fontRe.exec(fontsXml)) !== null) {
+    const f = fm[1] || '';
+    const colorRgb = /<color\b[^>]*rgb\s*=\s*"([0-9a-fA-F]{8})"/.exec(f);
+    if (/<color\b[^>]*theme\s*=/.test(f)) themeColorUsed = true;
+    const sz = /<sz\b[^>]*val\s*=\s*"([\d.]+)"/.exec(f);
+    fonts.push({
+      bold: /<b\b(?![^>]*val\s*=\s*"0")/.test(f) && !/<b val="none"/.test(f),
+      italic: /<i\b(?![^>]*val\s*=\s*"0")/.test(f) && !/<i val="none"/.test(f),
+      underline: /<u\b(?![^>]*val\s*=\s*"none")/.test(f),
+      color: colorRgb ? rgbToHex(colorRgb[1]) : null,
+      fontSize: sz ? Number(sz[1]) : null,
+    });
+  }
+
+  const fills = [];
+  const fillsXml = section('fills');
+  const fillRe = /<fill\b[^>]*>([\s\S]*?)<\/fill>/g;
+  let flm;
+  while ((flm = fillRe.exec(fillsXml)) !== null) {
+    const f = flm[1] || '';
+    const solid = /patternType\s*=\s*"solid"/.test(f);
+    const fg = /<fgColor\b[^>]*rgb\s*=\s*"([0-9a-fA-F]{8})"/.exec(f);
+    fills.push(solid && fg ? rgbToHex(fg[1]) : null);
+  }
+
+  const cellXfsBlock = section('cellXfs');
+  const xfRe = /<xf\b([^>]*?)(?:\/>|>([\s\S]*?)<\/xf>)/g;
+  let xm;
+  while ((xm = xfRe.exec(cellXfsBlock)) !== null) {
+    const attrs = xm[1];
+    const inner = xm[2] || '';
+    const fontId = parseInt(getAttr(attrs, 'fontId') || '0', 10);
+    const fillId = parseInt(getAttr(attrs, 'fillId') || '0', 10);
+    const numFmtId = parseInt(getAttr(attrs, 'numFmtId') || '0', 10);
+    const al = /<alignment\b([^>]*)\/?>/.exec(inner);
+    const horizontal = al ? getAttr(al[1], 'horizontal') : null;
+    const align = horizontal === 'center' || horizontal === 'right' || horizontal === 'left'
+      ? horizontal : null;
+    if (/<border\b[^>]*borderId\s*=\s*"[1-9]/.test(attrs)) borderUsed = true;
+    if (/protection\b/.test(attrs)) protectionUsed = true;
+    const font = fonts[fontId] || null;
+    const bg = fillId > 0 ? (fills[fillId] || null) : null;
+    let numFmt = null;
+    let isDate = false;
+    if (numFmtId === 10) numFmt = 'percent';
+    else if (numFmtId === 4 || numFmtId === 44) numFmt = 'number';
+    else if (numFmtId === 3) numFmt = 'int';
+    else if (BUILTIN_DATE_FMTIDS.has(numFmtId)) { isDate = true; numFmt = numFmtId === 22 ? 'datetime' : (numFmtId >= 45 && numFmtId <= 47 ? 'time' : 'date'); }
+    else {
+      const code = fmtById.get(numFmtId) || '';
+      const kind = dateKindFromFmtCode(code);
+      if (kind) { isDate = true; numFmt = kind; }
+      else if (/%/.test(code)) numFmt = 'percent';
+      else if (/,##/.test(code)) numFmt = 'number';
+      // 其餘自訂代碼（貨幣符位置、條件段等）如實不猜：numFmt 保持 general，
+      // 顯示退回原始數字。語意不確定的東西不假裝支援。
+    }
+    const style = {};
+    if (font?.bold) style.bold = true;
+    if (font?.italic) style.italic = true;
+    if (font?.underline) style.underline = true;
+    if (font?.color) style.color = font.color;
+    if (font?.fontSize && font.fontSize !== 11) style.fontSize = font.fontSize;
+    if (bg) style.bg = bg;
+    if (align) style.align = align;
+    if (numFmt) style.numFmt = numFmt;
+    xfs.push({ style, isDate });
+  }
+  if (xfs.length === 0) xfs.push(null); // 無 cellXfs 時 s=0 仍安全落到「無樣式」
+  return { xfs, themeColorUsed, borderUsed, protectionUsed };
+}
+
+function parseWorksheetXml(xml, sst, styleTable) {
   const cells = new Map();
   const colWidths = new Map();
   const rowHeights = new Map();
@@ -325,6 +515,11 @@ function parseWorksheetXml(xml, sst) {
     const pos = parseCellRef(ref);
     if (!pos) continue;
     const t = getAttr(attrs, 't');
+    // S9-01：讀取 s 樣式索引（styles.xml cellXfs）。匯入端過去完全不讀樣式，
+    // 使粗體／顏色／底色／數字格式開檔即滅，且另存即固化成無格式檔。
+    const sIdxRaw = getAttr(attrs, 's');
+    const sIdx = sIdxRaw === null ? 0 : (parseInt(sIdxRaw, 10) || 0);
+    const xfEntry = styleTable && styleTable.xfs ? styleTable.xfs[sIdx] : null;
 
     let raw = '';
     const fMatch = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(body);
@@ -366,8 +561,15 @@ function parseWorksheetXml(xml, sst) {
       }
     }
 
+    const cellStyle = xfEntry && xfEntry.style ? { ...xfEntry.style } : {};
+    if (xfEntry && xfEntry.isDate && raw !== '' && !raw.startsWith('=')) {
+      // 日期儲存格本質是序列號；numFmt 記下 date/datetime/time 讓顯示層轉成人類日期，
+      // raw 保持數字 → 公式（SUM/比較/YEAR）語意不受影響。
+      cellStyle.numFmt = xfEntry.style?.numFmt || 'date';
+    }
+
     if (raw !== '') {
-      cells.set(cellKey(pos.row, pos.col), { raw, style: {} });
+      cells.set(cellKey(pos.row, pos.col), { raw, style: cellStyle });
     }
   }
 
@@ -409,6 +611,17 @@ export async function importXlsxBytes(bytes) {
   const sstBytes = entries.get('xl/sharedStrings.xml');
   if (sstBytes) sst = parseSharedStrings(dec.decode(sstBytes));
 
+  // S9-01（1）：樣式表讀取——過去整個 importXlsxBytes 從不碰 styles.xml，
+  // 使粗體／顏色／底色／數字格式／日期格式開檔即滅，另存後永久固化。
+  const styleTable = parseStylesXml(
+    entries.has('xl/styles.xml') ? dec.decode(entries.get('xl/styles.xml')) : '');
+
+  // S9-01（2）：我們完全無法承載的內容逐類記帳（圖表／樞紐／巨集／條件格式…）。
+  const unsupported = detectUnsupportedParts(entries);
+  if (styleTable.themeColorUsed) unsupported.push({ kind: 'themeColor', count: 1 });
+  if (styleTable.borderUsed) unsupported.push({ kind: 'border', count: 1 });
+  if (styleTable.protectionUsed) unsupported.push({ kind: 'protection', count: 1 });
+
   const sheets = [];
   const sheetRe = /<sheet\b([^>]*)\/?>/g;
   let sm;
@@ -417,14 +630,33 @@ export async function importXlsxBytes(bytes) {
     const rid = getAttr(sm[1], 'id');
     const part = rid ? relsMap.get(rid) : null;
     if (part && entries.has(part)) {
-      const parsed = parseWorksheetXml(dec.decode(entries.get(part)), sst);
+      const parsed = parseWorksheetXml(dec.decode(entries.get(part)), sst, styleTable);
       sheets.push({ name, ...parsed });
     }
   }
   if (sheets.length === 0) {
     sheets.push({ name: '工作表1', cells: new Map(), colWidths: new Map(), rowHeights: new Map(), merges: [] });
   }
-  return { sheets };
+
+  // S9-01（3）紅線判定：容器明顯有內容（圖表/圖片/樞紐/巨集等未支援物件，或
+  // dimension 宣告了範圍）但我們解析出 0 個儲存格 → 開檔顯示空白、存檔即蓋掉
+  // 原檔 = 不可逆遺失。比照 Slides EMPTY_OR_UNSUPPORTED_PPTX 的紀律：
+  // 有未支援物件一律標記 lossyImport，由 UI 降唯讀＋橫幅＋禁覆寫原檔。
+  const totalCells = sheets.reduce((n, s) => n + s.cells.size, 0);
+  const hardKinds = unsupported.filter((u) => !['conditionalFormat', 'dataValidation', 'hyperlink', 'border', 'protection', 'themeColor'].includes(u.kind));
+  const lossyImport = unsupported.length > 0;
+  const wouldEmptyOut = totalCells === 0 && hardKinds.length > 0;
+  if (wouldEmptyOut) {
+    const labels = hardKinds.map((u) => XLSX_UNSUPPORTED_LABELS[u.kind] || u.kind);
+    const err = new Error(
+      `無法開啟此檔案：偵測到 ${labels.join('、')}，但本編輯器讀不到任何可顯示的儲存格（0 格）。`
+      + `為避免存檔時以空白內容覆蓋原檔造成資料遺失，已拒絕開啟。請改用 Excel/LibreOffice 編輯此檔。`);
+    err.code = 'EMPTY_OR_UNSUPPORTED_XLSX';
+    err.unsupported = unsupported;
+    throw err;
+  }
+
+  return { sheets, lossyImport, unsupported };
 }
 
 /**
@@ -447,7 +679,8 @@ export function exportXlsxBytes(core) {
   const fills = [{ bg: null }, { bg: 'gray125' }];
   const xfs = [{ fontId: 0, fillId: 0, align: null, numFmtId: 0 }];
   const xfKeyMap = new Map([['0|0||0', 0]]);
-  const numFmtMap = { general: 0, number: 4, currency: 44, percent: 10, int: 3 };
+  // S9-01：日期／時間格式必須能寫回（匯入端已認得它們），否則開檔再存檔即降級成純序列號
+  const numFmtMap = { general: 0, number: 4, currency: 44, percent: 10, int: 3, date: 14, datetime: 22, time: 46 };
 
   const getStyleIdx = (st) => {
     if (!st) return 0;
@@ -795,8 +1028,10 @@ export function exportJsonText(core) {
       const row = [];
       for (let c = 1; c <= maxC; c++) {
         const v = core.getEvaluatedValue(s, r, c);
-        if (v && v.type === 'number') row.push(v.value);
-        else if (v && v.type === 'boolean') row.push(v.value);
+        // S9-01：求值器回傳欄位是 kind（非 type），布林 kind 是 'bool'（非 'boolean'）。
+        // 原寫法使 ODS/JSON 匯出的數字與布林全部落地成字串（型別資訊遺失）。
+        if (v && v.kind === 'number') row.push(v.value);
+        else if (v && v.kind === 'bool') row.push(v.value);
         else row.push(valToDisplay(v));
       }
       rows.push(row);
@@ -1079,11 +1314,11 @@ export function exportOdsBytes(core) {
         } else if (raw.startsWith('=')) {
           const disp = valToDisplay(ev);
           const ofFormula = a1ToOpenFormula(raw);
-          const numAttr = ev && ev.type === 'number'
+          const numAttr = ev && ev.kind === 'number'
             ? ` office:value-type="float" office:value="${ev.value}"`
             : ' office:value-type="string"';
           cellsXml.push(`<table:table-cell table:formula="${escXmlAttr(ofFormula)}"${numAttr}><text:p>${escXmlAttr(disp)}</text:p></table:table-cell>`);
-        } else if (ev && ev.type === 'number') {
+        } else if (ev && ev.kind === 'number') {
           cellsXml.push(`<table:table-cell office:value-type="float" office:value="${ev.value}"><text:p>${escXmlAttr(String(ev.value))}</text:p></table:table-cell>`);
         } else {
           cellsXml.push(`<table:table-cell office:value-type="string"><text:p>${escXmlAttr(raw)}</text:p></table:table-cell>`);

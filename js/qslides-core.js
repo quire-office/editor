@@ -289,7 +289,7 @@ export class QSlidesCore {
     return el;
   }
 
-  // v7：图层顺序（渲染與匯出皆依 slide.elements 陣列順序 → 改順序即改圖層）。
+  // v7：圖層順序（渲染與匯出皆依 slide.elements 陣列順序 → 改順序即改圖層）。
   nudgeElementZOrder(id, dir) {
     const slide = this.getActiveSlide();
     if (!slide) return false;
@@ -303,7 +303,11 @@ export class QSlidesCore {
     slide.elements.splice(idx, 1);
     slide.elements.splice(to, 0, el);
     this.state.dirty = true;
-    this.notify('element:update');
+    // S9 修復：本類別只有 _emit（無 notify）——改前發 this.notify('element:update')
+    // 必拋 TypeError，陣列已 splice 但事件沒發出去 → UI 不重繪，右鍵「上移一層」
+    // 對使用者零反應。圖層順序改變就是 slides 內容改變，沿用同族事件名，
+    // 不自創第三種命名（對照 addElement/updateElement/deleteElement 皆 _emit('slides:mutated')）。
+    this._emit('slides:mutated');
     return true;
   }
 

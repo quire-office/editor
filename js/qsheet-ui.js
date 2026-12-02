@@ -14,10 +14,14 @@ import * as sheetCoreMod from './qsheet-core.js';
 import * as formulaMod from './qsheet-formula.js';
 import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
+import * as uiDialogMod from './ui-dialog.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef, shiftFormulaRefs } = formulaMod;
 const { exportCsvText, exportHtmlTableText, exportJsonText, exportOdsBytes, exportTsvText, exportXlsxBytes, importCsvText, importSheetFileBytes, importXlsxBytes, normalizeSheetFileName, SHEET_IMPORT_EXT_RE } = xlsxMod;
 const SHEET_EXT_RE = SHEET_IMPORT_EXT_RE || /\.(xlsx|ods|csv|tsv|json|xls|html|htm)$/i;
+// 自訂對話框元件（取代原生 alert/confirm/prompt）。命名空間匯入＋解構：混合快取
+// 下缺符號只降級、不整頁死（cache-skew 紅線），缺件時由下方 typeof 守門顯示提示。
+const { promptText, confirmAction, alertNotice, openDialogCount } = uiDialogMod;
 const { recordOpen, takePending } = recentStore;
 
 // cache-skew 降級守門：混合快取殘留時上面解構到的可能是舊版模組（符號 undefined），
@@ -25,6 +29,8 @@ const { recordOpen, takePending } = recentStore;
 // （11-30 事故用戶實錄：骨架在、按鈕全死，且 F5 救不回來）。先渲染人話錯誤，
 // 再中斷啟動，讓用戶知道該做什麼，而不是對著無反應的畫面猜。
 (function guardCacheSkew() {
+  // 注意：serialToDisplayDate 不列入此清單——新 core + 舊 formula 的混合快取態下，
+  // 日期格只是降級回顯示序列號（舊行為），不該整頁拒絕啟動。
   const missing = ['QSheetCore', 'colToLetters', 'exportXlsxBytes'].filter(
     (k) => ({ QSheetCore, colToLetters, exportXlsxBytes })[k] === undefined,
   );
@@ -72,6 +78,171 @@ function showToast(msg) {
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+}
+
+/**
+ * S9-F：工作表重新命名對話框（自訂元件，取代原生 prompt）。
+ *
+ * 三條路徑都要有明確回饋，這是原生 prompt 做不到的：
+ * 1) 降級唯讀態：不開輸入框（開了也必然失敗），直接說明原因 —— 對齊 S9-01 的
+ *    「誠實告知不可用」原則，不讓用戶打完字才發現白打。
+ * 2) 名稱無效（空字串／與別張同名）：框保持開啟並在框內顯示原因，可立即修正。
+ *    core.renameSheet 的判定規則（trim 後比對、區分大小寫 insensitive）在此鏡射，
+ *    不是另立一套更嚴的規則 —— 更嚴會擋掉 core 其實接受的名字，更鬆會讓用戶白打。
+ * 3) 成功：關框；core 已 notify('sheet')，分頁由既有訂閱重繪。
+ */
+/**
+ * @param {( ()=>Element|null )|Element} [triggerEl] 觸發元素或其解析回呼；
+ *        分頁列每次 notify 都整個重繪，故建議傳回呼（見 js/ui-dialog.js 的說明）。
+ */
+async function openRenameDialog(idx, currentName, triggerEl) {
+  if (typeof promptText !== 'function') {
+    // 混合快取（新 HTML＋舊 JS）下元件缺失：誠實降級，不假裝成功也不整頁死。
+    showToast('對話框元件未載入，請按 Ctrl+Shift+R 重新整理頁面後再試。');
+    return;
+  }
+  // 重入保護：快速連擊或鍵盤重複觸發會疊開多個重新命名框，用戶對著最上層那個改名，
+  // 關掉後又看到第二個框 —— 而且疊框正是 Esc 關錯對象的引爆點（見 js/ui-dialog.js
+  // 的 dialogStack 註解）。已有一個框開著就不再開第二個。
+  if (typeof openDialogCount === 'function' && openDialogCount() > 0) return;
+  // 焦點歸還：一律包成回呼，alertNotice 與 promptText 共用。
+  // 唯讀分支原本沒傳 focusReturn —— 唯讀態雙擊分頁時第一下 click 已觸發重繪，
+  // 開框時 activeElement 已是 body，關閉提示後焦點掉回 body，鍵盤使用者要重新
+  // Tab 一輪才回到分頁列。
+  const focusReturnCb = typeof triggerEl === 'function'
+    ? triggerEl
+    : (triggerEl ? () => triggerEl : null);
+  if (typeof core.canEdit === 'function' && !core.canEdit()) {
+    if (typeof alertNotice === 'function') {
+      await alertNotice({
+        focusReturn: focusReturnCb,
+        title: '目前為唯讀狀態',
+        message: '這個檔案含有無法完整承載的內容，已以唯讀模式開啟，因此不能重新命名工作表。\n'
+          // 「另存新檔」只是把複本下載到磁碟，並不會把這個頁面解鎖。原文寫「另存
+          // 新檔建立可編輯的複本，再重新命名」會讓用戶另存完當場繼續改名，結果還是
+          // 被打回同一個提示 —— 誠實寫法要把「重新開啟該複本」這一步寫出來。
+          + '請先「另存新檔」，再開啟那個檔案（副檔名含 -quirified 的複本）後重新命名。'
+          + '原始檔案未被修改。',
+      });
+    } else {
+      showToast('唯讀檔案：不能重新命名工作表');
+    }
+    return;
+  }
+  // 以「工作表物件參考」而不是數位索引當身份：await 期間用戶可能新增／刪除／重新
+  // 載入工作表，索引會位移，送出時就會改到別的分頁（或無聲失敗）。
+  const targetSheet = core.sheets[idx];
+  if (!targetSheet) return;
+  const takenExceptSelf = (v) => core.sheets.some(
+    (s) => s !== targetSheet && String(s.name).trim().toLowerCase() === String(v).trim().toLowerCase(),
+  );
+  const next = await promptText({
+    focusReturn: focusReturnCb,
+    title: '重新命名工作表',
+    label: '工作表名稱',
+    value: currentName,
+    confirmText: '重新命名',
+    cancelText: '取消',
+    // 長度與禁字要和匯出端對齊：xlsx 的工作表名稱上限 31 字元，且 : \ / ? * [ ] 是
+    // Excel 保留字元。放行過去會做出「打得進去、匯出來是損壞檔」的名字。
+    maxLength: 31,
+    validate: (v) => {
+      const t = String(v ?? '').trim();
+      if (!t) return '名稱不能是空白。';
+      if (t.length > 31) return `名稱長度 ${t.length} 字元，超過工作表名稱上限 31 字元。`;
+      const bad = t.match(/[:\\/?*[\]]/);
+      if (bad) return `名稱不能包含「${bad[0]}」—— 這是檔案格式的保留字元。`;
+      // 原型鍵名會打爆 JSON 匯出：exportJsonText 以 out[sheet.name] = rows 直接寫鍵，
+      // 名叫 __proto__ 時是在改寫原型，該表資料匯出時會靜默消失（不是報錯，是消失）。
+      if (t === '__proto__' || t === 'constructor' || t === 'prototype') {
+        return '這個名稱與內部保留鍵名衝突，請改用別的名稱。';
+      }
+      if (t === String(currentName).trim()) return null; // 未改動：讓 core 判定，不在此攔
+      if (takenExceptSelf(t)) return `已有同名工作表「${t}」。名稱不區分大小寫。`;
+      return null;
+    },
+  });
+  if (next === null) return; // 使用者取消：不碰模型
+  const liveIdx = core.sheets.indexOf(targetSheet);
+  if (liveIdx < 0) {
+    showToast('重新命名未生效：這張工作表在對話框開啟期間已被移除。');
+    return;
+  }
+  // 未實際改動就回傳：原寫法放行同名給 core，core 照樣 _pushUndo() + notify，用戶
+  // 白白多一筆「復原後名字其實沒變」的 Undo 紀錄，而且重繪會把剛歸還的焦點打掉。
+  if (String(next).trim() === String(targetSheet.name).trim()) {
+    if (typeof triggerEl === 'function') {
+      const back = triggerEl();
+      if (back && back.isConnected !== false) { try { back.focus(); } catch {} }
+    }
+    return;
+  }
+  const ok = core.renameSheet(liveIdx, next);
+  if (!ok) {
+    // 走到這裡代表 core 仍拒絕（例如唯讀態在對話框開啟期間翻轉）。不能默默吞掉。
+    showToast('重新命名未生效：名稱無效或檔案目前不可編輯。');
+    return;
+  }
+  // 改名會觸發 notify('sheet') → renderChrome 把分頁列整個重建，剛剛「歸還焦點」
+  // 的那個節點立刻被移除，焦點 100% 掉回 body。重繪後再照索引補交一次焦點。
+  restoreTabFocus(liveIdx);
+}
+
+/**
+ * 刪除工作表的唯一入口（× 鈕與分頁上的 Delete/Backspace 共用）。
+ *
+ * 三件事一定要在這裡做，不能丟給 core 靜默回 false：
+ * 1) 刪除整張工作表連同全部資料是不可逆操作，必須先確認。confirmAction 用
+ *    danger:true —— 它把預設焦點放在「取消」，誤按 Enter 不會直接刪掉資料。
+ * 2) 唯讀降級態下 core.deleteSheet 會回傳 false 並一聲不響，用戶按了 × 卻看到
+ *    「什麼都沒發生」。這是誠實告知原則的違反，要給明確提示。
+ * 3) 刪除後分頁列重繪，焦點要照索引補交回去。
+ */
+async function requestDeleteSheet(idx, focusReturnCb) {
+  if (typeof core.canEdit === 'function' && !core.canEdit()) {
+    if (typeof alertNotice === 'function') {
+      await alertNotice({
+        focusReturn: focusReturnCb,
+        title: '目前為唯讀狀態',
+        message: '這個檔案含有無法完整承載的內容，已以唯讀模式開啟，因此不能刪除工作表。\n'
+          + '原始檔案未被修改。',
+      });
+    } else {
+      showToast('唯讀檔案：不能刪除工作表');
+    }
+    return;
+  }
+  const targetSheet = core.sheets[idx];
+  if (!targetSheet) return;
+  if (typeof confirmAction === 'function') {
+    const yes = await confirmAction({
+      focusReturn: focusReturnCb,
+      danger: true,
+      title: '刪除此工作表',
+      message: `確定要刪除工作表「${targetSheet.name}」？`,
+      detail: '該工作表的全部儲存格內容與格式會一併移除。刪除後可用「復原」（Ctrl+Z）取回。',
+      confirmText: '刪除工作表',
+      cancelText: '取消',
+    });
+    if (!yes) return;
+  }
+  const liveIdx = core.sheets.indexOf(targetSheet);
+  if (liveIdx < 0) return; // 對話框期間已被別的途徑移除：不誤刪別張
+  const ok = core.deleteSheet(liveIdx);
+  if (!ok) {
+    showToast('刪除未生效：至少必須保留一張工作表。');
+    return;
+  }
+  restoreTabFocus(Math.min(liveIdx, core.sheets.length - 1));
+}
+
+/**
+ * 分頁列每次重繪都是整個重建（見 renderChrome 的註解），節點身分不可依賴；
+ * 因此「焦點還在不在分頁列上」只能靠索引在重繪之後重新定位。
+ */
+function restoreTabFocus(idx) {
+  const tab = sheetTabsEl && sheetTabsEl.querySelectorAll('.qs-sheet-tab')[idx];
+  if (tab) { try { tab.focus(); } catch {} }
 }
 
 // ---------------------------------------------------------------- Render Grid
@@ -196,10 +367,42 @@ function renderGrid() {
   gridTable.appendChild(frag);
 }
 
+const lossyBannerEl = document.getElementById('qs-lossy-banner');
+
+function renderLossyBanner() {
+  if (!lossyBannerEl) return;
+  const st = core.getState();
+  if (st.lossyImport) {
+    lossyBannerEl.hidden = false;
+    const head = document.createElement('strong');
+    head.textContent = '唯讀降級模式：';
+    const detail = document.createElement('span');
+    const items = (st.unsupported || []).map((u) => u.label || u.kind).join('、') || '未支援內容';
+    detail.textContent = `此檔案含 ${items}，本編輯器無法完整承載；編輯已停用，`
+      + '存檔將預設加 -quirified 後綴並另存新檔，不會覆蓋原檔。';
+    lossyBannerEl.replaceChildren(head, detail);
+  } else {
+    lossyBannerEl.hidden = true;
+    lossyBannerEl.replaceChildren();
+  }
+}
+
 function renderChrome() {
   const s = core.getState();
+  // 開關鈕的狀態不能只靠 class 變顏色：報讀器讀不到「按下去之後是開還是關」
+  // （WCAG 4.1.2）。aria-pressed 才是狀態的權威宣告。
+  // 宣告位置必須在所有使用點之前：const 有 TDZ，放太后面會讓 renderChrome 整個
+  // 拋 ReferenceError（本輪真機踩過，整頁 chrome 不再更新）。
+  const setPressed = (id, on) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('active', !!on);
+    el.setAttribute('aria-pressed', String(!!on));
+  };
   fileNameInput.value = s.fileName;
-  saveStateEl.textContent = s.dirty ? '尚有未匯出變更' : '本機編輯中';
+  saveStateEl.textContent = s.readOnly
+    ? '唯讀（降級匯入）'
+    : (s.dirty ? '尚有未匯出變更' : '本機編輯中');
   document.getElementById('btn-undo').disabled = !s.canUndo;
   document.getElementById('btn-redo').disabled = !s.canRedo;
   nameBox.value = s.selectionA1;
@@ -210,39 +413,115 @@ function renderChrome() {
   // 同步工具列狀態按鈕
   const anchorCell = core.getCell(core.activeSheetIndex, s.selection.anchorR, s.selection.anchorC);
   const sty = anchorCell?.style || {};
-  document.getElementById('btn-bold').classList.toggle('active', !!sty.bold);
-  document.getElementById('btn-italic').classList.toggle('active', !!sty.italic);
-  document.getElementById('btn-underline').classList.toggle('active', !!sty.underline);
+  setPressed('btn-bold', sty.bold);
+  setPressed('btn-italic', sty.italic);
+  setPressed('btn-underline', sty.underline);
   document.getElementById('sel-fontsize').value = String(sty.fontSize || 11);
   document.getElementById('sel-numfmt').value = sty.numFmt || 'general';
-  document.getElementById('btn-gridlines').classList.toggle('active', s.showGridlines);
-  document.getElementById('btn-freeze').classList.toggle('active', s.freezeTopRow);
+  setPressed('btn-gridlines', s.showGridlines);
+  setPressed('btn-freeze', s.freezeTopRow);
   document.getElementById('sel-zoom').value = String(s.zoom);
 
   // 工作表分頁列
-  sheetTabsEl.innerHTML = '';
+  // replaceChildren 取代 innerHTML=''：後者在嚴格 Trusted Types CSP 下直接丟
+  // TypeError（整個分頁列會消失），而且它是個 HTML sink，靜態掃描永遠要把這行
+  // 當成例外盯著。清空用 replaceChildren() 語意也比較明確。
+  sheetTabsEl.replaceChildren();
   core.sheets.forEach((sh, idx) => {
+    const isActive = idx === core.activeSheetIndex;
     const tab = document.createElement('div');
-    tab.className = 'qs-sheet-tab' + (idx === core.activeSheetIndex ? ' active' : '');
+    tab.className = 'qs-sheet-tab' + (isActive ? ' active' : '');
     tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(idx === core.activeSheetIndex));
+    tab.setAttribute('aria-selected', String(isActive));
+    // S9-F：role=tab 若不可聚焦，鍵盤使用者根本到不了分頁，重新命名就只剩滑鼠
+    // 一條路（原生 prompt 時代是這樣）。補 tabindex 讓「焦點歸還給觸發者」對
+    // 鍵盤路徑真正有意義，而不只是滑鼠路徑湊巧能還。
+    //
+    // 為何是 roving tabindex（只有選中那顆在 Tab 序列裡）：role=tablist 的標準
+    // 導覽模型是「Tab 進入清單一次，清單內用方向鍵走」。每顆都 tabIndex=0 的話，
+    // 20 張工作表就要按 20 次 Tab 才能穿過分頁列（對鍵盤使用者是懲罰），而且偏離
+    // role=tab 被輔助科技預期的行為。焦點仍可用 .focus() 落在 -1 的節點上，
+    // 所以 rename 後的焦點歸還不受影響。
+    tab.tabIndex = isActive ? 0 : -1;
     const label = document.createElement('span');
     label.textContent = sh.name;
     tab.appendChild(label);
     tab.addEventListener('click', () => { commitEdit(); core.selectSheet(idx); });
-    tab.addEventListener('dblclick', () => {
-      const next = prompt('重新命名工作表：', sh.name);
-      if (next !== null) core.renameSheet(idx, next);
+    // S9-F：重新命名改用自訂對話框元件（js/ui-dialog.js），不再走原生 prompt。
+    // 原生框的實際缺陷（不只是外觀）：背景分頁不顯示而被靜默丟棄；且無法驗證
+    // 輸入 —— core.renameSheet 對空名或同名工作表回傳 false 時 UI 一聲不響，
+    // 用戶看到「打了名字卻什麼都沒發生」。自訂元件把這些變成框內的明確錯誤訊息。
+    // 傳「解析回呼」而不是節點：雙擊的第一下 click 已觸發分頁重繪，currentTarget
+    // 到對話框關閉時多半是被移除的舊節點（實測焦點會掉回 body）。按索引在關閉當時
+    // 重查，才能把焦點交給當前活著的那顆分頁。
+    const resolveTab = () => sheetTabsEl.querySelectorAll('.qs-sheet-tab')[idx] || null;
+    const openRename = () => { openRenameDialog(idx, sh.name, resolveTab); };
+    tab.addEventListener('dblclick', (e) => {
+      // 刪除鈕就在分頁裡；在它上面雙擊不該順開重新命名框（使用者按到的是 ×）。
+      if (e.target.closest('.qs-sheet-del')) return;
+      openRename();
+    });
+    tab.addEventListener('keydown', (e) => {
+      // 必須先擋掉從子元素（刪除鈕 ×）冒泡上來的鍵盤事件：× 是 <button>，鍵盤
+      // 使用者 Tab 到它按 Enter 時，事件會冒泡到分頁被這裡搶走 —— 結果不是刪除
+      // 工作表，而是開啟重新命名對話框（real bug，本輪 review 抓出）。
+      if (e.target !== tab) return;
+      const n = core.sheets.length;
+      switch (e.key) {
+        case 'F2': // spreadsheet 生態的重新命名慣例（Excel/Windows 檔案總管同規）
+          e.preventDefault();
+          openRename();
+          break;
+        case 'Enter':
+        case ' ': {
+          // role=tab 的標準語意是 Enter/Space＝選取這個分頁（不是重新命名）。
+          // 改名走 F2 與雙擊，兩者都已存在。
+          e.preventDefault();
+          commitEdit();
+          core.selectSheet(idx);
+          break;
+        }
+        case 'ArrowLeft':
+        case 'ArrowRight':
+        case 'Home':
+        case 'End': {
+          // 原實作完全無法用鍵盤切換工作表（只有滑鼠 click）—— 純鍵盤使用者被鎖死
+          // 在第一張表（WCAG 2.1.1）。補清單導覽：方向鍵/Home/End 移動並選取。
+          e.preventDefault();
+          if (!n) break;
+          let to = e.key === 'Home' ? 0
+            : e.key === 'End' ? n - 1
+              : (idx + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+          commitEdit();
+          core.selectSheet(to);
+          restoreTabFocus(to);
+          break;
+        }
+        case 'Delete':
+        case 'Backspace': {
+          // 鍵盤沒有 × 可按；給一條等價路徑（共用同一個刪除流程，含唯讀與確認）。
+          if (core.sheets.length <= 1) break;
+          e.preventDefault();
+          requestDeleteSheet(idx, resolveTab);
+          break;
+        }
+        default:
+      }
     });
     if (core.sheets.length > 1) {
       const del = document.createElement('button');
+      del.type = 'button'; // 顯式：預設 submit，將來被包進 form 就不會誤提交
       del.className = 'qs-sheet-del';
       del.textContent = '×';
       del.title = '刪除此工作表';
       del.setAttribute('aria-label', `刪除工作表 ${sh.name}`);
       del.addEventListener('click', (e) => {
         e.stopPropagation();
-        core.deleteSheet(idx);
+        requestDeleteSheet(idx, resolveTab);
+      });
+      del.addEventListener('keydown', (e) => {
+        // 不讓 Enter/Space 冒泡到分頁（分頁的 Enter 是「選取」，兩件事不該同時發生）。
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       });
       tab.appendChild(del);
     }
@@ -303,6 +582,7 @@ function renderAll() {
   renderGrid();
   syncSelectionClasses();
   renderChrome();
+  renderLossyBanner();
 }
 
 core.subscribe((reason) => {
@@ -329,6 +609,11 @@ core.subscribe((reason) => {
 function startEdit(r, c, initialText = null) {
   const td = gridTable.querySelector(`td.qs-cell[data-r="${r}"][data-c="${c}"]`);
   if (!td) return;
+  // S9-01：降級態的編輯入口給明確反饋（core 層才是權威閘門；這裡避免「按了沒反應」）
+  if (!core.canEdit()) {
+    showToast('此檔案為降級匯入，已停編輯；請以另存新檔方式保留修改');
+    return;
+  }
   // M4 修復（PM 親驗實錄）：編輯框就蓋在選取格上，綠色填充柄卻仍浮在右下角
   // 壓住輸入框（拖到它會誤觸填充拖曳）。進入編輯即收柄；之後任何選取變化
   // （renderChrome 路徑）會重新定位，不需在此還原。
@@ -508,7 +793,12 @@ gridWrap.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') return move(0, e.shiftKey ? -1 : 1);
   if (e.key === 'Enter') { e.preventDefault(); startEdit(sel.anchorR, sel.anchorC); return; }
   if (e.key === 'F2') { e.preventDefault(); startEdit(sel.anchorR, sel.anchorC); return; }
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); core.onCommand('edit.clear'); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    if (!core.canEdit()) { showToast('此檔案為降級匯入，已停編輯'); return; }
+    core.onCommand('edit.clear');
+    return;
+  }
 
   if (!mod && !e.altKey && e.key.length === 1) {
     e.preventDefault();
@@ -522,6 +812,10 @@ formulaInput.addEventListener('keydown', (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter') {
     e.preventDefault();
+    if (!core.canEdit()) {
+      showToast('此檔案為降級匯入，已停編輯；請以另存新檔方式保留修改');
+      return;
+    }
     const { anchorR, anchorC } = core.state.selection;
     core.setCellRaw(anchorR, anchorC, formulaInput.value);
     core.setSelection(anchorR + 1, anchorC);
@@ -582,8 +876,19 @@ async function openFileBytes(bytes, name) {
       : (cleanName.toLowerCase().endsWith('.csv')
           ? importCsvText(new TextDecoder('utf-8').decode(bytes), cleanName.replace(/\.csv$/i, '') || '工作表1')
           : await importXlsxBytes(bytes));
-    core.loadWorkbook({ fileName: cleanName || name, sheets: wb.sheets });
+    // S9-01：把匯入端記帳的降級狀態帶進 core（權威閘門據此降唯讀）。
+    const labels = xlsxMod.XLSX_UNSUPPORTED_LABELS || {};
+    const unsupported = (wb.unsupported || []).map((u) => ({ ...u, label: labels[u.kind] || u.kind }));
+    core.loadWorkbook({
+      fileName: cleanName || name,
+      sheets: wb.sheets,
+      lossyImport: Boolean(wb.lossyImport),
+      unsupported,
+    });
     showToast(`已開啟 ${cleanName || name}`);
+    if (wb.lossyImport) {
+      showToast('此檔案含未支援內容，已降為唯讀；存檔將另存新檔，不覆蓋原檔');
+    }
     try { await recordOpen(cleanName || name, bytes); } catch {}
   } catch (err) {
     showToast(`開檔失敗：${err.message || err}`);
@@ -594,7 +899,9 @@ function openSheetSaveAsDialog() {
   const existing = document.getElementById('qs-saveas-dialog');
   if (existing) existing.remove();
 
-  const curBase = (core.state.fileName || '未命名試算表').replace(/\.[^.]+$/, '');
+  let curBase = (core.state.fileName || '未命名試算表').replace(/\.[^.]+$/, '');
+  // S9-01：降級匯入預設加 -quirified 後綴，避免無意間以原檔名取回/覆蓋（同 Slides）
+  if (core.state.readOnly && !/-quirified$/i.test(curBase)) curBase = `${curBase}-quirified`;
   const overlay = document.createElement('div');
   overlay.id = 'qs-saveas-dialog';
   overlay.setAttribute('role', 'dialog');
@@ -606,6 +913,8 @@ function openSheetSaveAsDialog() {
   card.style.cssText = 'background:#fff;border-radius:10px;padding:20px 22px;width:100%;max-width:420px;box-shadow:0 12px 36px rgba(0,0,0,0.22);color:#242424;font-family:inherit;';
   card.innerHTML = [
     '<div id="qs-saveas-title" style="font-size:16px;font-weight:600;margin-bottom:14px;">試算表另存新檔</div>',
+    // S9-01：降級態的警示列（文字由下方 DOM 注入，避免 innerHTML 拼字串）
+    core.state.readOnly ? '<p id="qs-saveas-lossy" role="alert" style="margin:0 0 12px;padding:8px 10px;border-radius:6px;background:#fffbeb;color:#92400e;border:1px solid #f59e0b;font-size:12px;line-height:1.5;"></p>' : '',
     '<label for="qs-saveas-name" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">檔案名稱</label>',
     '<input id="qs-saveas-name" type="text" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #c8c6c4;border-radius:6px;font-size:13px;margin-bottom:12px;">',
     '<label for="qs-saveas-fmt" style="display:block;font-size:12px;color:#605e5c;margin-bottom:4px;">存檔格式</label>',
@@ -629,6 +938,11 @@ function openSheetSaveAsDialog() {
   const okBtn = card.querySelector('#qs-saveas-ok');
   // M5：用 DOM property 賦值避免 innerHTML 跳脫缺口
   nameInput.value = curBase;
+  const lossyNote = card.querySelector('#qs-saveas-lossy');
+  if (lossyNote) {
+    lossyNote.textContent = `注意：此檔案含無法完整承載的內容（${core.getLossySummary() || '未支援項目'}），`
+      + '另存的檔案會遺失這些項目。原始檔案未被修改。';
+  }
 
   const closeDialog = () => overlay.remove();
   const submitDialog = () => {
@@ -708,6 +1022,9 @@ function handleCommand(cmdId, payload, requirement = 'live') {
   }
   if (cmdId === 'file.open') { filePick.click(); return core.onCommand(cmdId, payload, requirement); }
   if (cmdId === 'file.saveXlsx') {
+    // S9-01：降級檔按「儲存」默默以原檔名寫出降級版 = 用戶下一步就是蓋掉原檔。
+    // 改走另存對話框（預設 -quirified），與 Slides 同口徑。
+    if (core.state.readOnly) { openSheetSaveAsDialog(); return core.onCommand(cmdId, payload, requirement); }
     const bytes = exportXlsxBytes(core);
     const base = (core.state.fileName || '未命名試算表').replace(SHEET_EXT_RE, '');
     const outName = `${base || '未命名試算表'}.xlsx`;
@@ -992,6 +1309,9 @@ function computeSeriesValue(sourceCells, stepIdx, mode, stepSign = 1) {
 }
 
 function executeAutoFill(src, dst, dir, requestedMode = null) {
+  // S9-01：填充直接寫 sheet.cells（繞過 core.setCellRaw），是獨立的一條寫入路徑，
+  // 必須在這裡自己過紅線閘門，否則降級檔照樣能被填滿改動。
+  if (!core.canEdit()) { showToast('此檔案為降級匯入，已停編輯'); return null; }
   // 填滿自己在結尾會 notify('edit')（設定 lastFillMeta 之後）——若讓那聲通知流進
   // core.subscribe 的失效邏輯，選單會在誕生的同一刻被收掉。故整趟包進
   // _inFillEdit，對所有呼叫端（拖填充柄、雙擊快速填、選單重套）一致生效。
