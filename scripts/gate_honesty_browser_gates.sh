@@ -54,17 +54,21 @@ u5_n_font_ruler_probe u5_ui_fuzz_probe u4f_underline_style_live_probe u4c_ribbon
 u4g_underline_canvas_probe u4h_typing_focus_probe u4j_startpage_probe \
 u4k_paragraph_semantics_probe qslides_drag_dblclick_probe ruler_margin_probe v7_bundle_probe \
 u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe \
-u6_mac_ime_probe"
+u6_mac_ime_probe u5_caret_ink_align_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。
-#   u5_caret_ink_align_probe：本機實錄「判定：FAIL（3 段偏位）」——游標與墨跡垂直偏移，
-#     屬真樹實態（在途改動影響），需該範圍的卡處理，本卡不得改 js/。
-#   u6_mac_ime_probe：已離開觀察清單（見上方 DEFAULT 區 u6 條目的實錄更正）。舊註解把它的
-#     紅歸因成「CDP 逾時＝環境敏感型」，本卡實測證明該指紋在此根本不成立——真因是
-#     worktree 缺 vendor/pkg 引擎產物（前置條件缺件，非抖動），補齊後 10/10 全綠，
-#     故列 DEFAULT；其環境依賴（fetch:wasm 前置）已由上方條目寫明，不再是黑箱。
-WATCH_PROBES="u5_caret_ink_align_probe"
+#   目前 WATCH 為空——原兩支已各自查实為真缺陷／前置缺件（非環境抖動）並治癒轉 DEFAULT：
+#   u5_caret_ink_align_probe（t_d42d4f30）：原 WATCH 理由「游標與墨跡垂直偏移 dTop=6px」
+#     的真兇是 _measureLineFontBox 的 Math.max(fontBoundingBoxAscent,
+#     actualBoundingBoxAscent, …)——字型排版框恆大於墨跡框（實錄 fba=19 vs aba=14），
+#     max 系統性挑到排版框，U5-m 的墨跡錨定被自家 max 吃掉。主尺改取同一次 measureText
+#     的 actualBoundingBox* 後雙態全綠（桌面 dTop 6→1、手機 fit-width 2.2→0），
+#     非降標、非硬編碼位移。
+#   u6_mac_ime_probe（t_d4a2c47e）：舊歸因「CDP 逾時＝環境敏感型」實測不成立——真因是
+#     worktree 缺 vendor/pkg 引擎產物（前置條件缺件，必紅非抖動），探針已補缺件自證燈
+#     （缺件即點名真因 rc=1，不 SKIP 冒充通過），補齊後 10/10 全綠轉 DEFAULT。
+WATCH_PROBES=""
 PROBES=${PROBES:-$DEFAULT_PROBES}
 WATCH=${WATCH:-$WATCH_PROBES}
 
@@ -142,8 +146,44 @@ echo "靜態站指紋核對通過（serve == 本 worktree word.html）"
 export U4L_URL="$BASE/word.html" CARET_URL="$BASE/word.html" U4F_URL="$BASE/word.html" \
        U4C_URL="$BASE/word.html" U4G_URL="$BASE/word.html" U4H_URL="$BASE/word.html" \
        U4J_URL="$BASE/" U4K_URL="$BASE/word.html" URL="$BASE/word.html" \
+       FUZZ_URL="$BASE/word.html" \
        RF_URL="$BASE/" QSLIDES_URL="$BASE/slides.html?sample=1" \
        CDP_URL="http://127.0.0.1:${CDP_PORT}" DPR=1
+# ── 第四防（t_d42d4f30 實錄）：防「個別探針繞過指紋閘、自帶外部站」。 ──────────
+# 上面三道閘只證明「**本腳本起的**站是本樹」，管不到探針自己去測誰。實錄：
+# u5_ui_fuzz_probe 讀 FUZZ_URL，而本清單從未有這條 ⇒ 它 fallback 到
+# http://127.0.0.1:8791/word.html。該端口實測是**已刪除 worktree 的殭屍站**
+# （word.html 僅 9 bytes、/vendor/pkg/quire_web_bg.wasm 回 404）⇒ 引擎載入失敗、
+# 七盞燈全因 `Cannot read properties of undefined` 空轉 rc=2，而批次同時印著
+# 「靜態站指紋核對通過」。這正是本腳本的存在理由要防的「沿用外部站」，只是改從
+# 探針側繞進來；紅燈還長得一副「產品壞了」的樣子，指錯方向。
+# 閘：凡探針原始碼把 8791 寫成 **URL 預設值**（同一行出現 process.env. 與 8791）者，
+# 其讀取的每個 *URL 環境變數都必須由本批指定指向 $BASE；未設或指向別處 ⇒ 即刻紅並
+# 點名，絕不讓它靜默去測別人的站。只在註解裡提到 8791（如 u6／s9_sheet_lossy 那類
+# 「未給 URL 就自起站 serve 本樹」的探針）不在本條範圍——它們本來就不借他人的站。
+URL_LEAK=0
+for p in $PROBES $WATCH; do
+  f="tests/$p.mjs"
+  [ -f "$f" ] || continue
+  # 只認「預設值 fallback 到 8791」的行；註解行（* ／ # 開頭）不算。
+  has_default_8791=$(grep -E "process\.env\.[A-Za-z_][A-Za-z0-9_]*.*8791" "$f" \
+                     | grep -vE "^[[:space:]]*[\*\/#]" | head -1)
+  [ -n "$has_default_8791" ] || continue
+  for v in $(grep -E "process\.env\.[A-Za-z_][A-Za-z0-9_]*.*8791" "$f" \
+             | grep -vE "^[[:space:]]*[\*\/#]" \
+             | grep -oE "process\.env\.[A-Za-z_][A-Za-z0-9_]*" | sed 's/^process\.env\.//' \
+             | grep -v '^CDP_URL$' | sort -u); do
+    case "${!v:-}" in
+      "$BASE"*) ;;
+      *) echo "❌ $p 的 $v 預設值是外部站 8791，本批卻未把它指向自起站（$v=${!v:-（未設）}）＝探針會測到外部站。"; URL_LEAK=1 ;;
+    esac
+  done
+done
+if [ "$URL_LEAK" = 1 ]; then
+  echo "   修法：在上方 export 清單補該變數＝\$BASE/…（本腳本絕不沿用外部站）。"
+  exit 1
+fi
+echo "探針站點指向審查通過（含 8791 預設的探針，其 *URL 全部指向 $BASE）"
 # u4f 表格覆蓋層探針明寫「不自帶文件」，沒文件就 exit 2（＝整段沒跑）。此處以真引擎
 # 現場產一份含表格且儲存格有字的 .docx，讓那段真瀏覽器斷言真的執行。
 export QUIRE_U4F_DOCX=$(node tests/gate_honesty_docx_fixture.mjs "$OUT_DIR/gate_honesty_table.docx" 2>/dev/null | tail -1)
