@@ -70,7 +70,7 @@ CI 檔只有 `.github/workflows/deploy-pages.yml`（`build` → `deploy`）。
 | `scripts/mf_selfcheck.mjs`（MF 五盞燈） | 本機綠燈，CI 與 npm script 都沒有 ⇒ 從不擋回歸 | `build` 必跑 job ＋ `npm run selfcheck:mf` |
 | `scripts/e_celltext_dl_probe.mjs` | 未被叫過 | `build` 必跑 job |
 | `tests/v7_fill_series_probe.mjs` | 未被叫過 | `build` 必跑 job |
-| 20 支需瀏覽器的探針（`u4l/u5_caret_geometry/u5_mobile/u5_n_font/u5_fuzz/u4f_underline/u4c/u4g/u4h/u4j/u4k/u4f_table_overlay/qslides_drag/qslides_zorder/ruler/v7_bundle/s9_sheet_lossy/u5_caret_ink_align/u6_mac_ime/v10_mobile_office`）＋ 觀察清單已清空 | 只活在作者本機，且「起不來」時常靜默沿用別棵 worktree 的舊站 | `browser-gates` job，經 `scripts/gate_honesty_browser_gates.sh`（自起站＋內容指紋閘，見下） |
+| 21 支需瀏覽器的探針（`u4l/u5_caret_geometry/u5_mobile/u5_n_font/u5_fuzz/u4f_underline/u4c/u4g/u4h/u4j/u4k/u4f_table_overlay/qslides_drag/qslides_zorder/ruler/v7_bundle/s9_sheet_lossy/u5_caret_ink_align/u6_mac_ime/v10_mobile_office/u5_em_floor_caret`）＋ 觀察清單見下 | 只活在作者本機，且「起不來」時常靜默沿用別棵 worktree 的舊站 | `browser-gates` job，經 `scripts/gate_honesty_browser_gates.sh`（自起站＋內容指紋閘，見下） |
 | （t_d42d4f30 更新）`u5_caret_ink_align` 已從觀察清單轉入必跑，實測 18 支必跑全綠 | 原觀察理由是「游標與墨跡偏位 6px」，查實為真缺陷非環境抖動（見下方殘留 4） | 修完轉 DEFAULT，並補第四防（探針站點指向審查） |
 | （t_d4a2c47e 更新）`u6_mac_ime` 已從觀察清單轉入必跑，觀察清單歸零 | 舊歸因「CDP 逾時＝環境敏感型」實測不成立：真因是 worktree 缺 `vendor/pkg/` 引擎產物（`.gitignore` 產物，缺件即 ES module 圖載入必死，決定性必紅非抖動） | 探針補缺件自證燈（缺件 rc=1 點名真因，不 SKIP 假綠）；`npm run fetch:wasm` 補齊後 10/10 全綠轉 DEFAULT |
 | `tests/qslides_core_compat_probe.mjs` | 缺核心倉就 `[SKIP] rc=0` | `browser-gates` job 以嚴格模式收錄（缺倉翻紅） |

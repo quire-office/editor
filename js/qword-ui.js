@@ -1185,6 +1185,16 @@ export class QWordUI {
   }
 
   /**
+   * U5-em 下限回塞鑑別鎖（探針 tests/u5_em_floor_caret_probe.mjs 專用）：
+   * `U5_EM_FLOOR_BUGGY=1` → `_measureLineFontBox` 摘除 em 高度下限。同為**事件時求值**。
+   */
+  _u5EmFloorBuggy() {
+    try {
+      return (typeof process !== 'undefined' && process && process.env && process.env.U5_EM_FLOOR_BUGGY) === '1';
+    } catch { return false; }
+  }
+
+  /**
    * U6-MAC-IME 修法1 watchdog：compositionstart 起 8 秒無合成事件（update/end）自動清
    * `_composing`。**選此實現（計時器）而非 focus 離開即清的理由**：macOS 選字時焦點會
    * 短暫跳到候選窗/輸入法自己的面板，以 focus 離開作判據會在正常合成中途誤清旗標，
@@ -1680,7 +1690,13 @@ export class QWordUI {
       // size×scale）目前能綠只是靠樣本標題有 CJK 撐到 +2px 邊際，屬僥倖不是設計。
       // 加此下限後兩個契約同時由幾何成立：頂緣貼墨跡（dTop≈0，探針容差 ±2px）、
       // 底緣必然蓋過墨跡底（dBot＝高度−墨跡高 ≥0）、高度不低於字級（L6）。
-      const heightPx = Math.max(asc + desc, px);
+      let heightPx = Math.max(asc + desc, px);
+      // U5-em 探針回塞鑑別鎖（t_4bb8da0a）：`U5_EM_FLOOR_BUGGY=1` → 摘除上面那個
+      // em 下限，退回 `asc + desc`（＝修前形態：整行小寫／數字時游標短於字級）。
+      // **主尺算式一字未動**（本卡只加考卷不改尺）——本鎖只在顯式置位時改值，
+      // 正常瀏覽器無 process ⇒ 恆為 false。與 _u6Buggy 同規矩：**每次呼叫重讀 env**，
+      // 不可在模組層快照（探針注入 window.process.env 的時點可能晚於模組求值）。
+      if (this._u5EmFloorBuggy()) heightPx = asc + desc;
       const baseY = best ? best.y : yPt;
       const baselinePx = (baseY + sizePt) * scale;
       return {

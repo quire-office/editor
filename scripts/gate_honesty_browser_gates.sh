@@ -54,7 +54,7 @@ u5_n_font_ruler_probe u5_ui_fuzz_probe u4f_underline_style_live_probe u4c_ribbon
 u4g_underline_canvas_probe u4h_typing_focus_probe u4j_startpage_probe \
 u4k_paragraph_semantics_probe qslides_drag_dblclick_probe ruler_margin_probe v7_bundle_probe \
 u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe \
-v10_mobile_office_probe u6_mac_ime_probe u5_caret_ink_align_probe"
+v10_mobile_office_probe u6_mac_ime_probe u5_caret_ink_align_probe u5_em_floor_caret_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。

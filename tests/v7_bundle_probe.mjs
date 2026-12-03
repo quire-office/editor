@@ -220,6 +220,100 @@ try {
     else fail('L6 caret height 24pt', `游標 ${JSON.stringify(caretH)} < 字身高 ${minOk.toFixed(1)}px`);
   }
 
+  // 燈6b（t_4bb8da0a）：L6 的**純小寫變體**——游標 em 高度下限分支的直擊樣本。
+  // L6 用的「The quick brown fox…」有 q/k/b/f/h 上下伸部，墨跡高恆 ≥ em，
+  // `Math.max(墨跡高, em)` 從未取到 em 下限（該分支零覆蓋，只靠交付報告 diag 實錄）；
+  // 本燈把整段換成**無上下伸部**的純小寫，墨跡高掉到 ~19px < em 32px，下限分支
+  // 必須接管。斷言口徑與 L6 完全相同（caretH ≥ size×scale），零削弱、零新尺。
+  // 另加兩條本燈特有的前提鎖：真點擊必須落在該段（否則量到別段游標＝假綠）、
+  // 該段墨跡高必須仍 < em（字型若漂移成「墨跡已夠高」，本燈就失去考卷意義，
+  // 誠實紅並點名要換字串，而不是放寬斷言）。
+  const lowSet = await evalIn(`(() => {
+    const a = window.QWordEngine;
+    const len = Array.from(a.paragraphText(4) || '').length;
+    const dr = a.replaceRange(4, 0, len, 'oooooooooooooooooooo');
+    if (!dr || !dr.ok) return { err: 'replaceRange ' + JSON.stringify(dr) };
+    const tl = Array.from(a.paragraphText(4) || '').length;
+    const fr = a.formatTextRange({ target: 'Body', start: { para: 4, cp: 0 }, end: { para: 4, cp: tl } }, { size_pt: 24 });
+    if (!fr || !fr.ok) return { err: 'formatTextRange ' + JSON.stringify(fr) };
+    // 本引擎行 advance 不隨 run 字級成長（樣本行距恆 16.8pt）：相鄰兩個 24pt 段會
+    // 行框重疊，點擊與墨跡取樣都會抓到別段。用產品自己的行距命令撐開（非新尺）。
+    const ls = a.setLineSpacing(2.2, { start: 3, end: 4 });
+    if (!ls || !ls.ok) return { err: 'setLineSpacing ' + JSON.stringify(ls) };
+    return { text: Array.from(a.paragraphText(4) || '').join('') };
+  })()`);
+  if (lowSet.err) fail('L6b caret em-floor 24pt', lowSet.err);
+  else if (lowSet.text !== 'oooooooooooooooooooo') fail('L6b caret em-floor 24pt', `考卷前提失敗：寫入後文字=${JSON.stringify(lowSet.text)}`);
+  else {
+    await evalIn(`(async () => { const a = window.QWordEngine; const w = document.querySelectorAll('.qword-real-page');
+      for (let i = 0; i < Math.min(a.pageCount(), w.length); i++) { const c = w[i].querySelector('canvas'); if (c) await a.renderPage(i, c, 794); } })()`);
+    await new Promise(r => setTimeout(r, 700));
+    const runLow = await evalIn(`(() => {
+      // 改檔後本段可能被擠到別頁（L6 已把第 3 段拉到 24pt＋本燈撐了行距），
+      // 必須逐頁掃出該段所在頁與該頁 canvas——硬編碼 page 0 會「找不到」假紅。
+      const a = window.QWordEngine;
+      const canvases = [...document.querySelectorAll('.qword-page-canvas')];
+      for (let pg = 0; pg < a.pageCount() && pg < canvases.length; pg++) {
+        const dl = a.getPageDisplayList(pg);
+        const t = (dl.items || []).filter(i => i.Text && (i.Text.text || '').slice(0, 4) === 'oooo');
+        if (!t.length) continue;
+        const canvas = canvases[pg];
+        // 真點擊要用視口座標：先把該頁捲進視口，再取 rect（否則頁 1 的 clientY
+        // 落在視口外，點擊打到 Ribbon／空白＝游標不動的假紅）。
+        canvas.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const rect = canvas.getBoundingClientRect();
+        const scale = rect.width / dl.width_pt;
+        const it = t[0].Text;
+        // 錨在墨帶內（基線＝y＋size；取基線上方 4pt），不可打 y−4（會落到上段墨＝假紅）
+        return { page: pg, clientX: rect.left + (it.x + 8) * scale,
+                 clientY: rect.top + (it.y + (it.size_pt || 24) - 4) * scale,
+                 scale, size: it.size_pt, flags: it.flags, px: (it.size_pt || 24) * scale };
+      }
+      return { none: true, pages: a.pageCount() };
+    })()`);
+    if (runLow.none) fail('L6b caret em-floor 24pt', '顯示列表找不到純小寫段（改檔未生效）');
+    else {
+      await mouse('mousePressed', runLow.clientX, runLow.clientY, 1); await mouse('mouseReleased', runLow.clientX, runLow.clientY, 1);
+      await new Promise(r => setTimeout(r, 600));
+      const lowCaret = await evalIn(`(() => {
+        const els = [...document.querySelectorAll('.qword-caret')].filter(e => getComputedStyle(e).display !== 'none');
+        if (!els.length) return { err: 'no visible caret' };
+        const canvas = document.querySelector('.qword-page-canvas');
+        const cRect = canvas.getBoundingClientRect(), eRect = els[0].getBoundingClientRect();
+        return { h: Math.round((eRect.bottom - eRect.top) * 10) / 10,
+                 top: Math.round((eRect.top - cRect.top) * 10) / 10,
+                 para: window.QWordEngine.caret && window.QWordEngine.caret.para };
+      })()`);
+      // 下限分支是否真的命中：同段 measureText 的 actualBoundingBox 高必須低於 em
+      const inkEm = await evalIn(`(() => {
+        const a = window.QWordEngine;
+        const canvases = [...document.querySelectorAll('.qword-page-canvas')];
+        for (let pg = 0; pg < a.pageCount() && pg < canvases.length; pg++) {
+          const dl = a.getPageDisplayList(pg);
+          const it = (dl.items || []).find(i => i.Text && (i.Text.text || '').slice(0, 4) === 'oooo');
+          if (!it) continue;
+          const canvas = canvases[pg];
+          const px = (it.Text.size_pt || 24) * (canvas.width / (dl.width_pt || 595));
+          const ctx = canvas.getContext('2d');
+          ctx.font = (it.Text.flags & 2 ? 'italic ' : '') + (it.Text.flags & 1 ? 'bold ' : '') + px + 'px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
+          const m = ctx.measureText(it.Text.text);
+          return { inkEm: Math.round((m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * 10) / 10, px: Math.round(px * 10) / 10 };
+        }
+        return null;
+      })()`);
+      if (!inkEm) fail('L6b caret em-floor 24pt', '取不到該段 actualBoundingBox（考卷失效，不是產品紅）');
+      else if (!(inkEm.inkEm < inkEm.px)) fail('L6b caret em-floor 24pt', `樣本不再構成下限考卷：墨跡高 ${inkEm.inkEm} ≥ em ${inkEm.px}（字型漂移，請換字串而非放寬斷言）`);
+      else if (lowCaret.err) fail('L6b caret em-floor 24pt', lowCaret.err);
+      else if (lowCaret.para !== 4) fail('L6b caret em-floor 24pt', `真點擊落到段落 ${lowCaret.para}（期望 4）＝點擊錨點落在別段行框`);
+      else {
+        const minOkLow = 24 * runLow.scale;
+        const okH = lowCaret.h >= minOkLow - 0.5;
+        if (okH) pass('L6b caret em-floor 24pt', `游標 ${lowCaret.h}px ≥ 字級高 ${minOkLow.toFixed(1)}px，而同段墨跡僅 ${inkEm.inkEm}px ⇒ em 下限分支實測接管`);
+        else fail('L6b caret em-floor 24pt', `游標 ${lowCaret.h}px < 字級高 ${minOkLow.toFixed(1)}px（同段墨跡 ${inkEm.inkEm}px：游標短於字級＝用戶 11-26「比文字小」形態）`);
+      }
+    }
+  }
+
   // ============ Sheets（sheet.html）============
   await goto(`${BASE}/sheet.html`);
   for (let i = 0; i < 30; i++) {
