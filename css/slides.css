@@ -624,3 +624,22 @@
     border-color: #d1d1d1;
   }
 }
+
+/* === 手機觸控：編輯區手勢契約（承襲 fddd5d5，探針 M7 的判據）=== */
+/* 元件可拖曳 → 給 touch-action: none，讓手指拖元件時不被瀏覽器當成平移/縮放；
+   但 .editing 走 contentEditable 原生游標與選字，必須放行 user-select，否則手機
+   無法在 Slides 框內選字/拖游標（本專案既有紀律：touch-action 只管手勢、
+   不動輸入鏈）。畫布本身仍留 pan-y pinch-zoom：捲動與雙指縮放是用戶正當手勢。 */
+.qp-canvas {
+  touch-action: pan-y pinch-zoom;
+}
+.qp-el {
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+.qp-el.editing {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: auto;
+}

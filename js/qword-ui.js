@@ -110,6 +110,18 @@ export class QWordUI {
       if (this.viewportEl) this.viewportEl.addEventListener('scroll', syncRulerSoon, { passive: true, ...sig });
       const wsScroll = document.querySelector('.qword-workspace');
       if (wsScroll) wsScroll.addEventListener('scroll', syncRulerSoon, { passive: true, ...sig });
+      // 承襲 fddd5d5（探針 M8）：觸控選取操作列是 position:fixed，而反白畫在會捲動的
+      // 頁面層內。捲動時必須重排它的位置（選取滾出視窗則收列），否則列會脫離選取
+      // 懸在半空。節流比照上方 syncRulerSoon：一幀最多重排一次。
+      let touchBarRaf = 0;
+      const positionTouchBarSoon = () => {
+        if (touchBarRaf || !this._touchBarEl) return;
+        touchBarRaf = requestAnimationFrame(() => { touchBarRaf = 0; this._positionTouchBar(); });
+      };
+      positionTouchBarSoon.cancel = () => { if (touchBarRaf) { cancelAnimationFrame(touchBarRaf); touchBarRaf = 0; } };
+      this._positionTouchBarSoon = positionTouchBarSoon;
+      if (this.viewportEl) this.viewportEl.addEventListener('scroll', positionTouchBarSoon, { passive: true, ...sig });
+      if (wsScroll) wsScroll.addEventListener('scroll', positionTouchBarSoon, { passive: true, ...sig });
       // H4 修復（1）：.qword-page-container 有 `transition: transform 0.1s ease-out`，
       // 縮放同步只排一個 rAF（≈16ms）就去讀 getBoundingClientRect() → 讀到過渡
       // 中途尺寸，水平與垂直尺標**永久錯位**直到下次捲動。補 transitionend 重算。
@@ -154,6 +166,9 @@ export class QWordUI {
     // M1 修復：destroy 原本沒清 rAF 節流、沒關右鍵選單、沒收邊界導引線 →
     // 導覽線與浮層殘留在 DOM（且 _hMarginGuidelineEl 還被已死實例閉抱住）。
     if (this._syncRulerSoon) this._syncRulerSoon.cancel();
+    // 承襲 fddd5d5（探針 M8）：操作列的捲動重排也是 rAF 節流，destroy 時同樣要退訂，
+    // 否則排佇列裡的回調會在實例已死後再呼一次 _positionTouchBar。
+    if (this._positionTouchBarSoon) this._positionTouchBarSoon.cancel();
     this._closeWordContextMenu();
     if (this._hMarginGuidelineEl) { this._hMarginGuidelineEl.remove(); this._hMarginGuidelineEl = null; }
     if (this._dragRafId) {
@@ -1841,6 +1856,9 @@ export class QWordUI {
   renderSelection() {
     if (!this.pageContainer) return;
     this.pageContainer.querySelectorAll('.qword-selection-rect, .qword-sel-handle').forEach(el => el.remove());
+    // 承襲 fddd5d5（探針 M8）：清列時一併清掉引用，否則 _positionTouchBar 仍握著一個
+    // 已離頁的元素（靠 isConnected 守衛才沒炸，但引用會吊住整顆節點）。
+    if (this._touchBarEl && !this._touchBarEl.isConnected) this._touchBarEl = null;
     document.getElementById('qword-touch-bar')?.remove();
     // M2 修復（PM 親驗實錄）：本輪繪製中每行都會要 DisplayList（_appendSelectionRect
     // 取一次、_measureLineEnvelope 又取一次）。40 行選取 = 每幀 80 次整頁
@@ -1993,7 +2011,9 @@ export class QWordUI {
       { label: '剪下', run: () => this.handleClipboardCopy(true) },
       { label: '貼上', run: () => this.handleClipboardPaste() },
       { label: '全選', run: () => this.dispatchCommand('editing:select', { mode: 'all' }, 'live') },
-      { label: '格式…', run: () => {
+      // 承襲 fddd5d5（誠實標籤）：這條開的是完整右鍵指令面（剪貼簿＋字體＋段落＋樣式），
+      // 叫「格式…」會讓用戶以為只有文字格式 → 改「更多…」。
+      { label: '更多…', run: () => {
         const br = bar.getBoundingClientRect();
         this._openWordContextMenu(br.left, br.bottom + 6);
       }},
@@ -2011,12 +2031,26 @@ export class QWordUI {
       bar.appendChild(btn);
     }
     document.body.appendChild(bar);
-    const fr = first.getBoundingClientRect();
+    this._touchBarEl = bar;
+    this._positionTouchBar();
+  }
+
+  // 承襲 fddd5d5（探針 M8）：操作列原本是「算一次位置就固定」的 position:fixed 元素，
+  // 但選取反白是畫在會捲動的頁面層內 → 一捲動，列就脫離選取懸在半空。
+  // 抽出定位函式，捲動時由 positionTouchBarSoon 重排；選取滾出可視區就收列（不留幽靈列）。
+  _positionTouchBar() {
+    const bar = this._touchBarEl;
+    if (!bar || !bar.isConnected) return;
+    const rects = Array.from(this.pageContainer ? this.pageContainer.querySelectorAll('.qword-selection-rect') : []);
+    if (!rects.length) { bar.remove(); this._touchBarEl = null; return; }
+    const fr = rects[0].getBoundingClientRect();
+    const lr = rects[rects.length - 1].getBoundingClientRect();
+    if (fr.bottom < 0 || lr.top > window.innerHeight) { bar.remove(); this._touchBarEl = null; return; }
     const br = bar.getBoundingClientRect();
     const x = Math.min(Math.max(8, fr.left), Math.max(8, window.innerWidth - br.width - 8));
     const y = fr.top - br.height - 10 > 56
       ? fr.top - br.height - 10
-      : Math.min(window.innerHeight - br.height - 64, last.getBoundingClientRect().bottom + 34);
+      : Math.min(window.innerHeight - br.height - 64, lr.bottom + 34);
     bar.style.left = `${Math.round(x)}px`;
     bar.style.top = `${Math.round(y)}px`;
   }

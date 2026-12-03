@@ -280,6 +280,22 @@ else {
     slidesHandles ? (slidesEditAllowed ? 'slides.css 命中（且 .editing 放行選字，不殺 contentEditable）' : '.editing 未放行 → 會殺掉手機原生選字') : 'slides.css 未給 .qp-el 手勢契約');
 }
 
+// ── 捲動容器探測器（探針側 fixture 修正，本卡 t_8ba1b3e6；**判據零變動**）──────
+// 本盞原本寫死「真捲動容器是 .qword-workspace（overflow:auto）」，那是 fddd5d5 當時的
+// DOM 事實。v10 手機版行動操作模式落地後，實際捲得動的變成 .qword-workspace-viewport
+// （實測 sh=2402/ch=664），而 .qword-workspace 淪為版面層（實測 sh==ch==664， scrollTop
+// 恆 0）⇒ 舊 fixture 在修復後的 main 上必然回「內容不夠高，捲不動」＝**假紅**，與產品
+// 有無跟隨無關（實錄：修好後本盞仍紅，但同一段改打 viewport 得 Δtop=145px）。
+// 故改成「哪個容器真捲得動就用誰」：判據仍是 Δtop>40（主燈）／Δtop<10（BUGGY 對照臂），
+// 一個字都沒降標。兩臂共用同一支探測器，避免主燈綠、對照臂紅的容器錯位假鑑別力。
+const SCROLLER_FINDER = `
+    const findScroller = () => {
+      const cands = [document.querySelector('.qword-workspace'),
+                     document.querySelector('.qword-workspace-viewport'),
+                     document.scrollingElement || document.documentElement].filter(Boolean);
+      return cands.find(el => el.scrollHeight > el.clientHeight + 20) || null;
+    };`;
+
 // ===== M8 捲動時操作列跟隨選取（PM 修正 M 的回歸鎖）=====
 {
   const okScroll = await evalIn(`(async function(){
@@ -293,52 +309,75 @@ else {
     const bar = document.getElementById('qword-touch-bar');
     if (!bar) return { err: '無操作列（觸控態未成立？）' };
     const r = bar.getBoundingClientRect();
-    // 真捲動容器是 .qword-workspace（overflow:auto）；viewport 只是版面層
-    const vp = document.querySelector('.qword-workspace');
-    if (!vp) return { err: '找不到捲動容器 .qword-workspace' };
-    if (vp.scrollHeight <= vp.clientHeight + 20) return { err: '內容不夠高，捲不動 sh=' + vp.scrollHeight + ' ch=' + vp.clientHeight };
+    ${SCROLLER_FINDER}
+    const vp = findScroller();
+    if (!vp) return { err: '找不到真捲得動的容器（.qword-workspace／-viewport／scrollingElement 全部 sh≤ch+20）' };
     const y0 = r.top, x0 = r.left;
     vp.scrollTop += 140;
     await new Promise(res => setTimeout(res, 220));
     const r2 = bar.getBoundingClientRect();
     vp.scrollTop = 0;
     await new Promise(res => setTimeout(res, 180));
-    return { moved: Math.abs(r2.top - y0) > 40, dx: Math.round(Math.abs(r2.left - x0)) };
+    return { moved: Math.abs(r2.top - y0) > 40, dx: Math.round(Math.abs(r2.left - x0)), via: (vp.className || '').slice(0, 32) };
   })()`);
   if (okScroll?.err) fail('M8 捲動時操作列跟隨選取', okScroll.err);
-  else if (okScroll.moved) pass('M8 捲動時操作列跟隨選取', `列隨捲動位移（Δtop>40px）`);
-  else fail('M8 捲動時操作列跟隨選取', `列未跟隨（Δtop≤40px）→ fixed 列會脫離選取懸在半空`);
+  else if (okScroll.moved) pass('M8 捲動時操作列跟隨選取', `列隨捲動位移（Δtop>40px，捲動容器=${okScroll.via}）`);
+  else fail('M8 捲動時操作列跟隨選取', `列未跟隨（Δtop≤40px）→ fixed 列會脫離選取懸在半空（容器=${okScroll.via}）`);
 }
 
 // ===== M8b BUGGY 對照：本盞由下方獨立的 BUGGY 樹跑法驗證（BUGGY_URL）=====
 // 不在工作樹內做 run() 遮罩——那會把被測物件換掉、失去對產品接線的鑑別力。
 // 正規做法：把修復前的樹還原到 scratch 副本，用同一支探針打它（見探針尾端說明）。
-{
-  const buggy = process.env.V8_BUGGY_URL;
-  if (!buggy) console.log('  · M8b BUGGY 對照：未給 V8_BUGGY_URL（獨立執行時跳過，主燈 M8 已判）');
-  else {
-    const ctl = await evalIn(`(async function(){
-      const A = window.QWordShell.adapter;
-      const t = A.paragraphText(${MPARA}) || '';
-      const m = /[A-Za-z]{4,}/.exec(t);
-      A.selection = { target: 'Body', start: { para: ${MPARA}, cp: m.index }, end: { para: ${MPARA}, cp: m.index + m[0].length } };
-      A.caret = { para: ${MPARA}, cp: m.index + m[0].length };
-      window.QWordShell.render();
-      const bar = document.getElementById('qword-touch-bar');
-      if (!bar) return { err: '無操作列' };
-      const vp = document.querySelector('.qword-workspace');
-      if (!vp || vp.scrollHeight <= vp.clientHeight + 20) return { err: '捲不動' };
-      const y0 = bar.getBoundingClientRect().top;
-      vp.scrollTop += 140;
-      await new Promise(res => setTimeout(res, 250));
-      const y1 = bar.getBoundingClientRect().top;
-      vp.scrollTop = 0;
-      return { delta: Math.round(Math.abs(y1 - y0)) };
-    })()`);
-    if (ctl?.err) fail('M8b BUGGY 對照', ctl.err);
-    else if (ctl.delta < 10) pass('M8b BUGGY 對照具鑑別力', `Bug 態下列不跟隨（Δtop=${ctl.delta}px）→ M8 判據由本次修復驅動`);
-    else fail('M8b BUGGY 對照具鑑別力', `Bug 態下列仍位移 ${ctl.delta}px → M8 假綠`);
-  }
+//
+// 本卡（t_8ba1b3e6）抓到本盞原本的**探針側缺陷**：它只在**當前頁面**裡 evalIn，而當前
+// 頁面是上方主鏈 `Page.navigate` 到 BASE（修復態）的 word.html——V8_BUGGY_URL 從頭到尾
+// 只被讀進變數、從未導航過去 ⇒ 對照臂量的還是修復態，Δtop 必然 >10，判據「Bug 態下
+// Δtop<10 才算具鑑別力」永遠紅（或更糟：換棵樹後假綠）。這是本倉點名的「靜態斷言讀自家
+// 樹 → 假綠」同一型，只是改從導航側繞進來。修法：對照臂真導航到 BUGGY origin、重新開檔
+// 再量，量完導航回 BASE（否則後續 M9 的 computed style 會量到對照樹 → 主燈被對照臂污染）。
+const runBuggyArm = async (buggyUrl) => {
+  await cdp.send('Page.navigate', { url: `${buggyUrl.replace(/\/$/, '')}/word.html` });
+  for (let i = 0; i < 100; i++) { if (await evalIn('document.readyState') === 'complete') break; await sleep(200); }
+  await evalIn('window.QWordShell.openDefaultSample()');
+  for (let i = 0; i < 200; i++) { if (await evalIn('!!window.QWordEngine.engine && window.QWordEngine.paragraphCount()>0')) break; await sleep(200); }
+  await sleep(900);
+  const ctl = await evalIn(`(async function(){
+    const A = window.QWordShell.adapter;
+    const t = A.paragraphText(${MPARA}) || '';
+    const m = /[A-Za-z]{4,}/.exec(t);
+    A.selection = { target: 'Body', start: { para: ${MPARA}, cp: m.index }, end: { para: ${MPARA}, cp: m.index + m[0].length } };
+    A.caret = { para: ${MPARA}, cp: m.index + m[0].length };
+    window.QWordShell.render();
+    const bar = document.getElementById('qword-touch-bar');
+    if (!bar) return { err: '無操作列' };
+    ${SCROLLER_FINDER}
+    const vp = findScroller();
+    if (!vp) return { err: '找不到真捲得動的容器（對照臂）' };
+    const y0 = bar.getBoundingClientRect().top;
+    vp.scrollTop += 140;
+    await new Promise(res => setTimeout(res, 250));
+    const y1 = bar.getBoundingClientRect().top;
+    vp.scrollTop = 0;
+    return { delta: Math.round(Math.abs(y1 - y0)), via: (vp.className || '').slice(0, 32),
+      origin: location.origin, hasPosFn: typeof window.QWordShell._positionTouchBar === 'function' };
+  })()`);
+  // 導航回主鏈原點並重新就緒：M9 讀的是**當前頁面**的 computed touch-action，
+  // 留在對照樹會讓主燈量到缺 pinch-zoom 的舊碼。
+  await cdp.send('Page.navigate', { url: `${BASE}/word.html` });
+  for (let i = 0; i < 100; i++) { if (await evalIn('document.readyState') === 'complete') break; await sleep(200); }
+  await evalIn('window.QWordShell.openDefaultSample()');
+  for (let i = 0; i < 200; i++) { if (await evalIn('!!window.QWordEngine.engine && window.QWordEngine.paragraphCount()>0')) break; await sleep(200); }
+  await sleep(700);
+  return ctl;
+};
+const BUGGY_URL = process.env.V8_BUGGY_URL || null;
+if (!BUGGY_URL) console.log('  · M8b BUGGY 對照：未給 V8_BUGGY_URL（獨立執行時跳過，主燈 M8 已判）');
+// 對照臂必在 M9 **之前**跑完並導航回 BASE：M9 讀的是當前頁面的 computed touch-action。
+if (BUGGY_URL) {
+  const ctl = await runBuggyArm(BUGGY_URL);
+  if (ctl?.err) fail('M8b BUGGY 對照', ctl.err);
+  else if (ctl.delta < 10) pass('M8b BUGGY 對照具鑑別力', `Bug 態下列不跟隨（Δtop=${ctl.delta}px，容器=${ctl.via}，原點=${ctl.origin}，_positionTouchBar=${ctl.hasPosFn ? '有' : '無'}）→ M8 判據由本次修復驅動`);
+  else fail('M8b BUGGY 對照具鑑別力', `Bug 態下列仍位移 ${ctl.delta}px → M8 假綠`);
 }
 
 // ===== M9 pinch-zoom 未被誤殺（PM 修正 HIGH 的回歸鎖）=====

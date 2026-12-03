@@ -1646,13 +1646,17 @@ body, html {
 }
 
 /* === 手機觸控文字選取控點（水滴滑桿）與懸浮操作列 === */
+/* 承襲 fddd5d5（探針 M9）：原本只給 `touch-action: pan-y`，會把雙指
+   pinch-zoom 一併禁掉（viewport meta 並未設 user-scalable=no，縮放是用戶正當
+   手勢）→ 內容區淪為「只能單指上下滾」。補 `pinch-zoom` 保縮放，同時仍擋掉
+   橫向平移與瀏覽器邊緣手勢，長按選詞的 touchstart 也不受影響。 */
 .qword-real-page,
 .qword-page-canvas,
 .qword-caret-layer {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .qword-sel-handle {
   position: absolute;
