@@ -51,6 +51,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+// 真瀏覽器臂自起站的綁定自證（t_b3f6abac）：缺這行 import 時，B* 臂會在 runBrowserArm
+// 起手即擲 `ensureOwnStaticServer is not defined`，被外層 catch 收成「B* 真瀏覽器臂可執行」
+// 一條紅燈——本檔不在 gate 批次清單、只由 selfcheck:sheet 檢查 6 執行，故 t_b3f6abac
+// 當時跑 20 支批次全綠仍漏掉此紅。PM forward-fix（合併態實錄：修前 selfcheck:sheet rc=1）。
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTML_PATH = process.env.S9L_HTML || path.join(ROOT, 'sheet.html');
