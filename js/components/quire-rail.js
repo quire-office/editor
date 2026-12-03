@@ -1,7 +1,7 @@
 /**
  * <quire-rail> — Quire Microsoft 365 共用左側應用側邊欄（手機自動轉底部導覽列）
  *
- * 採 Light DOM 模式沿用 css/m365-shell.css，並注入單次範圍限定基礎樣式（quire-rail.m365-rail），
+ * 採 Light DOM 模式沿用 css/m365-shell.css，並注入單次零權重基礎樣式（:where(quire-rail.m365-rail)），
  * 確保全站 5 頁結構與官方 Quire Q Logo 100% 同步，且外部獨立引入不破版、不污染宿主樣式。
  *
  * 屬性：

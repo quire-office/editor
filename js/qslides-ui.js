@@ -1481,6 +1481,7 @@ function initMobileSlidesChrome() {
     svg.setAttribute('width', '16');
     svg.setAttribute('height', '16');
     svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     use.setAttribute('href', `#${symId}`);
     svg.appendChild(use);
@@ -1493,7 +1494,7 @@ function initMobileSlidesChrome() {
     { icon: 'qp-ico-ellipse', label: '圓形', aria: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
     { icon: 'qp-ico-picture', label: '圖片', aria: '插入圖片', run: () => handleCommand('insert.image', null, 'live') },
     { icon: 'qp-ico-new-slide', label: '新頁', aria: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
-    { icon: 'qp-ico-del-slide', label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
+    { icon: 'qp-ico-delete', label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
   ]) {
     const b = document.createElement('button');
     b.type = 'button';
