@@ -81,6 +81,36 @@ const results = [];
 const fail = (name, detail) => { results.push({ name, ok: false, detail }); console.log(`  ✗ ${name}｜${detail}`); };
 const pass = (name, detail) => { results.push({ name, ok: true, detail }); console.log(`  ✓ ${name}｜${detail}`); };
 
+// ---------- 前置條件自證：引擎 wasm 產物必須就緒（實錄教訓，2026-12-03）----------
+// `vendor/pkg/`（quire_web.js／quire_web_bg.wasm）在 .gitignore 第 3 行、嚴禁進倉，新建
+// worktree 預設是空的。js/engine-adapter.js 第 11 行以**靜態 import** 引 quire_web.js：
+// 缺檔 ⇒ 頁面載入期 404 ⇒ 整個 ES module 圖解析失敗 ⇒ window.QWordShell 從未掛上 ⇒
+// 本探針報「頁內例外: TypeError ... openDefaultSample of undefined」。該指紋會被讀成
+// 「探針壞了／外殼壞了」，把歸因帶偏（本卡舊 WATCH 註解即誤記成 CDP 逾時環境抖動）。
+// 故缺件時在此直接點名真因並 rc=1（缺件＝紅，絕不 SKIP 冒充通過——誠實面鐵律），
+// 且**在 spawn Chrome 之前**退出，不留下任何無主進程。取得方式：npm run fetch:wasm
+// （scripts/fetch-wasm.mjs 依 engine.assets.json 的 SHA-256 校驗；CI 已內建該步驟）。
+const missingAssets = ['quire_web.js', 'quire_web_bg.wasm']
+  .filter((f) => !fs.existsSync(path.join(ROOT, 'vendor', 'pkg', f)));
+if (missingAssets.length) {
+  // httpChild 已在上方 spawn（順序如此），缺件退出前必須收掉，否則留一個無主 http.server
+  try { process.kill(-httpChild.pid, 'SIGKILL'); } catch {}
+  console.error(`✋ 前置缺件：vendor/pkg/ 缺 ${missingAssets.join('、')}`);
+  console.error('   引擎 wasm 產物不入倉（.gitignore），本 worktree 尚未取得 ⇒ word.html 的 ES module 圖');
+  console.error('   會在載入期 404，window.QWordShell 永不掛上（紅指紋＝openDefaultSample undefined）。');
+  console.error('   修好環境再跑：npm run fetch:wasm（或 node scripts/fetch-wasm.mjs）');
+  process.exit(1);
+}
+
+const cleanupAll = () => {
+  // 失敗路徑（含 boot 內的頁內例外）也要收掉自己起的兩個進程：實錄證明 uncaught 例外
+  // 會讓程序直接死掉、Chrome 與 http.server 變孤兒，而孤兒 headless Chrome 堆積正是
+  // 「CDP 逾時」假紅的由來——本卡不得成為下一個製造者。
+  try { process.kill(-httpChild.pid, 'SIGKILL'); } catch {}
+  try { chromeChild.kill('SIGKILL'); } catch {}
+};
+process.on('exit', cleanupAll);
+
 // ---------- 起環境（headless Chrome 自起，獨立 profile，不借用戶瀏覽器）----------
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'u6-ime-probe-'));
 const chromeChild = spawn(CDP_BIN, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
