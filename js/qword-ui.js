@@ -22,9 +22,63 @@ const { EngineAdapter, getBlankDocxBytes, getDefaultSampleBytes, UNDERLINE_KINDS
 // （無 indexedDB）import 安全——模組內所有操作都在被呼叫時才碰 indexedDB。
 import * as recentStore from './recent-store.js';
 import * as docFormats from './doc-formats.js';
-import * as quireComponents from './components/index.js';
-import * as embedBridge from './components/quire-embed-bridge.js';
-import * as tplRegistry from './template-registry.js';
+// t_00bdaf2b 開機載入面減重：開機只同步承載「畫面一定看得到」的共用殼（側欄 rail
+// ＋Q Logo 圖示）。模板註冊表／模板圖庫／嵌入協定橋改經 js/deferred-loader.js 延後
+// 載入——未就緒即呼叫會擲 QuireModuleNotReadyError（code=MODULE_NOT_READY），
+// 不是 undefined.foo 的 TypeError（卡面鐵律：不准靜默失敗）。
+import * as quireComponents from './components/boot-chrome.js';
+import * as deferred from './deferred-loader.js';
+
+// 嵌入態標記於**模組求值期**同步生效（早於 DOMContentLoaded 繪出側欄）：CSS 靠
+// html.is-embedded 收起 .m365-rail，晚一步嵌入 iframe 就會閃一下側欄。原本這段住在
+// components/index.js 的求值期，改造後必須保持同一時序——這是時序約定，不是清理項。
+const DOCS_IS_EMBEDDED = quireComponents.markEmbeddedDocument();
+
+// 延遲模組登記：key 是契約的一部分（探針按 key 查狀態），改動要同步 tests/。
+deferred.defineDeferredModule('template-registry', () => import('./template-registry.js'));
+deferred.defineDeferredModule('design-tools', () => import('./components/quire-template-gallery.js'));
+deferred.defineDeferredModule('embed-bridge', () => import('./components/quire-embed-bridge.js'));
+
+/**
+ * 「設計」頁籤專用：確保模板註冊表＋<quire-template-gallery> 已就緒，並把選取事件
+ * 接到文件模板套用器。冪等（同一載入共用 in-flight Promise）、失敗必報（誠實錯誤
+ * 路徑見 js/deferred-loader.js 鐵律 2），呼叫端一律 await 或自行 catch 出提示。
+ */
+function ensureDocsDesignTools(ui) {
+  if (ui._designToolsPromise) return ui._designToolsPromise;
+  ui._designToolsPromise = (async () => {
+    const galleryMod = await deferred.loadDeferredModule('design-tools');
+    galleryMod.registerQuireTemplateGallery?.();
+    const host = document.getElementById('qword-design-template-gallery');
+    if (host && !host.__qwordTplBound) {
+      host.__qwordTplBound = true;
+      host.addEventListener('quire-template-select', (ev) => {
+        if (ev.detail && ev.detail.template) void ui._applyDocsTemplate(ev.detail.template);
+      });
+    }
+    return galleryMod;
+  })();
+  // 失敗不可被吞：失敗原因留在事件裡，但清掉這筆記帳（記憶體中的 in-flight Promise），
+  // 讓使用者再點一次設計頁籤能真的重試，而不是永久卡在一個已失敗的 Promise 上。
+  ui._designToolsPromise.catch(() => { ui._designToolsPromise = null; });
+  return ui._designToolsPromise;
+}
+
+/**
+ * 依 ?tpl=<id> 開模板：需要 template-registry，故先載入再解析。載入失敗時
+ * **照樣落回空白文件**（不留灰底黑洞），同時 showFormatHint 誠實告知失敗原因——
+ * 「悄悄顯示空白」與「悄悄什麼都不做」同樣是把失敗藏起來。
+ */
+async function openDocsTemplateById(ui, templateId) {
+  const registry = await deferred.loadDeferredModule('template-registry');
+  const tpl = await registry.resolveTemplateById(templateId, recentStore);
+  if (ui._bootLoadClaimed) return;
+  if (tpl && tpl.app === 'docs') {
+    await ui._applyDocsTemplate(tpl);
+  } else {
+    await ui.loadBlankDocument().catch(() => {});
+  }
+}
 
 /**
  * 檔名副檔名 → MIME（僅在瀏覽器未給 file.type 時備援使用）。
@@ -3490,6 +3544,12 @@ export class QWordUI {
       const isActive = panelId === state.activeTabId;
       panel.classList.toggle('active', isActive);
       panel.setAttribute('aria-hidden', isActive ? 'false' : 'true');
+      // t_00bdaf2b：切到「設計」頁籤＝模板圖庫的第一個真實使用時機點，這時才載入
+      // template-registry＋<quire-template-gallery>。開機零承載、用到才付錢；
+      // 載入失敗由 _ensureDesignTools 走 showFormatHint 誠實回報（不靜默留白）。
+      if (isActive && panelId === 'tab-design' && typeof this._ensureDesignTools === 'function') {
+        void this._ensureDesignTools();
+      }
     });
 
     // 同步縮放
@@ -4713,7 +4773,9 @@ if (typeof window !== 'undefined') {
     //   （無參數）→ 先收起始頁放進 IndexedDB 的 pending 檔（開啟／最近／拖放
     //   三條路都在起始頁完成選檔，位元組經本機 pending 鍵交接，零上傳）。
     // 探針照舊呼叫 openDefaultSample()／setFileInputFiles，不走這條，零擾動。
-    const applyDocsTemplate = async (tpl) => {
+    // 模板套用器掛到實例上：延遲載入路徑（設計頁圖庫事件、?tpl=、嵌入 loadTemplate）
+    // 都要用它，而這些路徑的觸發點分散在模組層，必須經同一個實例取用。
+    ui._applyDocsTemplate = async (tpl) => {
       if (!tpl || !tpl.payload) return false;
       const p = tpl.payload;
       let paras = [];
@@ -4732,58 +4794,27 @@ if (typeof window !== 'undefined') {
       return true;
     };
 
+    // t_00bdaf2b：設計頁圖庫（含 template-registry）只在使用者真的切到「設計」頁籤時
+    // 才載入；開機零承載。載入失敗走 showFormatHint 誠實告知（不靜默留白圖庫）。
     void quireComponents;
-    document.getElementById('qword-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
-      if (ev.detail && ev.detail.template) void applyDocsTemplate(ev.detail.template);
-    });
-
-    const docsBridge = embedBridge.initEmbedGuestBridge?.('docs', {
-      loadFile: async (bytes, fileName) => {
-        await ui.loadFile(bytes, fileName || 'document.docx');
-      },
-      loadTemplate: async (templateId) => {
-        const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
-        if (!tpl || tpl.app !== 'docs') throw new Error(`找不到 Docs 模板：${templateId}`);
-        await applyDocsTemplate(tpl);
-        return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.docx` };
-      },
-      exportFile: async () => {
-        const bytes = ui.adapter?.engine?.save_docx_bytes?.() || ui.adapter?.saveDocxBytes?.();
-        if (!bytes) throw new Error('目前尚無可匯出的 DOCX 文件');
-        const fileName = ui.adapter?.fileName || 'document.docx';
-        return {
-          bytes,
-          fileName,
-          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        };
-      },
-      getState: () => ({
-        app: 'docs',
-        fileName: ui.adapter?.fileName || '未命名文件.docx',
-        dirty: Boolean(ui.adapter?.isDirty),
-      }),
-    });
-    ui.core?.subscribe?.((type) => {
-      if (type === 'doc:stats' && ui.adapter?.isDirty) {
-        docsBridge?.emit?.('changed', {
-          fileName: ui.adapter?.fileName || '未命名文件.docx',
-          dirty: true,
-        });
+    ui._ensureDesignTools = () => ensureDocsDesignTools(ui).catch((err) => {
+      if (typeof ui.showFormatHint === 'function') {
+        ui.showFormatHint(`模板圖庫載入失敗：${err && err.message ? err.message : String(err)}`);
       }
+      console.error('[QWordUI] 模板圖庫延遲載入失敗:', err);
     });
 
     const params = new URLSearchParams(location.search);
     const pendingToken = params.get('pending');
     const tplId = params.get('tpl');
-    if (tplId && typeof tplRegistry.resolveTemplateById === 'function') {
-      tplRegistry.resolveTemplateById(tplId, recentStore).then((tpl) => {
-        if (ui._bootLoadClaimed) return;
-        if (tpl && tpl.app === 'docs') {
-          void applyDocsTemplate(tpl).catch((err) => console.warn('[QWordUI] 模板載入失敗:', err));
-        } else {
-          void ui.loadBlankDocument().catch(() => {});
+    if (tplId) {
+      // 模板載入需 template-registry（延遲模組）。失敗時照樣開空白檔、並把原因講出來，
+      // 不留灰底黑洞，也不讓「模板沒開」這件事靜默發生。
+      openDocsTemplateById(ui, tplId).catch((err) => {
+        console.warn('[QWordUI] 模板載入失敗:', err);
+        if (typeof ui.showFormatHint === 'function') {
+          ui.showFormatHint(`模板「${tplId}」載入失敗：${err && err.message ? err.message : String(err)}`);
         }
-      }).catch(() => {
         if (!ui._bootLoadClaimed) void ui.loadBlankDocument().catch(() => {});
       });
     } else if (params.get('sample') === '1') {
@@ -4807,5 +4838,60 @@ if (typeof window !== 'undefined') {
     } else {
       void ui.loadBlankDocument().catch((err) => console.warn("[QWordUI] 空白啟動失敗:", err));
     }
+
+    // 嵌入協定橋：只在**真的被嵌入**（?embed=1）時才載入——非嵌入態（多數開機）
+    // 不再為它付解析成本。嵌入態則於本輪立即發起載入（不是等第一個訊息才載入），
+    // 讓 ready 事件與宿主協定往返的時序盡量貼近改造前的同步匯入。
+    // 協定語義零改動：橋的實作在 js/components/quire-embed-bridge.js，一字未動。
+    ui._embedBridgePromise = DOCS_IS_EMBEDDED
+      ? deferred.loadDeferredModule('embed-bridge').then((bridgeMod) => {
+        const docsBridge = bridgeMod.initEmbedGuestBridge?.('docs', {
+          loadFile: async (bytes, fileName) => {
+            await ui.loadFile(bytes, fileName || 'document.docx');
+          },
+          loadTemplate: async (templateId) => {
+            const registry = await deferred.loadDeferredModule('template-registry');
+            const tpl = await registry.resolveTemplateById?.(templateId, recentStore);
+            if (!tpl || tpl.app !== 'docs') throw new Error(`找不到 Docs 模板：${templateId}`);
+            await ui._applyDocsTemplate(tpl);
+            return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.docx` };
+          },
+          exportFile: async () => {
+            const bytes = ui.adapter?.engine?.save_docx_bytes?.() || ui.adapter?.saveDocxBytes?.();
+            if (!bytes) throw new Error('目前尚無可匯出的 DOCX 文件');
+            const fileName = ui.adapter?.fileName || 'document.docx';
+            return {
+              bytes,
+              fileName,
+              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            };
+          },
+          getState: () => ({
+            app: 'docs',
+            fileName: ui.adapter?.fileName || '未命名文件.docx',
+            dirty: Boolean(ui.adapter?.isDirty),
+          }),
+        });
+        ui.core?.subscribe?.((type) => {
+          if (type === 'doc:stats' && ui.adapter?.isDirty) {
+            docsBridge?.emit?.('changed', {
+              fileName: ui.adapter?.fileName || '未命名文件.docx',
+              dirty: true,
+            });
+          }
+        });
+        return docsBridge;
+      }).catch((err) => {
+        // 嵌入態載入失敗＝宿主呼叫必然得不到回應。這裡把原因擲出去（宿主端有自己的
+        // 逾時拒收），同時 console.error＋派發安全事件，絕不讓嵌入態靜默半死。
+        console.error('[QWordUI] 嵌入協定橋載入失敗，宿主協定將無法回應:', err);
+        if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('quire-embed-security-error', {
+            detail: { code: 'BRIDGE_MODULE_LOAD_FAILED', message: err && err.message ? err.message : String(err), app: 'docs' },
+          }));
+        }
+        throw err;
+      })
+      : Promise.resolve(null);
   });
 }

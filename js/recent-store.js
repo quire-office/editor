@@ -7,9 +7,16 @@
  *
  * 記錄時機：word.html 開檔成功後（含範例檔之外的一切使用者檔案）。
  * 起始頁選檔後把位元組放唯一 pending token，word.html 載入時依 token 取用並清除。
+ *
+ * t_00bdaf2b 開機載入面減重：本模組原本是 template-registry（1143 行模板資料）
+ * 進入**所有**編輯器頁開機模組圖的隱形通道——只要 import recent-store（三隻編輯器
+ * 與起始頁都 import），就被動把整個模板目錄拖進來，而它只在 saveTemplate 驗證
+ * 自訂模板 id 時才真被用到。故改為**在該驗證點才動態 import**：載入面從開機期
+ * 移到「寫入自訂模板」這個真實使用時機。驗證語義零降標——缺了這層驗證，自訂模板
+ * 就能覆蓋內建模板（資料破壞面），所以這裡是**必經**而非選配：動態 import 失敗時
+ * 讓 saveTemplate 直接 reject（把原因拋給呼叫端），絕不把「驗證模組載入失敗」
+ * 降級成「跳過驗證照樣寫入」。
  */
-
-import * as tplRegistry from './template-registry.js';
 
 const DB_NAME = 'quire-editor-recent';
 const DB_VERSION = 3;
@@ -502,6 +509,9 @@ export async function saveTemplate(tpl) {
   if (!tpl || typeof tpl.id !== 'string' || !tpl.id.trim()) {
     throw new Error('無效的模板資料（缺少 id）');
   }
+  // 模板註冊表延遲到這裡才載入（見本檔頂註）。這是**必經**的驗證步驟：
+  // 載入失敗就 reject，絕不降級成「跳過驗證照樣寫入」——那會讓自訂模板蓋掉內建模板。
+  const tplRegistry = await import('./template-registry.js');
   const normalized = typeof tplRegistry.normalizeTemplateSchema === 'function'
     ? tplRegistry.normalizeTemplateSchema(tpl, { rejectBuiltInIdCollision: Boolean(tpl.custom) })
     : tpl;

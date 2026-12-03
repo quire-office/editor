@@ -14,9 +14,12 @@ import * as sheetCoreMod from './qsheet-core.js';
 import * as formulaMod from './qsheet-formula.js';
 import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
-import * as quireComponents from './components/index.js';
-import * as embedBridge from './components/quire-embed-bridge.js';
-import * as tplRegistry from './template-registry.js';
+// t_00bdaf2b 開機載入面減重：開機只同步承載「畫面一定看得到」的共用殼（側欄 rail
+// ＋Q Logo 圖示）。模板註冊表／模板圖庫／嵌入協定橋改經 js/deferred-loader.js 延後
+// 載入——未就緒即呼叫會擲 QuireModuleNotReadyError（code=MODULE_NOT_READY），
+// 不是 undefined.foo 的 TypeError（卡面鐵律：不准靜默失敗）。
+import * as quireComponents from './components/boot-chrome.js';
+import * as deferred from './deferred-loader.js';
 import * as uiDialogMod from './ui-dialog.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef, shiftFormulaRefs } = formulaMod;
@@ -1088,6 +1091,8 @@ function handleCommand(cmdId, payload, requirement = 'live') {
       b.setAttribute('aria-selected', String(on));
     });
     document.querySelectorAll('.qs-panel').forEach((p) => p.classList.toggle('active', p.id === payload));
+    // t_00bdaf2b：切到「設計」頁籤才載入模板圖庫（含 template-registry）；失敗必報 toast。
+    if (payload === 'tab-design') void ensureSheetsDesignToolsWithToast();
     return core.onCommand(cmdId, payload, requirement);
   }
   if (cmdId === 'formula.insertPicker') {
@@ -2175,59 +2180,118 @@ async function applySheetsTemplate(tpl) {
   showToast(`已載入試算表模板「${tpl.name}」`);
 }
 
+// t_00bdaf2b 開機載入面減重：設計頁圖庫（含 template-registry）延後到使用者真的
+// 切到「設計」頁籤才載入；嵌入協定橋只在 ?embed=1 時載入。承載縮減與錯誤路徑
+// 的完整理由見 js/deferred-loader.js 頂部註解。
+deferred.defineDeferredModule('template-registry', () => import('./template-registry.js'));
+deferred.defineDeferredModule('design-tools', () => import('./components/quire-template-gallery.js'));
+deferred.defineDeferredModule('embed-bridge', () => import('./components/quire-embed-bridge.js'));
+
+let sheetsDesignToolsPromise = null;
+function ensureSheetsDesignTools() {
+  if (sheetsDesignToolsPromise) return sheetsDesignToolsPromise;
+  sheetsDesignToolsPromise = (async () => {
+    const galleryMod = await deferred.loadDeferredModule('design-tools');
+    galleryMod.registerQuireTemplateGallery?.();
+    const host = document.getElementById('qs-design-template-gallery');
+    if (host && !host.__qsTplBound) {
+      host.__qsTplBound = true;
+      host.addEventListener('quire-template-select', (ev) => {
+        if (ev.detail && ev.detail.template) void applySheetsTemplate(ev.detail.template);
+      });
+    }
+    return galleryMod;
+  })();
+  sheetsDesignToolsPromise.catch(() => { sheetsDesignToolsPromise = null; });
+  return sheetsDesignToolsPromise;
+}
+
+function ensureSheetsDesignToolsWithToast() {
+  return ensureSheetsDesignTools().catch((err) => {
+    showToast(`模板圖庫載入失敗：${err && err.message ? err.message : String(err)}`);
+    console.error('[QSheetUI] 模板圖庫延遲載入失敗:', err);
+  });
+}
+
 void quireComponents;
-document.getElementById('qs-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
-  if (ev.detail && ev.detail.template) void applySheetsTemplate(ev.detail.template);
-});
+// 嵌入態標記必須同步生效（CSS 靠它收起側欄，晚一步就閃一下側欄），留在開機路徑。
+const SHEETS_IS_EMBEDDED = quireComponents.markEmbeddedDocument();
 
 async function checkPendingSheetsTemplate() {
   const params = new URLSearchParams(window.location.search);
   const tplId = params.get('tpl');
-  if (!tplId || typeof tplRegistry.resolveTemplateById !== 'function') return;
-  const tpl = await tplRegistry.resolveTemplateById(tplId, recentStore);
+  if (!tplId) return;
+  // 模板需要 template-registry（延遲模組）。失敗時把原因說出來，不靜默停在空白試算表。
+  const registry = await deferred.loadDeferredModule('template-registry');
+  const tpl = await registry.resolveTemplateById(tplId, recentStore);
   if (tpl && tpl.app === 'sheets') {
     await applySheetsTemplate(tpl);
   }
 }
 
-const sheetsBridge = embedBridge.initEmbedGuestBridge?.('sheets', {
-  loadFile: async (bytes, fileName) => {
-    await openFileBytes(bytes, fileName || 'workbook.xlsx');
-  },
-  loadTemplate: async (templateId) => {
-    const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
-    if (!tpl || tpl.app !== 'sheets') throw new Error(`找不到 Sheets 模板：${templateId}`);
-    await applySheetsTemplate(tpl);
-    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.xlsx`, sheetCount: core.sheets.length };
-  },
-  exportFile: async () => {
-    const bytes = xlsxMod.exportXlsxBytes(core);
-    const fileName = document.getElementById('qs-filename')?.value || core.state.fileName || 'workbook.xlsx';
-    return {
-      bytes,
-      fileName,
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    };
-  },
-  getState: () => ({
-    app: 'sheets',
-    fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '未命名試算表.xlsx',
-    sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
-    dirty: !!core.state.dirty,
-  }),
-});
 const SHEETS_CHANGE_REASONS = new Set(['edit', 'style', 'merge', 'paste', 'structure', 'sort', 'sheet', 'undo', 'redo', 'layout']);
-core.subscribe((reason) => {
-  if (SHEETS_CHANGE_REASONS.has(reason)) {
-    sheetsBridge?.emit?.('changed', {
-      fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '',
-      sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
-      dirty: Boolean(core.state.dirty),
+
+/**
+ * 嵌入協定橋：僅 ?embed=1 時載入並初始化。協定語義零改動（橋的實作一字未動），
+ * 變的只有「非嵌入態不再於開機載入它」。載入失敗時派發安全事件＋擲出原因：
+ * 宿主端有自己的逾時拒收，本殼不得讓嵌入態靜默半死。
+ */
+function initSheetsEmbedBridge() {
+  if (!SHEETS_IS_EMBEDDED) return Promise.resolve(null);
+  return deferred.loadDeferredModule('embed-bridge').then((bridgeMod) => {
+    const sheetsBridge = bridgeMod.initEmbedGuestBridge?.('sheets', {
+      loadFile: async (bytes, fileName) => {
+        await openFileBytes(bytes, fileName || 'workbook.xlsx');
+      },
+      loadTemplate: async (templateId) => {
+        const registry = await deferred.loadDeferredModule('template-registry');
+        const tpl = await registry.resolveTemplateById?.(templateId, recentStore);
+        if (!tpl || tpl.app !== 'sheets') throw new Error(`找不到 Sheets 模板：${templateId}`);
+        await applySheetsTemplate(tpl);
+        return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.xlsx`, sheetCount: core.sheets.length };
+      },
+      exportFile: async () => {
+        const bytes = xlsxMod.exportXlsxBytes(core);
+        const fileName = document.getElementById('qs-filename')?.value || core.state.fileName || 'workbook.xlsx';
+        return {
+          bytes,
+          fileName,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        };
+      },
+      getState: () => ({
+        app: 'sheets',
+        fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '未命名試算表.xlsx',
+        sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
+        dirty: !!core.state.dirty,
+      }),
     });
-  }
-});
+    core.subscribe((reason) => {
+      if (SHEETS_CHANGE_REASONS.has(reason)) {
+        sheetsBridge?.emit?.('changed', {
+          fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '',
+          sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
+          dirty: Boolean(core.state.dirty),
+        });
+      }
+    });
+    return sheetsBridge;
+  }).catch((err) => {
+    console.error('[QSheetUI] 嵌入協定橋載入失敗，宿主協定將無法回應:', err);
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('quire-embed-security-error', {
+        detail: { code: 'BRIDGE_MODULE_LOAD_FAILED', message: err && err.message ? err.message : String(err), app: 'sheets' },
+      }));
+    }
+    throw err;
+  });
+}
 
 initMobileSheetsChrome();
 bootstrap().then(() => {
-  checkPendingSheetsTemplate();
+  checkPendingSheetsTemplate().catch((err) => {
+    console.warn('[QSheetUI] 模板載入失敗:', err);
+    showToast(`模板「${new URLSearchParams(window.location.search).get('tpl')}」載入失敗：${err && err.message ? err.message : String(err)}`);
+  });
+  void initSheetsEmbedBridge();
 });
