@@ -36,7 +36,8 @@ DEFAULT_PROBES="u4l_format_scope_probe u5_caret_geometry_probe u5_mobile_editing
 u5_n_font_ruler_probe u5_ui_fuzz_probe u4f_underline_style_live_probe u4c_ribbon_probe \
 u4g_underline_canvas_probe u4h_typing_focus_probe u4j_startpage_probe \
 u4k_paragraph_semantics_probe qslides_drag_dblclick_probe ruler_margin_probe v7_bundle_probe \
-u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe"
+u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe \
+v10_mobile_office_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。
@@ -123,6 +124,7 @@ export U4L_URL="$BASE/word.html" CARET_URL="$BASE/word.html" U4F_URL="$BASE/word
        U4C_URL="$BASE/word.html" U4G_URL="$BASE/word.html" U4H_URL="$BASE/word.html" \
        U4J_URL="$BASE/" U4K_URL="$BASE/word.html" URL="$BASE/word.html" \
        RF_URL="$BASE/" QSLIDES_URL="$BASE/slides.html?sample=1" \
+       FUZZ_URL="$BASE/word.html" \
        CDP_URL="http://127.0.0.1:${CDP_PORT}" DPR=1
 # u4f 表格覆蓋層探針明寫「不自帶文件」，沒文件就 exit 2（＝整段沒跑）。此處以真引擎
 # 現場產一份含表格且儲存格有字的 .docx，讓那段真瀏覽器斷言真的執行。
