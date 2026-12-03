@@ -520,7 +520,8 @@ function renderElementsInto(container, slide, st, interactive, { isThumbnail = f
     } else if (el.kind === 'unsupported') {
       node.textContent = el.placeholderLabel || '不支援的物件（無法編輯）';
     } else {
-      node.style.fontSize = `${Math.max(10, Math.round((el.fontSize || 20) * (container.clientWidth || 800) / w))}px`;
+      const refW = container.clientWidth || parseFloat(container.style.width) || 800;
+      node.style.fontSize = `${Math.max(10, Math.round((el.fontSize || 20) * refW / w))}px`;
       node.style.fontWeight = el.bold ? '700' : '400';
       node.style.fontStyle = el.italic ? 'italic' : 'normal';
       node.style.color = el.color || '#111827';

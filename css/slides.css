@@ -180,6 +180,10 @@ html, body {
   user-select: none;
 }
 
+.qp-thumb-stage .qp-el-table-wrap {
+  overflow: hidden;
+}
+
 .qp-thumb.active .qp-thumb-box {
   border-color: #c43e1c;
   box-shadow: 0 0 0 2px rgba(196, 62, 28, 0.16);
@@ -924,7 +928,7 @@ html, body {
   }
   .qp-mobile-bar::-webkit-scrollbar { display: none; }
   .qp-thumb-stage {
-    transform: scale(0.098);
+    transform: scale(0.0833);
   }
   .qp-mbar-btn {
     flex-shrink: 0;
