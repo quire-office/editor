@@ -56,7 +56,8 @@ u4k_paragraph_semantics_probe qslides_drag_dblclick_probe ruler_margin_probe v7_
 u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe \
 v10_mobile_office_probe u6_mac_ime_probe u5_caret_ink_align_probe u5_em_floor_caret_probe \
 v8_mobile_select_probe v12_templates_probe v12_storage_probe v12_embed_probe \
-v12_visual_qc_probe hf_rail_mobile_probe hf_slides_thumb_probe"
+v12_visual_qc_probe hf_rail_mobile_probe hf_slides_thumb_probe \
+v12_lazy_boot_probe v12_boot_rss_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。
@@ -176,6 +177,7 @@ export U4L_URL="$BASE/word.html" CARET_URL="$BASE/word.html" U4F_URL="$BASE/word
        U4C_URL="$BASE/word.html" U4G_URL="$BASE/word.html" U4H_URL="$BASE/word.html" \
        U4J_URL="$BASE/" U4K_URL="$BASE/word.html" URL="$BASE/word.html" \
        FUZZ_URL="$BASE/word.html" \
+       V12_LAZY_URL="$BASE/" \
        RF_URL="$BASE/" QSLIDES_URL="$BASE/slides.html?sample=1" \
        FUZZ_URL="$BASE/word.html" \
        CDP_URL="http://127.0.0.1:${CDP_PORT}" DPR=1

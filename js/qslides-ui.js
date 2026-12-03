@@ -6,9 +6,12 @@
 import * as slidesCoreMod from './qslides-core.js';
 import * as slidesPptxMod from './qslides-pptx.js';
 import * as recentStore from './recent-store.js';
-import * as quireComponents from './components/index.js';
-import * as embedBridge from './components/quire-embed-bridge.js';
-import * as tplRegistry from './template-registry.js';
+// t_00bdaf2b 開機載入面減重：開機只同步承載「畫面一定看得到」的共用殼（側欄 rail
+// ＋Q Logo 圖示）。模板註冊表／模板圖庫／嵌入協定橋改經 js/deferred-loader.js 延後
+// 載入——未就緒即呼叫會擲 QuireModuleNotReadyError（code=MODULE_NOT_READY），
+// 不是 undefined.foo 的 TypeError（卡面鐵律：不准靜默失敗）。
+import * as quireComponents from './components/boot-chrome.js';
+import * as deferred from './deferred-loader.js';
 
 const { QSlidesCore, SLIDE_THEMES, createBlankPresentation, createSamplePresentation } = slidesCoreMod;
 const {
@@ -928,6 +931,8 @@ function handleCommand(cmdId, payload = null, req = 'live') {
       b.setAttribute('aria-selected', String(on));
     });
     document.querySelectorAll('.qp-panel').forEach((p) => p.classList.toggle('active', p.id === payload));
+    // t_00bdaf2b：切到「設計」頁籤才載入模板圖庫（含 template-registry）；失敗必報 toast。
+    if (payload === 'qp-tab-design') void ensureSlidesDesignToolsWithToast();
   } else if (cmdId === 'design.openMarket') {
     if (new URLSearchParams(window.location.search).get('embed') === '1') {
       showToast('嵌入模式不允許跳離編輯器，請由宿主頁面呼叫 loadTemplate 切換模板');
@@ -1566,59 +1571,119 @@ async function applySlidesTemplate(tpl) {
   showToast(`已套用簡報模板「${tpl.name}」（共 ${builtSlides.length} 頁）`);
 }
 
+// t_00bdaf2b 開機載入面減重：設計頁圖庫（含 template-registry）延後到使用者真的
+// 切到「設計」頁籤才載入；嵌入協定橋只在 ?embed=1 時載入。承載縮減與錯誤路徑
+// 的完整理由見 js/deferred-loader.js 頂部註解。
+deferred.defineDeferredModule('template-registry', () => import('./template-registry.js'));
+deferred.defineDeferredModule('design-tools', () => import('./components/quire-template-gallery.js'));
+deferred.defineDeferredModule('embed-bridge', () => import('./components/quire-embed-bridge.js'));
+
+let slidesDesignToolsPromise = null;
+function ensureSlidesDesignTools() {
+  if (slidesDesignToolsPromise) return slidesDesignToolsPromise;
+  slidesDesignToolsPromise = (async () => {
+    const galleryMod = await deferred.loadDeferredModule('design-tools');
+    galleryMod.registerQuireTemplateGallery?.();
+    const host = document.getElementById('qp-design-template-gallery');
+    if (host && !host.__qpTplBound) {
+      host.__qpTplBound = true;
+      host.addEventListener('quire-template-select', (ev) => {
+        if (ev.detail && ev.detail.template) void applySlidesTemplate(ev.detail.template);
+      });
+    }
+    return galleryMod;
+  })();
+  slidesDesignToolsPromise.catch(() => { slidesDesignToolsPromise = null; });
+  return slidesDesignToolsPromise;
+}
+
+function ensureSlidesDesignToolsWithToast() {
+  return ensureSlidesDesignTools().catch((err) => {
+    if (typeof showToast === 'function') showToast(`模板圖庫載入失敗：${err && err.message ? err.message : String(err)}`);
+    console.error('[QSlidesUI] 模板圖庫延遲載入失敗:', err);
+  });
+}
+
 void quireComponents;
-document.getElementById('qp-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
-  if (ev.detail && ev.detail.template) void applySlidesTemplate(ev.detail.template);
-});
+// 嵌入態標記必須同步生效（CSS 靠它收起側欄，晚一步就閃一下側欄），留在開機路徑。
+const SLIDES_IS_EMBEDDED = quireComponents.markEmbeddedDocument();
 
 async function checkPendingSlidesTemplate() {
   const params = new URLSearchParams(window.location.search);
   const tplId = params.get('tpl');
-  if (!tplId || typeof tplRegistry.resolveTemplateById !== 'function') return;
-  const tpl = await tplRegistry.resolveTemplateById(tplId, recentStore);
+  if (!tplId) return;
+  // 模板需要 template-registry（延遲模組）。失敗時把原因說出來，不靜默停在空白簡報。
+  const registry = await deferred.loadDeferredModule('template-registry');
+  const tpl = await registry.resolveTemplateById(tplId, recentStore);
   if (tpl && tpl.app === 'slides') {
     await applySlidesTemplate(tpl);
   }
 }
 
-const slidesBridge = embedBridge.initEmbedGuestBridge?.('slides', {
-  loadFile: async (bytes, fileName) => {
-    const deck = await slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
-    core.loadPresentation(deck);
-  },
-  loadTemplate: async (templateId) => {
-    const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
-    if (!tpl || tpl.app !== 'slides') throw new Error(`找不到 Slides 模板：${templateId}`);
-    await applySlidesTemplate(tpl);
-    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.pptx`, slideCount: core.state.slides.length };
-  },
-  exportFile: async () => {
-    const bytes = slidesPptxMod.exportPptxBytes(core);
-    const fileName = core.state.fileName || 'presentation.pptx';
-    return {
-      bytes,
-      fileName,
-      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    };
-  },
-  getState: () => ({
-    app: 'slides',
-    fileName: core.state.fileName || '未命名簡報.pptx',
-    slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
-    dirty: !!core.state.dirty,
-  }),
-});
-core.subscribe((type) => {
-  if (type === 'slides:mutated' || type === 'notes:change') {
-    slidesBridge?.emit?.('changed', {
-      fileName: core.state.fileName || '',
-      slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
-      dirty: Boolean(core.state.dirty),
+/**
+ * 嵌入協定橋：僅 ?embed=1 時載入並初始化。協定語義零改動（橋的實作一字未動），
+ * 變的只有「非嵌入態不再於開機載入它」。載入失敗時派發安全事件＋擲出原因：
+ * 宿主端有自己的逾時拒收，本殼不得讓嵌入態靜默半死。
+ */
+function initSlidesEmbedBridge() {
+  if (!SLIDES_IS_EMBEDDED) return Promise.resolve(null);
+  return deferred.loadDeferredModule('embed-bridge').then((bridgeMod) => {
+    const slidesBridge = bridgeMod.initEmbedGuestBridge?.('slides', {
+      loadFile: async (bytes, fileName) => {
+        const deck = await slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
+        core.loadPresentation(deck);
+      },
+      loadTemplate: async (templateId) => {
+        const registry = await deferred.loadDeferredModule('template-registry');
+        const tpl = await registry.resolveTemplateById?.(templateId, recentStore);
+        if (!tpl || tpl.app !== 'slides') throw new Error(`找不到 Slides 模板：${templateId}`);
+        await applySlidesTemplate(tpl);
+        return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.pptx`, slideCount: core.state.slides.length };
+      },
+      exportFile: async () => {
+        const bytes = slidesPptxMod.exportPptxBytes(core);
+        const fileName = core.state.fileName || 'presentation.pptx';
+        return {
+          bytes,
+          fileName,
+          mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        };
+      },
+      getState: () => ({
+        app: 'slides',
+        fileName: core.state.fileName || '未命名簡報.pptx',
+        slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
+        dirty: !!core.state.dirty,
+      }),
     });
-  }
-});
+    core.subscribe((type) => {
+      if (type === 'slides:mutated' || type === 'notes:change') {
+        slidesBridge?.emit?.('changed', {
+          fileName: core.state.fileName || '',
+          slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
+          dirty: Boolean(core.state.dirty),
+        });
+      }
+    });
+    return slidesBridge;
+  }).catch((err) => {
+    console.error('[QSlidesUI] 嵌入協定橋載入失敗，宿主協定將無法回應:', err);
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('quire-embed-security-error', {
+        detail: { code: 'BRIDGE_MODULE_LOAD_FAILED', message: err && err.message ? err.message : String(err), app: 'slides' },
+      }));
+    }
+    throw err;
+  });
+}
 
 initMobileSlidesChrome();
 bootstrap().then(() => {
-  checkPendingSlidesTemplate();
+  checkPendingSlidesTemplate().catch((err) => {
+    console.warn('[QSlidesUI] 模板載入失敗:', err);
+    if (typeof showToast === 'function') {
+      showToast(`模板「${new URLSearchParams(window.location.search).get('tpl')}」載入失敗：${err && err.message ? err.message : String(err)}`);
+    }
+  });
+  void initSlidesEmbedBridge();
 });
