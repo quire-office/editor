@@ -10,10 +10,10 @@
  *
  * 六盞燈：
  *  W1  無分塊態開 .pptx 成功走 JS 路徑：真 OOXML 語料經 QSlidesShell.openFile 開檔
- *      3 次全成功、簡報真有內容（2 頁／>=3 物件／首页文字＝語料文字），且**沒碰到任何
+ *      3 次全成功、簡報真有內容（2 頁／>=3 物件／首頁文字＝語料文字），且**沒碰到任何
  *      分塊代碼**（stub 旗標全 0）。零非預期 console 錯誤／零未捕獲例外。
  *  W2  `_chunkUnavailable` 快取鎖：同頁 3 次開檔，對膠水分塊的請求**恰好 1 次**（404）。
- *      抓的是「每次開檔都重發一次注定失敗的請求」這種轟炸。
+ *      抓的是「每次開檔都重發一次必然失敗的請求」這種轟炸。
  *  W3  假分塊態走 wasm 路徑：注入形結構合法的 ES module stub（`default()`＋
  *      `WasmPptxDoc`）後開檔，必須看到 stub 的三個旗標（module loaded／init／new）全
  *      >0、簡報內容來自 stub（SENTINEL 文字，非 JS 解析器產物）、且 `free()` 被調用
@@ -31,10 +31,10 @@
  *    W1/W4＝降級鎖的鑑別燈（BUGGY 必紅，實測見 docs/reports/WASM_CHUNKS_LEDGER.md）。
  *    W3/W3b＝分塊存在時的正向鎖（BUGGY 臂也應綠：那條路徑不經過被改的 catch）。
  *    W2/W4b＝快取鎖。此燈在 BUGGY 臂**也是綠**，原因不是探針沒牙，而是兩層快取各自擋住
- *      第二次請求：(1) adapter 的 `_chunkPromise` 即便 reject 也被記憶化，後續呼叫复用
+ *      第二次請求：(1) adapter 的 `_chunkPromise` 即便 reject 也被記憶化，後續呼叫複用
  *      同一個已失敗 promise；(2) 瀏覽器 module map 對「fetch 失敗的 URL」有負快取。
  *      故 W2 的判準（恰好 1 次）在兩臂同值，實測數字照印進報告；它防的是「日後有人把
- *      分塊 URL 改成帶 query/版本参数而绕過兩層快取」這種真會轟炸的改動。
+ *      分塊 URL 改成帶 query/版本參數而繞過兩層快取」這種真會轟炸的改動。
  *
  * 防假綠三道自證：
  *  1. 自起站（in-process Node 靜態站，serve **被測根目錄**）＋開站前端口必須乾淨，
@@ -258,7 +258,7 @@ class CDP {
   }
   // 白名單只認「分塊膠水管線自身的 404／fetch 失敗」，且必須能與 netLog 的分塊請求數
   // 對上（見 lamp 內的數量核對）——不是「看到 404 就免責」，而是「這一批 404 就是那
-  // 幾次注定失敗的降級探測」才免責。其他任何 error 一律算紅。
+  // 幾次必然失敗的降級探測」才免責。其他任何 error 一律算紅。
   isChunkNoise(txt) {
     return /vendor\/pkg-(pptx|xlsx)\/quire_web_(pptx|xlsx)\.js/.test(String(txt))
       && /(404|Failed to fetch|Failed to load resource)/.test(String(txt));
@@ -475,7 +475,7 @@ try {
     if (!(w1.opens || []).every(Boolean)) problems.push(`openFile 回報失敗：${JSON.stringify(w1.opens)}（降級鎖失效＝用戶開不了檔）`);
     if (!(w1.slideCount >= 2)) problems.push(`頁數=${w1.slideCount}（預期 2）`);
     if (!(w1.elCount >= 3)) problems.push(`元素數=${w1.elCount}（預期 >=3）`);
-    if (!String(w1.firstText).includes('降級鎖語料')) problems.push(`首页文字非語料：「${w1.firstText}」`);
+    if (!String(w1.firstText).includes('降級鎖語料')) problems.push(`首頁文字非語料：「${w1.firstText}」`);
     if (w1.chunkUsed || w1.chunkModuleLoaded) problems.push(`無分塊態卻執行到分塊代碼（used=${w1.chunkUsed} loaded=${w1.chunkModuleLoaded}）`);
     const errs = unexpectedErrors();
     if (errs.length) problems.push(`非預期 console 錯誤／未捕獲例外 ${errs.length} 則：${errs.slice(0, 2).join(' ; ')}`);
@@ -491,7 +491,7 @@ try {
 
   const w2Problems = [];
   if (pptxReqs.length !== 1) {
-    w2Problems.push(`對 pkg-pptx 膠水管線的請求數=${pptxReqs.length}（預期恰好 1：3 次開檔只該打一次注定失敗的探測）`);
+    w2Problems.push(`對 pkg-pptx 膠水管線的請求數=${pptxReqs.length}（預期恰好 1：3 次開檔只該打一次必然失敗的探測）`);
   }
   if (pptxReqs.length && !pptxReqs.every((r) => r.status === 404)) {
     w2Problems.push(`探測狀態碼非 404：${pptxReqs.map((r) => r.status).join('/')}＝無分塊態前提可疑`);
@@ -554,7 +554,7 @@ try {
     resetLogs();
     const w4 = await cdp.eval(`(async () => {
       const bytes = new Uint8Array(${XLSX_LITERAL});
-      // 注意：QSheetShell.openFile 走 openFileBytes，它**不回傳值**（Slides 那側回傳
+      // 留意：QSheetShell.openFile 走 openFileBytes，它**不回傳值**（Slides 那側回傳
       // 布林）。故本燈不拿回傳值當判準——改用「模型真的被換掉」這條可觀察事實：檔名、
       // 工作表名、格內容三者都要變成語料內容（換檔名 3 次也是為了能辨認最後一次真的生效）。
       const names = ['wasm-chunks-probe-0.xlsx', 'wasm-chunks-probe-1.xlsx', 'wasm-chunks-probe-2.xlsx'];
