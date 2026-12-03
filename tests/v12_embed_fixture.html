@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>v12 embed bridge 無 referrer 對照頁</title>
+</head>
+<body>
+<script type="module">
+import * as bridge from '../js/components/quire-embed-bridge.js';
+
+const errs = [];
+window.addEventListener('quire-embed-security-error', (ev) => {
+  errs.push(ev.detail);
+});
+
+const b = bridge.initEmbedGuestBridge('docs', {}, {
+  allowedOrigins: 'http://example.com,http://example.org',
+});
+const emitted = b.emit('ready', {});
+window.__fixtureResult = {
+  emitted,
+  errs,
+  allowedOrigins: b.allowedOrigins,
+  referrer: document.referrer,
+};
+</script>
+</body>
+</html>
