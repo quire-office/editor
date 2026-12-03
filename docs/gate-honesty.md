@@ -70,7 +70,8 @@ CI 檔只有 `.github/workflows/deploy-pages.yml`（`build` → `deploy`）。
 | `scripts/mf_selfcheck.mjs`（MF 五盞燈） | 本機綠燈，CI 與 npm script 都沒有 ⇒ 從不擋回歸 | `build` 必跑 job ＋ `npm run selfcheck:mf` |
 | `scripts/e_celltext_dl_probe.mjs` | 未被叫過 | `build` 必跑 job |
 | `tests/v7_fill_series_probe.mjs` | 未被叫過 | `build` 必跑 job |
-| 15 支需瀏覽器的探針（`u4l/u5_caret_geometry/u5_mobile/u5_n_font/u5_fuzz/u4f_underline/u4c/u4g/u4h/u4j/u4k/u4f_table_overlay/qslides_drag/ruler/v7_bundle`）＋ 1 支觀察清單（`u5_caret_ink_align`） | 只活在作者本機，且「起不來」時常靜默沿用別棵 worktree 的舊站 | `browser-gates` job，經 `scripts/gate_honesty_browser_gates.sh`（自起站＋內容指紋閘，見下） |
+| 18 支需瀏覽器的探針（`u4l/u5_caret_geometry/u5_mobile/u5_n_font/u5_fuzz/u4f_underline/u4c/u4g/u4h/u4j/u4k/u4f_table_overlay/qslides_drag/qslides_zorder/ruler/v7_bundle/s9_sheet_lossy/u5_caret_ink_align`）＋ 1 支觀察清單（`u6_mac_ime`） | 只活在作者本機，且「起不來」時常靜默沿用別棵 worktree 的舊站 | `browser-gates` job，經 `scripts/gate_honesty_browser_gates.sh`（自起站＋內容指紋閘，見下） |
+| （t_d42d4f30 更新）`u5_caret_ink_align` 已從觀察清單轉入必跑，實測 18 支必跑全綠；觀察清單只剩 `u6_mac_ime`（CDP 環境敏感） | 原觀察理由是「游標與墨跡偏位 6px」，查實為真缺陷非環境抖動（見下方殘留 4） | 修完轉 DEFAULT，並補第四防（探針站點指向審查） |
 | `tests/qslides_core_compat_probe.mjs` | 缺核心倉就 `[SKIP] rc=0` | `browser-gates` job 以嚴格模式收錄（缺倉翻紅） |
 | `tests/gate_honesty_contract_probe.mjs`（本輪新增）＋ `scripts/gate-coverage-check.mjs`（本輪新增） | — | `build` 必跑 job（自我審查：契約＋覆蓋） |
 
@@ -79,21 +80,31 @@ CI 檔只有 `.github/workflows/deploy-pages.yml`（`build` → `deploy`）。
 `scripts/gate_honesty_browser_gates.sh` 自己的「前提」也可能假：本機同時有別棵 worktree 的
 殘留靜態站時，`node scripts/dev-server.mjs` 因 `EADDRINUSE` 直接死掉，但「有人在聽」就通過的
 就緒檢查照樣綠 ⇒ 整批 14 支探針測的是**舊碼**（本次實測運氣好報回一堆紅；若舊碼剛好綠，
-就是徹頭徹尾的假綠）。三道閘寫死在腳本裡：
+就是徹頭徹尾的假綠）。四道閘寫死在腳本裡：
 
 1. 開跑前確認 `$PORT` 沒人聽，有人聽就 rc=1 並要求換端口（本腳本絕不沿用外部站）。
    實測：`PORT=8931` 被殘留 `python3 -m http.server` 佔用時，批次即刻 `BATCH_RC=1` 並點名端口。
 2. 就緒檢查要求**自己的** server 進程還活著（`kill -0 $SRV`）＋ 它在聽 ＋ CDP 在聽，三者缺一不可。
 3. 內容指紋：`curl $BASE/word.html | cksum` 必須等於本 worktree `cksum < word.html`，
    否則拒絕跑（這條是唯一能在「端口檢查被繞過」時兜住的閘）。
+4. **探針站點指向審查（t_d42d4f30 補）**：上面三條只證明「**本腳本起的**站是本樹」，管不到
+   個別探針自己去測誰——探針各有 `process.env.XXX_URL || 'http://127.0.0.1:8791/…'` 的
+   外部預設，批次清單漏一條，那支就靜默去測 8791。實錄：`u5_ui_fuzz_probe` 讀 `FUZZ_URL`
+   （清單從未有這條）→ 落到 8791 的**已刪除 worktree 殭屍站**（`word.html` 僅 9 bytes、
+   `/vendor/pkg/quire_web_bg.wasm` 404）→ 引擎載入失敗、七盞燈全因
+   `Cannot read properties of undefined` 空轉 rc=2，而批次同時印著「靜態站指紋核對通過」。
+   閘：凡探針把 8791 寫成 URL 預設值，其讀取的每個 `*URL` 都必須由本批指向 `$BASE`，
+   否則即刻 rc=1 並點名變數名。實錄驗證：把 `FUZZ_URL` 從 export 清單抽掉，批次立即翻紅
+   並點名 `FUZZ_URL`；補回後該支 7/7 全綠。
 
 ### 為什麼 `browser-gates` 是獨立 job 且 `continue-on-error`
 
 - **不是「跳過但綠」**：該 job 照跑、缺 Chrome／缺 fixture／CDP 起不來都是 rc=1 並留日誌。
-- **為什麼不擋部署**：這批探針對環境敏感。本機實錄：`u5_caret_ink_align_probe` 同機不同
-  DPR／站點組合會翻紅（`判定：FAIL（3 段偏位）`，屬 js/ 範圍的在途實態，本卡禁碰 js/）；
-  `u6_mac_ime_probe` 在同機有其他 Chrome 時會 `CDP 逾時: Runtime.enable`。把它們釘成必跑，
-  CI 會因環境抖動常駐紅燈，反而訓練大家無視紅燈——那是另一種不誠實。
+- **為什麼不擋部署**：這批探針對環境敏感。本機實錄：`u6_mac_ime_probe` 在同機有其他 Chrome
+  時會 `CDP 逾時: Runtime.enable`；`u5_ui_fuzz_probe` 在探針讀到外部站（見上第四防）時會整段
+  空轉。把它們釘成必跑，CI 會因環境抖動常駐紅燈，反而訓練大家無視紅燈——那是另一種不誠實。
+  （`t_d42d4f30` 更正：此處原列的 `u5_caret_ink_align_probe` **不是**環境抖動，是真缺陷
+  ——游標用字型排版框而非墨跡框，已修並轉 `DEFAULT_PROBES`，不再是本取捨的理由。）
 - **轉必跑的條件**：逐支在穩定環境連續綠之後移進 `build`，並同時拔掉 `continue-on-error`。
   觀察清單（`WATCH_PROBES`）的紅在 `QUIRE_GATE_STRICT=1` 下照樣讓整批 FAIL，不會永遠靜默。
 - **為什麼另開 job**：瀏覽器環境問題不會淹沒「外殼結構考卷」的結論，也便於單獨升降這組閘門。
@@ -136,8 +147,14 @@ CI 檔只有 `.github/workflows/deploy-pages.yml`（`build` → `deploy`）。
 3. **`tests/mf_corpus_probe.mjs` 在 Node 24 崩潰**：`convertToDocxBytes(TextEncoder().encode(html), 'x.html')`
    踩 `ERR_INVALID_ARG_TYPE`（同一函式在 `mf_selfcheck` 傳 Uint8Array 時正常）。是探針自己的傳參
    型別問題，屬 `doc-formats`／PM 範圍。
-4. **`u5_caret_ink_align_probe` 偏位**：12pt 段游標頂緣比墨跡高 6px（3 段全紅）。屬 `js/`＋`css/`
-   在途實態，本卡禁碰，列 `WATCH_PROBES` 觀察。
+4. **`u5_caret_ink_align_probe` 偏位（已修，轉 DEFAULT 必跑）**：12pt 段游標頂緣比墨跡高 6px
+   （3 段全紅）。真因不是環境抖動，也不是「本機 Chrome 拿不到 `actualBoundingBox`」——實錄
+   同頁同款 font 串 `fba=19／aba=14`，值都在，只是 `_measureLineFontBox` 原本寫
+   `Math.max(fontBoundingBoxAscent, actualBoundingBoxAscent, …)`，字型**排版框**恆大於
+   **墨跡框**，`max` 系統性挑到排版框，U5-m 的墨跡錨定被自家 max 吃掉（三段偏差完全一致
+   6/6/6 就是「尺錯」的指紋）。主尺改取同一次 `measureText` 的 `actualBoundingBox*`，
+   高度另以 em 字級（同一個 `size_pt×scale`）為下限，使「頂緣貼墨跡」與「游標不短於字級」
+   兩個契約同時由幾何成立。雙態實錄：桌面 dTop 6→1、手機 fit-width 2.2→0。
 5. **`u6_mac_ime_probe` 的 CDP 穩健性**：`CDP 逾時: Runtime.enable` 在本機重現（其他 Chrome 在跑時）。
    留在 `build` 的必跑 step（既有行為，未改），但環境抖動時它會紅——這是既有狀況，未新增風險。
 6. **`tests/s9_ui_label_lock_probe.mjs` 在交付中途**：曾實錄 crash（`results is not defined`），

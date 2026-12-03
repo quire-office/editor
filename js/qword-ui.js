@@ -1621,6 +1621,20 @@ export class QWordUI {
    * measureText().actualBoundingBox——畫面墨跡正是這支尺畫的，caret 蓋墨跡＝
    * 「高度與文字一致、垂直居中」由幾何保證，跨字級自動對（26pt 標題同式）。
    * 取不到 Text 項／度量支援缺位（empty string 全零框）→ 回 null，呼叫端退 em 框。
+   *
+   * U5-n（本卡 t_d42d4f30）：上面這套錨定「寫了但沒生效」，探針三段 dTop 恒定 6px。
+   * 真兇就是下面原本的 `Math.max(fontBoundingBoxAscent, actualBoundingBoxAscent, …)`：
+   * `fontBoundingBox*` 是**字型排版框**（Noto Sans TC hhea ascent≈1.187em，含 line
+   * gap），對同一字串恆大於 `actualBoundingBox*`（實錄 px=16.01：fba=19 vs aba=14、
+   * fbd=5 vs abd=4），於是 Math.max 系統性挑到排版框，墨跡尺被自家的 max 吃掉——
+   * 偏差三段完全一致（6/6/6），正是「尺錯」而非「抖動」的指紋。
+   * 修法：主尺改取**同一次 measureText 的 actualBoundingBox***（墨跡框；畫面墨跡
+   * 就是這支尺画出來的），`fontBoundingBox`／`px*0.96`／`px*0.26` 降為 actual 缺位
+   * （回 0／老瀏覽器不支援）時的退回鏈。零硬編碼位移常數、零第二把尺：ctx、font
+   * 串、基線算式、measureText 呼叫全數沿用，只改讀同一次量測的另一個欄位。
+   * 注意（別誤動）：反白的 `_measureLineEnvelope` 仍走 fontBoundingBox——那把尺的
+   * 職責是「蓋住整行不被高字級切頂」，取排版框是正確的，與游標墨跡框是兩個契約，
+   * 不是尺不同源。
    */
   _measureLineFontBox(canvas, pageIdx, yPt, xPt, fallbackSizePt) {
     try {
@@ -1650,14 +1664,27 @@ export class QWordUI {
       ctx.font = `${flags & 2 ? 'italic ' : ''}${flags & 1 ? 'bold ' : ''}${px}px "Quire Noto Sans TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif`;
       const sampleText = (best && best.text && best.text.trim()) ? best.text : '國Ag';
       const m = ctx.measureText(sampleText);
-      const asc = Math.max(m.fontBoundingBoxAscent || 0, m.actualBoundingBoxAscent || 0, px * 0.96);
-      const desc = Math.max(m.fontBoundingBoxDescent || 0, m.actualBoundingBoxDescent || 0, px * 0.26);
+      // U5-n：主尺取 actual（墨跡）——頂緣要貼墨跡，這才是用戶那句「偏上」的真值。
+      const asc = m.actualBoundingBoxAscent || m.fontBoundingBoxAscent || px * 0.96;
+      const desc = m.actualBoundingBoxDescent || m.fontBoundingBoxDescent || px * 0.26;
+      // U5-n（高度下限＝em 框，非另造常數）：游標頂緣錨墨跡頂，高度取
+      // max(墨跡高, em 字級高)。em 高就是 renderer 自己的字級 px（size_pt×scale，
+      // 與基線算式 (Text.y＋size) 同一個 size_pt，同一把尺），不是硬編碼位移。
+      // 為何要這個下限（實錄，同頁同款 font 串量測）：墨跡高隨字串內容劇變——
+      //   24pt「Quire 開源文書處理器樣本」asc+desc=34 ≥ em 32 ✓（本倉樣本恰是這種）
+      //   24pt「oooo」=19、24pt「ABC」=25、48pt「oooo」=37 vs em 64 → 全線低於 em ✗
+      // 只取墨跡高的話，游標會在「整行都是小寫／數字」時明顯短於字級，正是用戶
+      // 11-26 那半句「游標比文字**小**」的形態；而 v7_bundle_probe L6（游標高 ≥
+      // size×scale）目前能綠只是靠樣本標題有 CJK 撐到 +2px 邊際，屬僥倖不是設計。
+      // 加此下限後兩個契約同時由幾何成立：頂緣貼墨跡（dTop≈0，探針容差 ±2px）、
+      // 底緣必然蓋過墨跡底（dBot＝高度−墨跡高 ≥0）、高度不低於字級（L6）。
+      const heightPx = Math.max(asc + desc, px);
       const baseY = best ? best.y : yPt;
       const baselinePx = (baseY + sizePt) * scale;
       return {
         topPx: baselinePx - asc,
-        bottomPx: baselinePx + desc,
-        heightPx: asc + desc,
+        bottomPx: baselinePx - asc + heightPx,
+        heightPx,
       };
     } catch {
       return null;
