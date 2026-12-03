@@ -961,8 +961,12 @@ html, body {
   }
   .qp-mbar-spacer { flex: 1; min-width: 4px; }
   .qp-mbar-drawer {
+    position: sticky;
+    right: 0;
+    z-index: 1;
     background: #f3f2f1;
     color: #b7472a;
     border-color: #d1d1d1;
+    box-shadow: -8px 0 10px -6px rgba(0, 0, 0, 0.12);
   }
 }
