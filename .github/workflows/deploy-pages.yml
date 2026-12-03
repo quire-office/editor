@@ -111,7 +111,7 @@ jobs:
                    css/m365-shell.css css/style.css css/sheet.css css/slides.css css/templates.css icons/quire-mark.svg js/home.js \
                    js/qword-ui.js js/qword-core.js js/doc-formats.js js/qsheet-formula.js js/qsheet-xlsx.js \
                    js/qsheet-core.js js/qsheet-ui.js js/qslides-core.js js/qslides-pptx.js js/qslides-ui.js \
-                   js/engine-adapter.js js/recent-store.js js/ui-dialog.js js/template-registry.js js/templates-ui.js js/embed-demo.js \
+                   js/engine-adapter.js js/pptx-wasm-adapter.js js/xlsx-wasm-adapter.js js/recent-store.js js/ui-dialog.js js/template-registry.js js/templates-ui.js js/embed-demo.js \
                    js/deferred-loader.js \
                    js/components/index.js js/components/boot-chrome.js js/components/quire-logo.js js/components/quire-rail.js \
                    js/components/quire-storage-bar.js js/components/quire-template-gallery.js \
