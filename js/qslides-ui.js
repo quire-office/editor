@@ -970,4 +970,94 @@ async function bootstrap() {
   renderAll();
 }
 
+
+function initMobileSlidesChrome() {
+  const root = document.querySelector('.qp-root');
+  if (!root || document.getElementById('qp-mobile-bar')) return;
+  // v10 探針 BUGGY 對照閘：V10_BUGGY=1 時整段拇指列／抽屜掛載短路（鑑別力證據）。
+  if (typeof process !== 'undefined' && process.env && process.env.V10_BUGGY === '1') return;
+
+  const chevronSvg = (up) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', up ? 'M5.5 15 12 8.5 18.5 15' : 'M5.5 9 12 15.5 18.5 9');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2.2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  };
+  const updateDrawerBtn = (open) => {
+    bottomDrawerBtn.textContent = '';
+    bottomDrawerBtn.appendChild(chevronSvg(!open));
+    const txt = document.createElement('span');
+    txt.textContent = open ? '收合' : '工具列';
+    bottomDrawerBtn.appendChild(txt);
+    bottomDrawerBtn.setAttribute('aria-label', open ? '收合完整簡報工具列' : '展開完整簡報工具列');
+  };
+
+  const toggleDrawer = (force) => {
+    const next = typeof force === 'boolean' ? force : !root.classList.contains('is-mobile-drawer-open');
+    root.classList.toggle('is-mobile-drawer-open', next);
+    topDrawerBtn.classList.toggle('is-active', next);
+    bottomDrawerBtn.classList.toggle('is-active', next);
+    updateDrawerBtn(next);
+  };
+
+  const qatRight = root.querySelector('.qp-qat-right') || root.querySelector('.qp-qat');
+  const topDrawerBtn = document.createElement('button');
+  topDrawerBtn.type = 'button';
+  topDrawerBtn.id = 'qp-mobile-drawer-top';
+  topDrawerBtn.className = 'qp-mobile-top-btn';
+  topDrawerBtn.setAttribute('aria-label', '展開或收合簡報編輯工具列');
+  topDrawerBtn.textContent = 'A✎';
+  topDrawerBtn.addEventListener('click', () => toggleDrawer());
+  if (qatRight) qatRight.prepend(topDrawerBtn);
+
+  const bar = document.createElement('div');
+  bar.id = 'qp-mobile-bar';
+  bar.className = 'qp-mobile-bar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', '行動版簡報快速工具列');
+
+  for (const q of [
+    { label: '+文字', aria: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
+    { label: '+矩形', aria: '插入矩形', run: () => handleCommand('insert.rect', null, 'live') },
+    { label: '+圓形', aria: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
+    { label: '+圖片', aria: '插入圖片', run: () => handleCommand('insert.image', null, 'live') },
+    { label: '+頁', aria: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
+    { label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'qp-mbar-btn';
+    b.textContent = q.label;
+    b.setAttribute('aria-label', q.aria);
+    b.addEventListener('click', () => q.run());
+    bar.appendChild(b);
+  }
+
+  const spacer = document.createElement('div');
+  spacer.className = 'qp-mbar-spacer';
+  bar.appendChild(spacer);
+
+  const bottomDrawerBtn = document.createElement('button');
+  bottomDrawerBtn.type = 'button';
+  bottomDrawerBtn.id = 'qp-mobile-drawer-btn';
+  bottomDrawerBtn.className = 'qp-mbar-btn qp-mbar-drawer';
+  bottomDrawerBtn.setAttribute('aria-label', '展開或收合完整簡報工具列');
+  bottomDrawerBtn.addEventListener('click', () => toggleDrawer());
+  updateDrawerBtn(false);
+  bar.appendChild(bottomDrawerBtn);
+
+  root.appendChild(bar);
+}
+
+initMobileSlidesChrome();
 bootstrap();

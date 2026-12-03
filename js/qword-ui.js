@@ -88,6 +88,7 @@ export class QWordUI {
     this.initDOM();
     this.bindEvents();
     this.renderRulerTicks();
+    this._initMobileOfficeChrome();
     this.syncStateToUI();
     if (typeof window !== 'undefined') {
       // M1 修復：這三條監聽原本**沒綁 this._ac.signal** → destroy() 的 abort()
@@ -1327,7 +1328,8 @@ export class QWordUI {
       await this.renderDocument({ passive: true });
       if (loadSeq !== this._loadSeq) return false;
       if (typeof window !== 'undefined' && window.innerWidth <= 768) {
-        this.dispatchCommand('view:zoom:fit', {}, 'live');
+        const fitPct = Math.max(40, Math.min(100, Math.floor(((window.innerWidth - 16) / 794) * 100)));
+        this.dispatchCommand(`zoom:set:${fitPct}`, {}, 'live');
       }
       if (typeof requestAnimationFrame !== 'undefined') {
         requestAnimationFrame(() => this.syncRulerGeometry());
@@ -3482,6 +3484,128 @@ export class QWordUI {
    * 未帶 pxPerPt 的舊呼叫端（初始渲染，尚無紙張幾何）退回原本的比例排版，
    * 之後 syncRulerGeometry 會以精確模式重繪覆蓋。
    */
+  _initMobileOfficeChrome() {
+    if (!this.appEl || document.getElementById('qword-mobile-bar')) return;
+    // v10 探針 BUGGY 對照閘：V10_BUGGY=1 時整段拇指列／抽屜掛載短路，
+    // 證明 v10_mobile_office_probe 的燈由本掛載驅動（比照 v8/s9 探針紀律）。
+    if (typeof process !== 'undefined' && process.env && process.env.V10_BUGGY === '1') return;
+
+    const chevronSvg = (up) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', '12');
+      svg.setAttribute('height', '12');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', up ? 'M5.5 15 12 8.5 18.5 15' : 'M5.5 9 12 15.5 18.5 9');
+      path.setAttribute('stroke', 'currentColor');
+      path.setAttribute('stroke-width', '2.2');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.appendChild(path);
+      return svg;
+    };
+    const updateDrawerBtn = (open) => {
+      bottomDrawerBtn.textContent = '';
+      bottomDrawerBtn.appendChild(chevronSvg(!open));
+      const txt = document.createElement('span');
+      txt.textContent = open ? '收合' : '功能區';
+      bottomDrawerBtn.appendChild(txt);
+      bottomDrawerBtn.setAttribute('aria-label', open ? '收合完整功能區' : '展開完整功能區');
+    };
+
+    const toggleDrawer = (force) => {
+      const next = typeof force === 'boolean' ? force : !this.appEl.classList.contains('is-mobile-drawer-open');
+      this.appEl.classList.toggle('is-mobile-drawer-open', next);
+      topDrawerBtn.classList.toggle('is-active', next);
+      bottomDrawerBtn.classList.toggle('is-active', next);
+      updateDrawerBtn(next);
+    };
+
+    // 頂部精簡按鈕：搜尋 + A✎ 格式抽屜
+    const qatRight = this.appEl.querySelector('.qword-qat-right');
+    const topFindBtn = document.createElement('button');
+    topFindBtn.type = 'button';
+    topFindBtn.className = 'qword-mobile-top-btn';
+    topFindBtn.setAttribute('aria-label', '尋找文字');
+    topFindBtn.title = '尋找與取代';
+    topFindBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="10.5" cy="10.5" r="6" stroke="#185ABD" stroke-width="1.8"/><path d="M15.2 15.2 20 20" stroke="#185ABD" stroke-width="2" stroke-linecap="round"/></svg>';
+    topFindBtn.addEventListener('click', () => this.openFindReplaceBar(false));
+
+    const topDrawerBtn = document.createElement('button');
+    topDrawerBtn.type = 'button';
+    topDrawerBtn.id = 'qword-mobile-drawer-top';
+    topDrawerBtn.className = 'qword-mobile-top-btn';
+    topDrawerBtn.setAttribute('aria-label', '展開或收合格式功能區');
+    topDrawerBtn.title = '展開格式功能區';
+    topDrawerBtn.textContent = 'A✎';
+    topDrawerBtn.addEventListener('click', () => toggleDrawer());
+
+    if (qatRight) {
+      qatRight.prepend(topFindBtn, topDrawerBtn);
+    }
+
+    // 底部拇指快捷格式列（Word Mobile 模式）
+    const bar = document.createElement('div');
+    bar.id = 'qword-mobile-bar';
+    bar.className = 'qword-mobile-bar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', '行動版快速格式列');
+
+    let alignCycleIdx = 0;
+    const alignCycle = [
+      { cmd: 'paragraph:align-center', val: 'center' },
+      { cmd: 'paragraph:align-right', val: 'right' },
+      { cmd: 'paragraph:align-left', val: 'left' },
+    ];
+
+    const quickItems = [
+      { label: 'B', style: 'font-weight:800;', aria: '粗體', run: () => this.dispatchCommand('format:bold', {}, 'live') },
+      { label: 'I', style: 'font-style:italic;', aria: '斜體', run: () => this.dispatchCommand('format:italic', {}, 'live') },
+      { label: 'U', style: 'text-decoration:underline;', aria: '底線', run: () => this.dispatchCommand('format:underline', {}, 'live') },
+      { label: '螢光', style: 'background:#fff9c4;color:#8a6d00;', aria: '醒目提示', run: () => this.dispatchCommand('format:highlight', { color: '#FFFF00' }, 'live') },
+      { label: 'A', style: 'color:#d13438;border-bottom:2.5px solid #d13438;border-radius:4px 4px 0 0;height:26px;', aria: '套用紅色字體', run: () => this.dispatchCommand('format:font-color', { color: '#D13438' }, 'live') },
+      { label: '對齊', aria: '切換段落對齊', run: () => {
+        const step = alignCycle[alignCycleIdx % alignCycle.length];
+        alignCycleIdx++;
+        this.dispatchCommand(step.cmd, { alignment: step.val }, 'live');
+      }},
+      { label: '表格', aria: '插入 3×3 表格', run: () => this.handleInsertTable({ rows: 3, cols: 3 }) },
+    ];
+
+    for (const q of quickItems) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qword-mbar-btn';
+      b.textContent = q.label;
+      b.setAttribute('aria-label', q.aria);
+      if (q.style) b.style.cssText = q.style;
+      b.addEventListener('click', () => q.run());
+      bar.appendChild(b);
+    }
+
+    const spacer = document.createElement('div');
+    spacer.className = 'qword-mbar-spacer';
+    bar.appendChild(spacer);
+
+    const bottomDrawerBtn = document.createElement('button');
+    bottomDrawerBtn.type = 'button';
+    bottomDrawerBtn.id = 'qword-mobile-drawer-btn';
+    bottomDrawerBtn.className = 'qword-mbar-btn qword-mbar-drawer';
+    bottomDrawerBtn.setAttribute('aria-label', '展開或收合完整功能區');
+    bottomDrawerBtn.addEventListener('click', () => toggleDrawer());
+    updateDrawerBtn(false);
+    bar.appendChild(bottomDrawerBtn);
+
+    const statusBar = this.appEl.querySelector('.qword-statusbar');
+    if (statusBar) {
+      this.appEl.insertBefore(bar, statusBar);
+    } else {
+      this.appEl.appendChild(bar);
+    }
+  }
+
   renderRulerTicks(totalCm = 16, pxPerPt = null, contentWidthPt = null) {
     const ticksContainer = document.querySelector('.qword-ruler-ticks');
     if (!ticksContainer) return;

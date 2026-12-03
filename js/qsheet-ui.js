@@ -1882,4 +1882,150 @@ async function bootstrap() {
   if (!params.get('sample')) persistRecentWorkbook();
 }
 
+
+function initMobileSheetsChrome() {
+  const app = document.getElementById('qsheet-app');
+  if (!app || document.getElementById('qs-mobile-bar')) return;
+  // v10 探針 BUGGY 對照閘：V10_BUGGY=1 時整段拇指列／抽屜掛載短路（鑑別力證據）。
+  if (typeof process !== 'undefined' && process.env && process.env.V10_BUGGY === '1') return;
+
+  const chevronSvg = (up) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', up ? 'M5.5 15 12 8.5 18.5 15' : 'M5.5 9 12 15.5 18.5 9');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2.2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  };
+  const updateDrawerBtn = (open) => {
+    bottomDrawerBtn.textContent = '';
+    bottomDrawerBtn.appendChild(chevronSvg(!open));
+    const txt = document.createElement('span');
+    txt.textContent = open ? '收合' : '功能區';
+    bottomDrawerBtn.appendChild(txt);
+    bottomDrawerBtn.setAttribute('aria-label', open ? '收合完整試算表功能區' : '展開完整試算表功能區');
+  };
+
+  const toggleDrawer = (force) => {
+    const next = typeof force === 'boolean' ? force : !app.classList.contains('is-mobile-drawer-open');
+    app.classList.toggle('is-mobile-drawer-open', next);
+    topDrawerBtn.classList.toggle('is-active', next);
+    bottomDrawerBtn.classList.toggle('is-active', next);
+    updateDrawerBtn(next);
+  };
+
+  const titlebar = app.querySelector('.qs-titlebar');
+  const topDrawerBtn = document.createElement('button');
+  topDrawerBtn.type = 'button';
+  topDrawerBtn.id = 'qs-mobile-drawer-top';
+  topDrawerBtn.className = 'qs-mobile-top-btn';
+  topDrawerBtn.setAttribute('aria-label', '展開或收合試算表功能區');
+  topDrawerBtn.textContent = 'A✎';
+  topDrawerBtn.addEventListener('click', () => toggleDrawer());
+
+  const topMoreBtn = document.createElement('button');
+  topMoreBtn.type = 'button';
+  topMoreBtn.className = 'qs-mobile-top-btn';
+  topMoreBtn.setAttribute('aria-label', '檔案選單');
+  topMoreBtn.title = '檔案選單';
+  {
+    // 「更多」圖示：SVG 三圓點（功能性圖示，非符號字元/emoji——用戶設計規範）
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const cx of [5.5, 12, 18.5]) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('cx', String(cx));
+      c.setAttribute('cy', '12');
+      c.setAttribute('r', '1.9');
+      c.setAttribute('fill', 'currentColor');
+      svg.appendChild(c);
+    }
+    topMoreBtn.appendChild(svg);
+  }
+  topMoreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeFloatingMenus();
+    const menu = document.createElement('div');
+    menu.className = 'qs-float-menu';
+    for (const it of [
+      { label: '開啟試算表檔案', run: () => handleCommand('file.open') },
+      { label: '另存新檔 (.xlsx/.ods/.csv…)', run: () => handleCommand('file.saveAs') },
+      { label: '匯出 .csv', run: () => handleCommand('file.saveCsv') },
+      { label: '尋找與取代', run: () => handleCommand('find.open') },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'qs-float-item';
+      b.textContent = it.label;
+      b.addEventListener('click', () => { closeFloatingMenus(); it.run(); });
+      menu.appendChild(b);
+    }
+    document.body.appendChild(menu);
+    const r = topMoreBtn.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, r.right - 200)}px`;
+    menu.style.top = `${r.bottom + 4}px`;
+    setTimeout(() => {
+      const off = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('pointerdown', off, true); } };
+      document.addEventListener('pointerdown', off, true);
+    }, 0);
+  });
+
+  if (titlebar) titlebar.append(topDrawerBtn, topMoreBtn);
+
+  const bar = document.createElement('div');
+  bar.id = 'qs-mobile-bar';
+  bar.className = 'qs-mobile-bar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', '行動版試算表快速工具列');
+
+  for (const q of [
+    { label: 'B', style: 'font-weight:800;', aria: '粗體', run: () => handleCommand('format.bold') },
+    { label: 'I', style: 'font-style:italic;', aria: '斜體', run: () => handleCommand('format.italic') },
+    { label: '置中', aria: '水平置中', run: () => handleCommand('format.align', 'center') },
+    { label: '黃底', style: 'background:#fff4b8;', aria: '套用黃色填滿', run: () => handleCommand('format.bg', '#fff4b8') },
+    { label: 'Σ', style: 'color:#107c41;font-weight:700;', aria: '自動加總', run: () => handleCommand('formula.autosum') },
+    { label: 'fx', style: 'font-family:Georgia,serif;font-style:italic;color:#107c41;', aria: '插入函式', run: () => handleCommand('formula.insertPicker') },
+    { label: '+列', aria: '插入列', run: () => handleCommand('sheet.insertRow') },
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'qs-mbar-btn';
+    b.textContent = q.label;
+    b.setAttribute('aria-label', q.aria);
+    if (q.style) b.style.cssText = q.style;
+    b.addEventListener('click', () => q.run());
+    bar.appendChild(b);
+  }
+
+  const spacer = document.createElement('div');
+  spacer.className = 'qs-mbar-spacer';
+  bar.appendChild(spacer);
+
+  const bottomDrawerBtn = document.createElement('button');
+  bottomDrawerBtn.type = 'button';
+  bottomDrawerBtn.id = 'qs-mobile-drawer-btn';
+  bottomDrawerBtn.className = 'qs-mbar-btn qs-mbar-drawer';
+  bottomDrawerBtn.setAttribute('aria-label', '展開或收合完整試算表功能區');
+  bottomDrawerBtn.addEventListener('click', () => toggleDrawer());
+  updateDrawerBtn(false);
+  bar.appendChild(bottomDrawerBtn);
+
+  const status = app.querySelector('.qs-status');
+  if (status) app.insertBefore(bar, status);
+  else app.appendChild(bar);
+}
+
+initMobileSheetsChrome();
 bootstrap();

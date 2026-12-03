@@ -1711,3 +1711,176 @@ body, html {
 .qword-touch-bar button:hover {
   background: #f3f2f1;
 }
+
+/* === 手機版 Office 行動操作模式（Docs Bottom Thumb Bar + Slide-Up Ribbon Drawer） === */
+.qword-mobile-bar,
+.qword-mobile-top-btn {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .qword-app {
+    position: relative;
+  }
+  .qword-qat {
+    height: 46px;
+    min-height: 46px;
+    padding: 0 8px;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .qword-qat-left {
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+  }
+  .qword-qat-btn[data-command="file:new-blank"],
+  .qword-qat-btn[data-command="file:open"],
+  .qword-qat-btn[data-command="file:save-as"],
+  .qword-qat-btn[data-command="review:quick-spelling"],
+  .qword-qat-btn[data-command="qat:customize"],
+  .qword-qat-right [data-command="doc:share"] {
+    display: none !important;
+  }
+  .qword-qat-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+  }
+  .qword-qat-title {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    font-size: 13px;
+    font-weight: 600;
+    margin-left: 4px;
+  }
+  .qword-mobile-top-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    min-width: 34px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: #242424;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    gap: 3px;
+  }
+  .qword-mobile-top-btn.is-active {
+    background: #e8f1fc;
+    color: #185abd;
+    border-color: #b4d2f8;
+  }
+
+  /* 預設收合桌面 Ribbon，釋放 ~80% 閱讀與編輯空間 */
+  .qword-ribbon {
+    display: none;
+  }
+  .qword-app.is-mobile-drawer-open .qword-ribbon {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px);
+    z-index: 2500;
+    background: #ffffff;
+    border-top: 1px solid #d1d1d1;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.16);
+    padding: 6px 0 8px;
+    max-height: 46vh;
+  }
+  .qword-app.is-mobile-drawer-open .qword-ribbon::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: #d1d1d1;
+    margin: 0 auto 6px;
+  }
+  .qword-app.is-mobile-drawer-open .qword-ribbon-tabs {
+    padding: 0 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .qword-app.is-mobile-drawer-open .qword-ribbon-panels {
+    height: auto;
+    min-height: 92px;
+    max-height: 32vh;
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin: 4px 8px 0;
+    box-shadow: none;
+    border: 1px solid #edebe9;
+  }
+
+  /* 文件視口與紙張容器對齊手機螢幕左緣縮放，消除右側偏移與水平捲軸 */
+  .qword-workspace-viewport {
+    padding: 10px 8px 24px;
+    align-items: flex-start;
+    overflow-x: hidden;
+  }
+  .qword-page-container {
+    transform-origin: top left !important;
+    align-items: flex-start;
+  }
+
+  /* 底部拇指快捷格式列（Word Mobile 模式） */
+  .qword-mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 46px;
+    min-height: 46px;
+    padding: 0 8px;
+    background: #ffffff;
+    border-top: 1px solid #e1dfdd;
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 2600;
+    flex-shrink: 0;
+  }
+  .qword-mobile-bar::-webkit-scrollbar { display: none; }
+  .qword-mbar-btn {
+    flex-shrink: 0;
+    height: 34px;
+    min-width: 30px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: #242424;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .qword-mbar-btn:active,
+  .qword-mbar-btn.is-active {
+    background: #e8f1fc;
+    color: #185abd;
+    border-color: #b4d2f8;
+  }
+  .qword-mbar-spacer { flex: 1; min-width: 4px; }
+  .qword-mbar-drawer {
+    background: #f3f2f1;
+    color: #185abd;
+    border-color: #d1d1d1;
+    gap: 4px;
+  }
+  .qword-statusbar {
+    height: 24px;
+    min-height: 24px;
+    font-size: 11px;
+  }
+}
