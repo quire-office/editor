@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTTP_PORT = process.env.V8_HTTP_PORT || '8924';
@@ -29,23 +30,14 @@ const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ownServer = !process.env.V8_URL;
-if (ownServer) {
-  // 端口前偵（t_310d4b08）：python http.server 綁不到端口時 stdio 是 ignore、靜默死掉，
-  // 之後本探針就會去打「剛好佔著這個端口的別人的站」——那是本倉四防要根除的假綠源
-  // （實錄案例：8791 殭屍站讓七盞燈空轉 rc=2，而批次同時印「指紋核對通過」）。
-  // 故：有人在聽 ⇒ 即刻 rc=1 並點名，寧可紅也不測別人的碼。
-  let occupied = false;
-  try {
-    const r = await fetch(`${BASE}/index.html`, { signal: AbortSignal.timeout(1500) });
-    occupied = r.ok;
-  } catch { occupied = false; }
-  if (occupied) {
-    console.log(`起站前偵失敗：端口 ${HTTP_PORT} 已有服務在聽（可能是別棵 worktree 的殘留站）。`);
-    console.log('   沿用外部站＝拿舊碼測新斷言。請換 V8_HTTP_PORT，或先收掉佔用者。');
-    process.exit(1);
-  }
-}
-const server = ownServer ? spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' }) : null;
+// 綁定自證三道閘（t_b3f6abac）**取代**舊「埠前偵」半道閘（t_310d4b08）：舊版只問「有人在聽嗎」，
+// 不看自己 spawn 的子進程活不活、也不看 serve 的內容是不是本樹——兩道缺的正是實錄栽跟頭的地方。
+// 見 tests/lib/self_serve_gate.mjs（同口徑、點名佔用者、明確報錯不換埠）。
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'V8_HTTP_PORT', page: 'index.html', label: 'v8_mobile_select_probe',
+}) : null;
+if (!ownServer) console.log(`[注意] V8_URL 顯式指向外部站 ${process.env.V8_URL}（自起站指紋自證不適用）。`);
+const server = httpGate ? httpGate.child : null;
 // chromeChild 用 let 先佔位、稍後才賦值：收屍函式要在 **spawn 之前**就註冊好（這樣
 // CDP 連線階段與任何一次 evalIn 中途拋例外都收得到），而收屍函式要引用那個稍後才
 // 被賦值的變數——const 做不到「先被閉包引用、後賦值」。

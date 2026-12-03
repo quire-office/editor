@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTTP_PORT = process.env.V7_HTTP_PORT || '8893';
@@ -16,8 +17,14 @@ const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const CDP_PORT = process.env.V7_CDP_PORT || '9291';
 const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 
+// 自起站綁定自證（t_b3f6abac）：spawn 後不看綁定成敗＝埠被佔時測到佔用者（殭屍站）＝假紅／
+// 假綠。三道閘見 tests/lib/self_serve_gate.mjs；碰撞＝明確報錯，換埠請顯式給 V7_HTTP_PORT。
 const ownServer = !process.env.V7_URL;
-const server = ownServer ? spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' }) : null;
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'V7_HTTP_PORT', page: 'word.html', label: 'v7_bundle_probe',
+}) : null;
+if (!ownServer) console.log(`[注意] V7_URL 顯式指向外部站 ${process.env.V7_URL}（自起站指紋自證不適用）。`);
+const server = httpGate ? httpGate.child : null;
 
 class CDP {
   constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map();

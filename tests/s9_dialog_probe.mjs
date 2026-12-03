@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = process.env.S9F_ROOT
   ? path.resolve(process.env.S9F_ROOT)
@@ -183,10 +184,14 @@ process.on('SIGINT', () => { cleanup(); process.exit(130); });
 }
 
 // ---------- 瀏覽器 ----------
-const srv = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-procs.push(srv);
-const BASE_URL = `http://127.0.0.1:${HTTP_PORT}/sheet.html`;
-await sleep(1200);
+// 自起站綁定自證三道閘（t_b3f6abac）：pickPort 只保證「開站前埠乾淨」，不看子進程活不活、
+// 也不看 serve 的內容是不是本樹（本探針的 BUGGY 對照臂以 S9F_ROOT 指 /tmp 副本，指紋閘正好
+// 證明「測的確實是那棵副本」而非別人的殭屍站）。見 tests/lib/self_serve_gate.mjs。
+const httpGate = await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'S9F_HTTP_PORT', page: 'sheet.html', label: 's9_dialog_probe',
+});
+procs.push(httpGate.child);
+const BASE_URL = `${httpGate.base}/sheet.html`;
 
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), 's9f_prof_'));
 const chrome = spawn(CHROME, [

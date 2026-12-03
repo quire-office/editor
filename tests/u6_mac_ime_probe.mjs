@@ -37,6 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 防外洩：本程序自身（Node）不帶 BUGGY 旗標進子程序／證據檔
@@ -53,10 +54,25 @@ const DPRS = (process.env.U6_DPR || '1,2').split(',').map((x) => Number(x.trim()
 const OUT = process.env.U6_OUT || path.join(ROOT, 'evidence', `word-ui-u6-mac-ime-evidence${BUGGY ? `.buggy${BUGGY}` : ''}.json`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 靜態站必自起且 serve **本 worktree**：8791 是主倉（main tip），沿用＝拿舊碼測，假綠源。 */
-const httpChild = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], {
-  cwd: ROOT, stdio: 'ignore', detached: true,
-});
+/**
+ * 靜態站必自起且 serve **本 worktree**：8791 是主倉（main tip），沿用＝拿舊碼測，假綠源。
+ *
+ * 綁定自證（t_b3f6abac，實錄 t_d4a2c47e）：本探針舊版直接 spawn 後就去測 `HTTP_PORT`，
+ * **完全不看綁定有沒有成功**——埠被佔時 python 子進程立刻死掉，探針照舊測佔用者的內容，
+ * 實錄撞著已刪 worktree 的殭屍站（serve 460B 殘頁）→「openDefaultSample undefined」假紅。
+ * 現改走 tests/lib/self_serve_gate.mjs 三道閘（埠乾淨＋子進程活著＋serve 內容指紋==本樹），
+ * 不過閘即刻 rc=1 並點名埠與佔用者 pid（`ss -tlnp`），絕不靜默測他人的站。
+ * 碰撞策略＝**明確報錯**（不自動換埠）；要換埠請顯式 `U6_HTTP_PORT=<新埠>`。
+ * `U6_URL` 是**顯式**指定外部站（例：對線上看探針），此時不自起站、印一行點名——自覺
+ * 選外部站是被記錄的決定，被殭屍站冒充不是。
+ */
+const ownServer = !process.env.U6_URL;
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'U6_HTTP_PORT', page: 'word.html',
+  label: 'u6_mac_ime_probe', detached: true,
+}) : null;
+if (!ownServer) console.log(`[注意] U6_URL 顯式指向外部站 ${process.env.U6_URL}：本輪為外部站態，自起站三道閘不適用（指紋自證只在自起站態成立）。`);
+const httpChild = httpGate ? httpGate.child : null;   // 下方四處收尾都以 try{}catch{} 包住，null 安全
 const BASE_URL = process.env.U6_URL || `http://127.0.0.1:${HTTP_PORT}/word.html`;
 
 class CDP {

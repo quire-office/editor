@@ -30,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
@@ -67,9 +68,16 @@ const CDP_PORT = await pickPort(CDP_PORT_BASE, 'CDP_PORT');
 const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const BASE_URL = process.env.QSLIDES_URL || `http://127.0.0.1:${HTTP_PORT}/slides.html?sample=1`;
 
-const httpChild = spawn('python3', ['-m', 'http.server', String(HTTP_PORT), '--bind', '127.0.0.1'], {
-  cwd: ROOT, stdio: 'ignore', detached: true,
+// 綁定自證（t_b3f6abac）：pickPort 只解決「開站前埠是乾淨的」（＝三道閘的第一道），**仍不看
+// 自己 spawn 的子進程有沒有活著、也不看 serve 的內容是不是本樹**——埠在 pickPort 之後被搶
+// （競態）或被別棵 worktree 的殭屍站冒充時，照樣測別人的內容。此處補上閘二＋閘三。
+// 保留本探針既有的 pickPort 自動換埠口徑（換完再自證），與 u6 的「明確報錯」策略並存——
+// 差異寫在檔頭：探針族可選換埠，但**兩族都必須自證綁定**，不得靜默測他人站。
+const httpGate = await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'QSLIDES_HTTP_PORT', page: 'slides.html',
+  label: 'qslides_zorder_probe', detached: true,
 });
+const httpChild = httpGate.child;
 
 class CDP {
   constructor(ws) {

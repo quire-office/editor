@@ -20,6 +20,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as pptxMod from '../js/qslides-pptx.js';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
@@ -29,9 +30,17 @@ const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const BASE_URL = process.env.QSLIDES_URL || `http://127.0.0.1:${HTTP_PORT}/slides.html?sample=1`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const httpChild = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], {
-  cwd: ROOT, stdio: 'ignore', detached: true,
-});
+// 自起站綁定自證（t_b3f6abac，實錄 t_d4a2c47e）：舊版 spawn 後**不看綁定成敗**，埠被佔時
+// python 立刻死掉、探針照測埠上佔用者（殭屍站）＝假紅／假綠。改走共用三道閘（埠乾淨＋
+// 子進程活著＋serve 內容指紋==本樹），不過閘即刻 rc=1 點名埠與佔用者 pid。
+// 碰撞策略＝明確報錯（不自動換埠，要換請顯式給 QSLIDES_HTTP_PORT）。
+const ownServer = !process.env.QSLIDES_URL;
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'QSLIDES_HTTP_PORT', page: 'slides.html',
+  label: 'qslides_drag_dblclick_probe', detached: true,
+}) : null;
+if (!ownServer) console.log(`[注意] QSLIDES_URL 顯式指向外部站 ${process.env.QSLIDES_URL}（自起站指紋自證不適用）。`);
+const httpChild = httpGate ? httpGate.child : null;   // 收尾處皆 try{}catch{}，null 安全
 
 class CDP {
   constructor(ws) {

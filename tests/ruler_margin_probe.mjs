@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTTP_PORT = process.env.RF_HTTP_PORT || '8795';
@@ -22,8 +23,14 @@ const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const CDP_PORT = process.env.RF_CDP_PORT || '9227';
 const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 
-const server = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'],
-  { cwd: ROOT, stdio: 'ignore' });
+// 自起站綁定自證（t_b3f6abac）：spawn 後不看綁定成敗＝埠被佔時測到佔用者（殭屍站）＝假紅／
+// 假綠。三道閘見 tests/lib/self_serve_gate.mjs；碰撞＝明確報錯，換埠請顯式給 RF_HTTP_PORT。
+const ownServer = !process.env.RF_URL;
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'RF_HTTP_PORT', page: 'word.html', label: 'ruler_margin_probe',
+}) : null;
+if (!ownServer) console.log(`[注意] RF_URL 顯式指向外部站 ${process.env.RF_URL}（自起站指紋自證不適用）。`);
+const server = httpGate ? httpGate.child : null;
 
 class CDP {
   constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map();
@@ -56,7 +63,7 @@ for (let i = 0; i < 40 && !cdp; i++) {
     });
   } catch { cdp = null; }
 }
-if (!cdp) { console.log('起不了 headless Chrome'); server.kill(); chromeChild.kill(); process.exit(1); }
+if (!cdp) { console.log('起不了 headless Chrome'); server?.kill(); chromeChild.kill(); process.exit(1); }
 const evalIn = async (expr) => {
   const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.result && r.result.exceptionDetails) throw new Error('頁內例外: ' + String(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text).slice(0, 300));
@@ -139,6 +146,6 @@ try {
     ? ` 尺標邊界探針：PASS（${results.length} 項）`
     : ` 尺標邊界探針：FAIL（${bad}/${results.length} 紅）`);
   console.log('======================================================================');
-  server.kill(); chromeChild.kill();
+  server?.kill(); chromeChild.kill();
   process.exit(bad === 0 ? 0 : 1);
 }

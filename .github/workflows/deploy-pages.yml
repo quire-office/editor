@@ -132,6 +132,10 @@ jobs:
           # 的逐案例語意考卷。兩者只需 wasm，免瀏覽器，直接進必跑 job。
           node scripts/e_celltext_dl_probe.mjs
           node tests/v7_fill_series_probe.mjs
+          # t_b3f6abac：自起站綁定自證閘的鑑別力鎖（純 Node，免瀏覽器）。防「閘自己沒牙」——
+          # 三道閘若是裝飾，探針照舊假紅／假綠且沒人發現。四態（乾淨／佔用／綁定失敗／冒充）
+          # 要求紅的必須紅、要求綠的必須綠，故它紅＝閘失能，屬必擋紅燈。
+          node tests/self_serve_gate_probe.mjs
           command -v google-chrome >/dev/null 2>&1 || { echo "google-chrome 未安裝或不在 PATH"; exit 1; }
           google-chrome --version
           node tests/u6_mac_ime_probe.mjs

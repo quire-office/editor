@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = process.env.S9S_FIXTURES || '/tmp/s9_fixtures';
@@ -67,12 +68,15 @@ const cleanup = () => { for (const p of procs) { try { p.kill('SIGKILL'); } catc
 process.on('exit', cleanup);
 
 // ---- 靜態伺服（未給 URL 時自起，絕不借他人的 port）----
+// 綁定自證三道閘（t_b3f6abac）：舊版 spawn 後只看「睡 1.2 秒」就去測，埠被佔時 python 已死、
+// 測的是佔用者（殭屍站）＝假紅／假綠。見 tests/lib/self_serve_gate.mjs。
 let BASE_URL = process.env.S9S_URL;
 if (!BASE_URL) {
-  const srv = spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-  procs.push(srv);
-  BASE_URL = `http://127.0.0.1:${HTTP_PORT}/sheet.html`;
-  await sleep(1200);
+  const httpGate = await ensureOwnStaticServer({
+    root: ROOT, port: Number(HTTP_PORT), envName: 'S9S_HTTP_PORT', page: 'sheet.html', label: 's9_sheet_lossy_browser_probe',
+  });
+  procs.push(httpGate.child);
+  BASE_URL = `${httpGate.base}/sheet.html`;
 }
 
 // ---- headless Chrome（自起專用埠＋獨立 profile，不碰用戶 9222）----
