@@ -166,9 +166,17 @@ html, body {
   background: #ffffff;
   position: relative;
   overflow: hidden;
-  padding: 6px;
-  font-size: 9px;
-  color: #374151;
+  padding: 0;
+}
+
+.qp-thumb-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  transform: scale(0.155);
+  pointer-events: none;
+  user-select: none;
 }
 
 .qp-thumb.active .qp-thumb-box {
@@ -914,6 +922,9 @@ html, body {
     flex-shrink: 0;
   }
   .qp-mobile-bar::-webkit-scrollbar { display: none; }
+  .qp-thumb-stage {
+    transform: scale(0.098);
+  }
   .qp-mbar-btn {
     flex-shrink: 0;
     height: 34px;
@@ -923,14 +934,19 @@ html, body {
     border-radius: 8px;
     background: transparent;
     color: #242424;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
     cursor: pointer;
     white-space: nowrap;
+  }
+  .qp-mbar-btn svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
   }
   .qp-mbar-btn:active,
   .qp-mbar-btn.is-active {

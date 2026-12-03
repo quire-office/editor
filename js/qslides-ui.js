@@ -159,9 +159,37 @@ function syncStatusBar() {
   }
 }
 
+function syncThumbScales() {
+  if (!thumbsEl) return;
+  const st = core.getState();
+  const baseW = st.widthPt || 960;
+  thumbsEl.querySelectorAll('.qp-thumb-box').forEach((box) => {
+    const stage = box.querySelector('.qp-thumb-stage');
+    if (!stage) return;
+    const cw = box.clientWidth;
+    if (cw > 10) {
+      stage.style.transform = `scale(${cw / baseW})`;
+    }
+  });
+}
+
+let thumbResizeBound = false;
+function ensureThumbResizeObserver() {
+  if (thumbResizeBound || !thumbsEl) return;
+  thumbResizeBound = true;
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => syncThumbScales());
+    ro.observe(thumbsEl);
+  }
+  window.addEventListener('resize', () => syncThumbScales());
+}
+
 function renderThumbnails() {
   const st = core.getState();
   if (!thumbsEl) return;
+  ensureThumbResizeObserver();
+  const baseW = st.widthPt || 960;
+  const baseH = st.heightPt || 540;
   thumbsEl.replaceChildren();
   st.slides.forEach((s, idx) => {
     const wrap = document.createElement('div');
@@ -172,14 +200,28 @@ function renderThumbnails() {
     const box = document.createElement('div');
     box.className = 'qp-thumb-box';
     box.style.background = s.background || '#FFFFFF';
+    box.style.aspectRatio = `${baseW} / ${baseH}`;
     const firstText = s.elements.find((e) => e.text)?.text
       || s.elements.find((e) => e.placeholderLabel)?.placeholderLabel
       || `投影片 ${idx + 1}`;
-    box.textContent = firstText.slice(0, 48);
+    box.setAttribute('aria-label', `投影片 ${idx + 1}：${firstText.slice(0, 48)}`);
+
+    const miniStage = document.createElement('div');
+    miniStage.className = 'qp-thumb-stage';
+    miniStage.style.width = `${baseW}px`;
+    miniStage.style.height = `${baseH}px`;
+    renderElementsInto(miniStage, s, st, false);
+    box.appendChild(miniStage);
+
     wrap.append(num, box);
     wrap.addEventListener('click', () => core.goToSlide(idx));
     thumbsEl.appendChild(wrap);
   });
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => syncThumbScales());
+  } else {
+    syncThumbScales();
+  }
 }
 
 function renderElementsInto(container, slide, st, interactive) {
@@ -1135,19 +1177,35 @@ function initMobileSlidesChrome() {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', '行動版簡報快速工具列');
 
+  const mkSymbolIcon = (symId) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#${symId}`);
+    svg.appendChild(use);
+    return svg;
+  };
+
   for (const q of [
-    { label: '+文字', aria: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
-    { label: '+矩形', aria: '插入矩形', run: () => handleCommand('insert.rect', null, 'live') },
-    { label: '+圓形', aria: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
-    { label: '+圖片', aria: '插入圖片', run: () => handleCommand('insert.image', null, 'live') },
-    { label: '+頁', aria: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
-    { label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
+    { icon: 'qp-ico-textbox', label: '文字', aria: '新增文字方塊', run: () => handleCommand('insert.text', null, 'live') },
+    { icon: 'qp-ico-rect', label: '矩形', aria: '插入矩形', run: () => handleCommand('insert.rect', null, 'live') },
+    { icon: 'qp-ico-ellipse', label: '圓形', aria: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
+    { icon: 'qp-ico-picture', label: '圖片', aria: '插入圖片', run: () => handleCommand('insert.image', null, 'live') },
+    { icon: 'qp-ico-new-slide', label: '新頁', aria: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
+    { icon: 'qp-ico-del-slide', label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
   ]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'qp-mbar-btn';
-    b.textContent = q.label;
     b.setAttribute('aria-label', q.aria);
+    b.title = q.aria;
+    b.appendChild(mkSymbolIcon(q.icon));
+    const sp = document.createElement('span');
+    sp.textContent = q.label;
+    b.appendChild(sp);
     b.addEventListener('click', () => q.run());
     bar.appendChild(b);
   }

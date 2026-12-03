@@ -96,7 +96,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/css dist/js dist/icons dist/vendor/pkg
           # C4：index.html=文件庫起始頁（Google Docs 式入口），word.html=Word 工作區
-          cp index.html word.html sheet.html slides.html dist/
+          cp index.html word.html sheet.html slides.html templates.html embed-demo.html dist/
           cp -r css/. dist/css/
           cp icons/quire-mark.svg dist/icons/quire-mark.svg
           cp -r js/. dist/js/
@@ -105,10 +105,14 @@ jobs:
           cp vendor/pkg/quire_web.js vendor/pkg/quire_web_bg.wasm dist/vendor/pkg/
           printf 'editor.quireoffice.dev\n' > dist/CNAME
           # 部署面完整性：缺任一執行時檔即紅燈，絕不部署半成品
-          for f in index.html word.html sheet.html slides.html css/m365-shell.css css/style.css css/sheet.css css/slides.css icons/quire-mark.svg js/home.js \
+          for f in index.html word.html sheet.html slides.html templates.html embed-demo.html \
+                   css/m365-shell.css css/style.css css/sheet.css css/slides.css css/templates.css icons/quire-mark.svg js/home.js \
                    js/qword-ui.js js/qword-core.js js/doc-formats.js js/qsheet-formula.js js/qsheet-xlsx.js \
                    js/qsheet-core.js js/qsheet-ui.js js/qslides-core.js js/qslides-pptx.js js/qslides-ui.js \
-                   js/engine-adapter.js js/recent-store.js \
+                   js/engine-adapter.js js/recent-store.js js/template-registry.js js/templates-ui.js js/embed-demo.js \
+                   js/components/index.js js/components/quire-logo.js js/components/quire-rail.js \
+                   js/components/quire-storage-bar.js js/components/quire-template-gallery.js \
+                   js/components/quire-embed.js js/components/quire-embed-bridge.js \
                    icons/LICENSE.txt vendor/renderer.js \
                    vendor/pkg/quire_web.js vendor/pkg/quire_web_bg.wasm CNAME; do
             test -f "dist/$f" || { echo "缺 dist/$f"; exit 1; }

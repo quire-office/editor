@@ -20,7 +20,8 @@ function ensureRailFallbackStyles() {
   const style = document.createElement('style');
   style.id = FALLBACK_STYLE_ID;
   style.textContent = [
-    'quire-rail.m365-rail { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; }',
+    ':where(quire-rail.m365-rail) { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; }',
+    '@media (max-width: 768px) { :where(quire-rail.m365-rail) { flex-direction: row; justify-content: space-around; } }',
     'quire-rail[hidden] { display: none; }',
   ].join('\n');
   document.head.prepend(style);
