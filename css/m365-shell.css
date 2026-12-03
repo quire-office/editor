@@ -320,4 +320,5 @@
 }
 
 /* 外部嵌入模式（?embed=1）：隱藏外殼側邊欄，僅呈現純編輯器 */
-html.is-embedded .m365-rail { display: none !important; }
+html.is-embedded .m365-rail,
+html[data-quire-embed="1"] .m365-rail { display: none !important; }

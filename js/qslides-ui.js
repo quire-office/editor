@@ -594,6 +594,27 @@ function handleCommand(cmdId, payload = null, req = 'live') {
     if (sel && !sel.readonly) core.updateElement(sel.id, { italic: !sel.italic });
   } else if (cmdId === 'element.delete') {
     core.deleteElement();
+  } else if (cmdId === 'element.copy') {
+    const res = core.copyElement();
+    if (!res.ok) {
+      showToast(res.reason === 'readonly' ? '唯讀物件無法複製' : '請先選取要複製的簡報物件');
+      return core.onCommand(cmdId, { ok: false, reason: res.reason }, req);
+    }
+    showToast('已複製物件至剪貼簿');
+  } else if (cmdId === 'element.cut') {
+    const res = core.cutElement();
+    if (!res.ok) {
+      showToast(res.reason === 'readonly' ? '唯讀物件無法剪下' : '請先選取要剪下的簡報物件');
+      return core.onCommand(cmdId, { ok: false, reason: res.reason }, req);
+    }
+    showToast('已剪下物件至剪貼簿');
+  } else if (cmdId === 'element.paste') {
+    const res = core.pasteElement(lastCanvasClickPt);
+    if (!res.ok) {
+      showToast('剪貼簿目前沒有可貼上的簡報物件，請先複製或剪下物件');
+      return core.onCommand(cmdId, { ok: false, reason: res.reason }, req);
+    }
+    showToast('已貼上簡報物件');
   } else if (cmdId === 'element.fontGrow' || cmdId === 'element.fontShrink') {
     // v7（H1 修復）：原選單掛這兩個指令但 handleCommand / KNOWN_COMMANDS 都不認得
     // → 被 core.onCommand 靜默降標 pending:shell，點擊畫面零反應（假成功）。
@@ -612,14 +633,18 @@ function handleCommand(cmdId, payload = null, req = 'live') {
     });
     document.querySelectorAll('.qp-panel').forEach((p) => p.classList.toggle('active', p.id === payload));
   } else if (cmdId === 'design.openMarket') {
+    if (new URLSearchParams(window.location.search).get('embed') === '1') {
+      showToast('嵌入模式不允許跳離編輯器，請由宿主頁面呼叫 loadTemplate 切換模板');
+      return core.onCommand(cmdId, { blockedInEmbed: true }, req);
+    }
     window.location.href = './templates.html?app=slides';
   } else if (cmdId === 'design.theme' && payload) {
     core.applyTheme(payload);
     if (themeSel) themeSel.value = payload;
     showToast('已套用佈景主題');
   } else if (cmdId === 'view.presentFromStart') {
-    core.selectSlide(0);
-    openPresentMode();
+    core.goToSlide(0);
+    openSlideshow();
   } else if (cmdId === 'view.toggleNotes') {
     const nw = document.getElementById('qp-notes-wrap');
     if (nw) nw.hidden = !nw.hidden;
@@ -679,8 +704,19 @@ document.addEventListener('click', (e) => {
   handleCommand(cmd, payload, req);
 });
 
+let lastCanvasClickPt = null;
 canvasEl?.addEventListener('pointerdown', (e) => {
-  if (e.target === canvasEl) core.selectElement(null);
+  if (e.target === canvasEl) {
+    const rect = canvasEl.getBoundingClientRect();
+    const st = core.getState();
+    if (rect.width > 0 && rect.height > 0) {
+      lastCanvasClickPt = {
+        x: Math.round(((e.clientX - rect.left) / rect.width) * st.widthPt),
+        y: Math.round(((e.clientY - rect.top) / rect.height) * st.heightPt),
+      };
+    }
+    core.selectElement(null);
+  }
 });
 
 fileNameInput?.addEventListener('change', () => {
@@ -791,6 +827,15 @@ window.addEventListener('keydown', (e) => {
   } else if (ctrl && e.key.toLowerCase() === 'z' && !editing) {
     e.preventDefault();
     handleCommand(e.shiftKey ? 'edit.redo' : 'edit.undo');
+  } else if (ctrl && e.key.toLowerCase() === 'c' && !editing && core.getSelectedElement()) {
+    e.preventDefault();
+    handleCommand('element.copy');
+  } else if (ctrl && e.key.toLowerCase() === 'x' && !editing && core.getSelectedElement()) {
+    e.preventDefault();
+    handleCommand('element.cut');
+  } else if (ctrl && e.key.toLowerCase() === 'v' && !editing && core.hasClipboard()) {
+    e.preventDefault();
+    handleCommand('element.paste');
   } else if (e.key === 'F5') {
     e.preventDefault();
     openSlideshow();
@@ -1125,7 +1170,7 @@ async function applySlidesTemplate(tpl) {
   });
   try {
     if (typeof slidesPptxMod.exportPptxBytes === 'function' && typeof recentStore.recordOpen === 'function') {
-      const bytes = slidesPptxMod.exportPptxBytes(core.state);
+      const bytes = slidesPptxMod.exportPptxBytes(core);
       await recentStore.recordOpen(core.state.fileName, bytes);
     }
   } catch {
@@ -1151,7 +1196,7 @@ async function checkPendingSlidesTemplate() {
 
 const slidesBridge = embedBridge.initEmbedGuestBridge?.('slides', {
   loadFile: async (bytes, fileName) => {
-    const deck = slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
+    const deck = await slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
     core.loadPresentation(deck);
   },
   loadTemplate: async (templateId) => {
@@ -1161,7 +1206,7 @@ const slidesBridge = embedBridge.initEmbedGuestBridge?.('slides', {
     return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.pptx`, slideCount: core.state.slides.length };
   },
   exportFile: async () => {
-    const bytes = slidesPptxMod.exportPptxBytes(core.state);
+    const bytes = slidesPptxMod.exportPptxBytes(core);
     const fileName = core.state.fileName || 'presentation.pptx';
     return {
       bytes,
@@ -1176,8 +1221,14 @@ const slidesBridge = embedBridge.initEmbedGuestBridge?.('slides', {
     dirty: !!core.state.dirty,
   }),
 });
-core.on?.('slides:mutated', () => {
-  slidesBridge?.emit?.('changed', { fileName: core.state.fileName || '', slideCount: core.state.slides.length, dirty: true });
+core.subscribe((type) => {
+  if (type === 'slides:mutated' || type === 'notes:change') {
+    slidesBridge?.emit?.('changed', {
+      fileName: core.state.fileName || '',
+      slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
+      dirty: Boolean(core.state.dirty),
+    });
+  }
 });
 
 initMobileSlidesChrome();

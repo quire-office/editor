@@ -953,6 +953,10 @@ export class QWordCore {
       if (ch) {
         this._notify('symbol:insert', { char: ch });
       }
+    } else if (cmdId === 'design:open-market') {
+      handled = true;
+      req = 'live';
+      this._notify('design:open-market', payload);
     }
 
     const logEntry = {

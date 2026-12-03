@@ -357,6 +357,14 @@ export class QWordUI {
         this.scrollToPage(data.currentPage - 1);
       } else if (type === 'zoom:change') {
         this._scheduleReanchorInputSink();
+      } else if (type === 'design:open-market') {
+        if (new URLSearchParams(location.search).get('embed') === '1') {
+          if (typeof this.showFormatHint === 'function') {
+            this.showFormatHint('嵌入模式不允許跳離編輯器，請由宿主頁面呼叫 loadTemplate 切換模板');
+          }
+        } else {
+          window.location.href = './templates.html?app=docs';
+        }
       } else if (type === 'command' && data) {
         if (data.cmdId === 'help:open') {
           const helpModal = document.getElementById('modal-help');
@@ -4697,7 +4705,7 @@ if (typeof window !== 'undefined') {
       exportFile: async () => {
         const bytes = ui.adapter?.engine?.save_docx_bytes?.() || ui.adapter?.saveDocxBytes?.();
         if (!bytes) throw new Error('目前尚無可匯出的 DOCX 文件');
-        const fileName = ui.currentFileName || 'document.docx';
+        const fileName = ui.adapter?.fileName || 'document.docx';
         return {
           bytes,
           fileName,
@@ -4706,16 +4714,17 @@ if (typeof window !== 'undefined') {
       },
       getState: () => ({
         app: 'docs',
-        fileName: ui.currentFileName || '未命名文件.docx',
-        dirty: !!ui.isDirty,
+        fileName: ui.adapter?.fileName || '未命名文件.docx',
+        dirty: Boolean(ui.adapter?.isDirty),
       }),
     });
-    ui.core?.on?.('document:mutated', () => {
-      docsBridge?.emit?.('changed', { fileName: ui.currentFileName || '', dirty: true });
-    });
-
-    document.querySelector('[data-command="design:open-market"]')?.addEventListener('click', () => {
-      window.location.href = './templates.html?app=docs';
+    ui.core?.subscribe?.((type) => {
+      if (type === 'doc:stats' && ui.adapter?.isDirty) {
+        docsBridge?.emit?.('changed', {
+          fileName: ui.adapter?.fileName || '未命名文件.docx',
+          dirty: true,
+        });
+      }
     });
 
     const params = new URLSearchParams(location.search);

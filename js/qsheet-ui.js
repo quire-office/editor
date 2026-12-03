@@ -1011,12 +1011,24 @@ function downloadBlob(bytes, fileName, mime) {
 function handleCommand(cmdId, payload, requirement = 'live') {
   commitEdit();
   if (cmdId === 'design.openMarket') {
+    if (new URLSearchParams(window.location.search).get('embed') === '1') {
+      showToast('嵌入模式不允許跳離編輯器，請由宿主頁面呼叫 loadTemplate 切換模板');
+      return core.onCommand(cmdId, { blockedInEmbed: true }, requirement);
+    }
+    const res = core.onCommand(cmdId, payload, requirement);
     window.location.href = './templates.html?app=sheets';
-    return;
+    return res;
   }
   if (cmdId === 'design.themeColor' && typeof payload === 'string') {
-    const [accent, soft] = payload.split('|');
-    const sheet = core.getActiveSheet();
+    if (!core.canEdit()) {
+      showToast('此檔案為唯讀降級模式，禁止套用色彩主題');
+      return core.onCommand(cmdId, payload, requirement);
+    }
+    const [rawAccent, rawSoft] = payload.split('|');
+    const HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
+    const safeAccent = HEX_RE.test(String(rawAccent || '').trim()) ? String(rawAccent).trim() : '#107c41';
+    const safeSoft = HEX_RE.test(String(rawSoft || '').trim()) ? String(rawSoft).trim() : '#e6f4ea';
+    const sheet = core.activeSheet;
     if (sheet && sheet.cells) {
       let maxCol = 1;
       for (const k of sheet.cells.keys()) {
@@ -1024,18 +1036,32 @@ function handleCommand(cmdId, payload, requirement = 'live') {
         const c = Number(parts[1]) || 1;
         if (c > maxCol) maxCol = c;
       }
+      core._pushUndo();
+      let styledCount = 0;
       for (let c = 1; c <= maxCol; c++) {
         const key = `${1},${c}`;
-        const cell = sheet.cells.get(key);
-        if (cell) {
-          cell.style = { ...(cell.style || {}), bold: true, bg: soft || '#e6f4ea', color: accent || '#107c41' };
+        const prev = sheet.cells.get(key);
+        if (prev) {
+          sheet.cells.set(key, {
+            raw: prev.raw,
+            style: { ...(prev.style || {}), bold: true, bg: safeSoft, color: safeAccent },
+          });
+          styledCount += 1;
         }
       }
-      core._emit?.('grid:change');
-      renderAll();
+      if (styledCount === 0) {
+        for (let c = 1; c <= maxCol; c++) {
+          const key = `${1},${c}`;
+          sheet.cells.set(key, {
+            raw: '',
+            style: { bold: true, bg: safeSoft, color: safeAccent },
+          });
+        }
+      }
+      core.notify('style');
       showToast('已套用工作表色彩主題');
     }
-    return;
+    return core.onCommand(cmdId, payload, requirement);
   }
   if (cmdId === 'tab.switch') {
     document.querySelectorAll('.qs-tab-btn').forEach((b) => {
@@ -2098,7 +2124,7 @@ async function applySheetsTemplate(tpl) {
   if (fnInput) fnInput.value = fileName;
   try {
     if (typeof xlsxMod !== 'undefined' && typeof xlsxMod.exportXlsxBytes === 'function' && typeof recordOpen === 'function') {
-      const bytes = xlsxMod.exportXlsxBytes(core.state);
+      const bytes = xlsxMod.exportXlsxBytes(core);
       await recordOpen(fileName, bytes);
     }
   } catch {
@@ -2124,16 +2150,16 @@ async function checkPendingSheetsTemplate() {
 
 const sheetsBridge = embedBridge.initEmbedGuestBridge?.('sheets', {
   loadFile: async (bytes, fileName) => {
-    await openSheetBytes(bytes, fileName || 'workbook.xlsx');
+    await openFileBytes(bytes, fileName || 'workbook.xlsx');
   },
   loadTemplate: async (templateId) => {
     const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
     if (!tpl || tpl.app !== 'sheets') throw new Error(`找不到 Sheets 模板：${templateId}`);
     await applySheetsTemplate(tpl);
-    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.xlsx` };
+    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.xlsx`, sheetCount: core.sheets.length };
   },
   exportFile: async () => {
-    const bytes = xlsxMod.exportXlsxBytes(core.state);
+    const bytes = xlsxMod.exportXlsxBytes(core);
     const fileName = document.getElementById('qs-filename')?.value || core.state.fileName || 'workbook.xlsx';
     return {
       bytes,
@@ -2144,12 +2170,19 @@ const sheetsBridge = embedBridge.initEmbedGuestBridge?.('sheets', {
   getState: () => ({
     app: 'sheets',
     fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '未命名試算表.xlsx',
-    sheetCount: Array.isArray(core.state.sheets) ? core.state.sheets.length : 0,
+    sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
     dirty: !!core.state.dirty,
   }),
 });
-core.on?.('grid:change', () => {
-  sheetsBridge?.emit?.('changed', { fileName: core.state.fileName || '', dirty: true });
+const SHEETS_CHANGE_REASONS = new Set(['edit', 'style', 'merge', 'paste', 'structure', 'sort', 'sheet', 'undo', 'redo', 'layout']);
+core.subscribe((reason) => {
+  if (SHEETS_CHANGE_REASONS.has(reason)) {
+    sheetsBridge?.emit?.('changed', {
+      fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '',
+      sheetCount: Array.isArray(core.sheets) ? core.sheets.length : 0,
+      dirty: Boolean(core.state.dirty),
+    });
+  }
 });
 
 initMobileSheetsChrome();

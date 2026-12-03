@@ -17,6 +17,9 @@ editor?.addEventListener('quire-document-loaded', (e) => {
 editor?.addEventListener('quire-document-changed', (e) => {
   setStatus(`內容已變更：${e.detail?.fileName || ''}`);
 });
+editor?.addEventListener('quire-embed-security-error', (e) => {
+  setStatus(`安全攔截（${e.detail?.code || 'SECURITY'}）：${e.detail?.message || ''}`);
+});
 
 document.getElementById('demo-tpl-proposal')?.addEventListener('click', async () => {
   try {

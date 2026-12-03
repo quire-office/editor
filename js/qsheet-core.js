@@ -1187,6 +1187,7 @@ export class QSheetCore {
       'format.bg', 'format.numFmt', 'format.fontSize', 'format.merge',
       'sheet.insertRow', 'sheet.deleteRow', 'sheet.insertCol', 'sheet.deleteCol',
       'sheet.addSheet', 'formula.autosum', 'data.sortAsc', 'data.sortDesc',
+      'design.themeColor',
     ]);
     if (!this.canEdit() && MUTATING_CMDS.has(cmdId)) {
       entry.handled = false;
@@ -1223,6 +1224,8 @@ export class QSheetCore {
       case 'view.gridlines': this.state.showGridlines = !this.state.showGridlines; this.notify('view'); break;
       case 'view.freezeTopRow': this.state.freezeTopRow = !this.state.freezeTopRow; this.notify('view'); break;
       case 'view.zoom': this.state.zoom = Math.max(50, Math.min(200, Number(payload) || 100)); this.notify('view'); break;
+      case 'design.themeColor': break;
+      case 'design.openMarket': break;
       default: entry.handled = false; break;
     }
     this.commandLog.push(entry);

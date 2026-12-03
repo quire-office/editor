@@ -108,7 +108,8 @@ const KNOWN_COMMANDS = new Set([
   // 資料模型與 PPTX 匯出都不支援，依誠實紅線不掛假鈕（見 qslides-ui 右鍵選單註解）。
   'element.fontGrow', 'element.fontShrink', 'element.align',
   'element.bringForward', 'element.sendBackward',
-  'edit.undo', 'edit.redo', 'view.present', 'element.alignRight', 'element.alignCenter', 'element.alignLeft', 'view.toggleNotes', 'view.presentFromStart', 'design.theme', 'tab.switch',
+  'element.copy', 'element.cut', 'element.paste',
+  'edit.undo', 'edit.redo', 'view.present', 'element.alignRight', 'element.alignCenter', 'element.alignLeft', 'view.toggleNotes', 'view.presentFromStart', 'design.theme', 'design.openMarket', 'tab.switch',
 ]);
 
 export class QSlidesCore {
@@ -128,6 +129,7 @@ export class QSlidesCore {
     };
     this._undoStack = [];
     this._redoStack = [];
+    this._clipboard = null;
     this._listeners = new Set();
   }
 
@@ -342,6 +344,72 @@ export class QSlidesCore {
     if (this.state.selectedElementId === id) this.state.selectedElementId = null;
     this._emit('slides:mutated');
     return true;
+  }
+
+  hasClipboard() {
+    return Boolean(this._clipboard && this._clipboard.element);
+  }
+
+  copyElement(id = this.state.selectedElementId) {
+    const slide = this.getActiveSlide();
+    if (!slide || !id) return { ok: false, reason: 'no-selection' };
+    const el = slide.elements.find((e) => e.id === id);
+    if (!el) return { ok: false, reason: 'no-selection' };
+    if (el.readonly) return { ok: false, reason: 'readonly' };
+    const snapshot = cloneSlides([el])[0];
+    this._clipboard = { mode: 'copy', element: snapshot, pasteCount: 0 };
+    return { ok: true, element: snapshot };
+  }
+
+  cutElement(id = this.state.selectedElementId) {
+    const slide = this.getActiveSlide();
+    if (!slide || !id) return { ok: false, reason: 'no-selection' };
+    const el = slide.elements.find((e) => e.id === id);
+    if (!el) return { ok: false, reason: 'no-selection' };
+    if (el.readonly) return { ok: false, reason: 'readonly' };
+    const snapshot = cloneSlides([el])[0];
+    this._clipboard = { mode: 'cut', element: snapshot, pasteCount: 0 };
+    this.deleteElement(el.id);
+    return { ok: true, element: snapshot };
+  }
+
+  pasteElement(anchor = null) {
+    if (!this._clipboard || !this._clipboard.element) {
+      return { ok: false, reason: 'empty' };
+    }
+    const slide = this.getActiveSlide();
+    if (!slide) return { ok: false, reason: 'no-slide' };
+    const copy = cloneSlides([this._clipboard.element])[0];
+    const w = Number.isFinite(copy.w) ? copy.w : 240;
+    const h = Number.isFinite(copy.h) ? copy.h : 100;
+    const maxX = Math.max(0, this.state.widthPt - w);
+    const maxY = Math.max(0, this.state.heightPt - h);
+    const step = (this._clipboard.pasteCount % 6) * 20;
+
+    const sel = this.getSelectedElement();
+    let targetX;
+    let targetY;
+    if (sel) {
+      targetX = sel.x + 24 + step;
+      targetY = sel.y + 24 + step;
+    } else if (anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
+      targetX = Math.round(anchor.x - w / 2) + step;
+      targetY = Math.round(anchor.y - h / 2) + step;
+    } else {
+      targetX = Math.round((this.state.widthPt - w) / 2) + step;
+      targetY = Math.round((this.state.heightPt - h) / 2) + step;
+    }
+
+    copy.id = uid('el');
+    copy.x = Math.max(0, Math.min(maxX, targetX));
+    copy.y = Math.max(0, Math.min(maxY, targetY));
+
+    this._clipboard.pasteCount += 1;
+    this._pushUndo();
+    slide.elements.push(copy);
+    this.state.selectedElementId = copy.id;
+    this._emit('slides:mutated');
+    return { ok: true, element: copy };
   }
 
   setSlideBackground(color) {
