@@ -46,6 +46,23 @@ if (ownServer) {
   }
 }
 const server = ownServer ? spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' }) : null;
+// chromeChild 用 let 先佔位、稍後才賦值：收屍函式要在 **spawn 之前**就註冊好（這樣
+// CDP 連線階段與任何一次 evalIn 中途拋例外都收得到），而收屍函式要引用那個稍後才
+// 被賦值的變數——const 做不到「先被閉包引用、後賦值」。
+let chromeChild = null;
+
+// 收斂（t_310d4b08，比照 e87008b「孤兒 Chrome 洩漏」）：本探針原本只在**正常結算路徑**
+// 尾端 kill 自己起的兩顆進程；中途只要有任何一次 evalIn 拋例外（例：被測樹引擎載入失敗
+// → `QWordShell undefined` → openDefaultSample 直接 throw），程序就帶著未收的 chromeChild
+// 與 http.server 死掉，變成孤兒 headless Chrome。本倉實錄孤兒堆到 69 支時，其他探針會
+// 出現「CDP 逾時: Runtime.enable」型假紅（紅長得一副產品壞了的樣子，指錯方向），
+// 且每次紅燈又再多洩幾支——自我放大。故把收屍掛在 exit 上兜底：不管怎麼死都收自己起的。
+// 實錄佐證：本卡 A/B 對照臂打缺 vendor/pkg 的樹時拋 `openDefaultSample of undefined`，
+// 事後 ps 實抓到洩漏的 chrome（pid 2380649，含 4 顆子進程）掛在 scratch profile 上。
+const reap = () => { try { server?.kill(); } catch {} try { chromeChild?.kill(); } catch {} };
+process.on('exit', reap);
+process.on('SIGINT', () => { reap(); process.exit(130); });
+process.on('SIGTERM', () => { reap(); process.exit(143); });
 
 class CDP {
   constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map();
@@ -62,7 +79,7 @@ const fail = (n, d) => { results.push({ n, ok: false, d }); console.log(`  ✗ $
 const pass = (n, d) => { results.push({ n, ok: true, d }); console.log(`  ✓ ${n}｜${d}`); };
 
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v8-probe-'));
-const chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
+chromeChild = spawn(CHROME, ['--headless=new', `--user-data-dir=${profileDir}`, `--remote-debugging-port=${CDP_PORT}`,
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'], { stdio: 'ignore' });
 let cdp = null;
 for (let i = 0; i < 40 && !cdp; i++) {
