@@ -867,9 +867,12 @@ async function runBrowserArm() {
   const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
   const BASE_URL = `http://127.0.0.1:${HTTP_PORT}/sheet.html`;
 
-  const httpChild = spawn('python3', ['-m', 'http.server', String(HTTP_PORT), '--bind', '127.0.0.1'], {
-    cwd: ROOT, stdio: 'ignore', detached: true,
+  // 自起站綁定自證三道閘（t_b3f6abac）：pickPort 只保證開站前埠乾淨，不看子進程活不活、
+  // 也不看 serve 的內容是不是本樹。見 tests/lib/self_serve_gate.mjs。
+  const httpGate = await ensureOwnStaticServer({
+    root: ROOT, port: Number(HTTP_PORT), envName: 'S9L_HTTP_PORT', page: 'sheet.html', label: 's9_ui_label_lock_probe', detached: true,
   });
+  const httpChild = httpGate.child;
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 's9l-label-cdp-'));
   const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 's9l-label-dl-'));
   const chromeChild = spawn(CHROME, [

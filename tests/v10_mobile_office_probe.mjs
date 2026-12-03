@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ensureOwnStaticServer } from './lib/self_serve_gate.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HTTP_PORT = process.env.V10_HTTP_PORT || '8926';
@@ -42,20 +43,15 @@ const shotDir = path.join(OUT_DIR, 'shots');
 if (SHOTS) fs.mkdirSync(shotDir, { recursive: true });
 
 const ownServer = !process.env.V10_URL;
-// 防假綠源（比照 gate_honesty_browser_gates.sh 第一防）：端口已被別棵 worktree 的
-// 殘留站佔用時，本探針會測到舊碼卻照樣印綠。開站前先問這個端口有沒有人在聽。
-if (ownServer) {
-  try {
-    const r = await fetch(`http://127.0.0.1:${HTTP_PORT}/word.html`, { signal: AbortSignal.timeout(1500) });
-    if (r.ok) {
-      console.log(`❌ 端口 ${HTTP_PORT} 已有服務在聽（可能是別棵 worktree 的殘留站）——沿用＝拿舊碼測新斷言。請換 V10_HTTP_PORT。`);
-      process.exit(1);
-    }
-  } catch { /* 沒人聽＝正常 */ }
-}
-const server = ownServer
-  ? spawn('python3', ['-m', 'http.server', HTTP_PORT, '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' })
-  : null;
+// 自起站綁定自證（t_b3f6abac，實錄 t_d4a2c47e）：舊版只有「埠有人在聽」半道閘，缺「我們自己
+// 的子進程真的活著」與「serve 的內容＝本樹」兩道——埠被佔時 python 死掉，測的仍是佔用者
+// （殭屍站）＝假紅／假綠。三道閘見 tests/lib/self_serve_gate.mjs；碰撞＝明確報錯（換埠請顯式
+// 給 V10_HTTP_PORT），不自動換埠。
+const httpGate = ownServer ? await ensureOwnStaticServer({
+  root: ROOT, port: Number(HTTP_PORT), envName: 'V10_HTTP_PORT', page: 'word.html', label: 'v10_mobile_office_probe',
+}) : null;
+if (!ownServer) console.log(`[注意] V10_URL 顯式指向外部站 ${process.env.V10_URL}（自起站指紋自證不適用）。`);
+const server = httpGate ? httpGate.child : null;
 
 class CDP {
   constructor(ws) {
