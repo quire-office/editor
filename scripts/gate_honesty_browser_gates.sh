@@ -58,7 +58,8 @@ u6_mac_ime_probe u5_caret_ink_align_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。
-#   目前 WATCH 為空——原兩支已各自查实為真缺陷／前置缺件（非環境抖動）並治癒轉 DEFAULT：
+#   目前 WATCH 只剩 v8_mobile_select_probe（見下）；原兩支已各自查實為真缺陷／前置
+#   缺件（非環境抖動）並治癒轉 DEFAULT：
 #   u5_caret_ink_align_probe（t_d42d4f30）：原 WATCH 理由「游標與墨跡垂直偏移 dTop=6px」
 #     的真兇是 _measureLineFontBox 的 Math.max(fontBoundingBoxAscent,
 #     actualBoundingBoxAscent, …)——字型排版框恆大於墨跡框（實錄 fba=19 vs aba=14），
@@ -68,7 +69,21 @@ u6_mac_ime_probe u5_caret_ink_align_probe"
 #   u6_mac_ime_probe（t_d4a2c47e）：舊歸因「CDP 逾時＝環境敏感型」實測不成立——真因是
 #     worktree 缺 vendor/pkg 引擎產物（前置條件缺件，必紅非抖動），探針已補缺件自證燈
 #     （缺件即點名真因 rc=1，不 SKIP 冒充通過），補齊後 10/10 全綠轉 DEFAULT。
-WATCH_PROBES=""
+#   v8_mobile_select_probe（t_310d4b08 收割）：自 feat/v8-mobile-touch（tip fddd5d5）
+#     取出的 v8 觸控長按選字探針，斷言逐條原樣保留（未削弱）。本樹自起站實錄 8/11 綠，
+#     連跑 3 輪紅燈逐輪完全相同（非環境抖動），紅的是 M7／M8／M9 三盞。
+#     真因不是探針漂移，而是 **main 缺 fddd5d5 的三項 PM 修正**（卡面「產品代碼已全數
+#     經 v9 承襲進 main」的前提經實測不成立）：
+#       M9 內容區 touch-action 只有 pan-y（缺 pinch-zoom）→ 手機雙指縮放被誤殺；
+#       M8 觸控操作列 position:fixed 且算一次位置就固定（無 _positionTouchBar 捲動重排）
+#          → 一捲動，操作列脫離選取懸在半空；
+#       M7 slides.css 零 touch-action 契約（缺 .qp-el 手勢＋.editing 放行 user-select）。
+#     `git log --all -S` 查三項各自只命中 fddd5d5 一筆，main 亦無替代機制（全倉
+#     grep pinch＝0、slides.css touch-action＝0 筆）。A/B 對照臂（把 fddd5d5 的樹用
+#     git archive 建到 scratch、同一支探針打過去）實錄 11/11 綠 rc=0 ⇒ 斷言可滿足、
+#     探針未壞，紅燈指向產品側缺件。產品承襲卡已開；三項補進 main 後本支即全綠，
+#     屆時轉 DEFAULT（與 u5_caret_ink 同路徑：先 WATCH 記錄真缺陷，修復後轉必跑）。
+WATCH_PROBES="v8_mobile_select_probe"
 PROBES=${PROBES:-$DEFAULT_PROBES}
 WATCH=${WATCH:-$WATCH_PROBES}
 
