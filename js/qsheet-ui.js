@@ -724,7 +724,12 @@ gridTable.addEventListener('dblclick', (e) => {
 });
 
 function autoFitColumnWidth(col) {
-  const sheet = core.getActiveSheet();
+  // t_6482fd40：QSheetCore 只有 getter `activeSheet`（js/qsheet-core.js），從未提供
+  // getActiveSheet() 方法。原寫法在**取值當下**就拋 TypeError（core 上該屬性是
+  // undefined，呼叫 undefined 不是回傳 undefined），下一行的 `if (!sheet) return`
+  // 根本輪不到執行 ⇒ 雙擊欄邊界「自動最適欄寬」這條用戶路徑 100% 壞掉且只在
+  // 瀏覽器炸（Node selfcheck 走 window===undefined 分支，零鑑別力），故逃過歷輪閘門。
+  const sheet = core.activeSheet;
   if (!sheet) return;
   let maxChars = 4;
   for (let r = 1; r <= core.state.visibleRows; r++) {
@@ -748,7 +753,20 @@ function startColResize(e, col, th) {
   const onUp = (ev) => {
     window.removeEventListener('mousemove', onMove);
     window.removeEventListener('mouseup', onUp);
-    core.setColWidth(col, startW + (ev.clientX - startX));
+    const finalW = Math.round(startW + (ev.clientX - startX));
+    // t_6482fd40（第二層缺陷，實測驅動）：零位移也要寫 core 有兩個後果——
+    //  (1) 用戶只是**點一下**欄邊界，setColWidth 照寫 notify('layout') → renderAll
+    //      把整個 <thead> 重建，.qs-col-resizer 節點在第 1 擊與第 2 擊之間被換掉
+    //      ⇒ 瀏覽器無法把兩擊配成一對 dblclick ⇒ autoFitColumnWidth 永遠進不去
+    //      （這正是「連按欄邊界自動寬度」壞掉的一半原因，只修 getActiveSheet 那行
+    //       仍然 0% 可用，實錄見 docs/reports/AUTOFIT_COLUMN_VERIFY.md）；
+    //  (2) 同一發零位移寫入把 state.dirty 翻成 true ⇒ 檔名沒動卻掛上「未儲存」髒態。
+    // 故零位移一律不寫模型；把 th 的暫態 inline 寬度收回到原值，避免殘留浮動樣式。
+    if (finalW === Math.round(startW)) {
+      th.style.width = `${Math.round(startW)}px`;
+      return;
+    }
+    core.setColWidth(col, finalW);
   };
   window.addEventListener('mousemove', onMove);
   window.addEventListener('mouseup', onUp);
