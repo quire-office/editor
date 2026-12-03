@@ -486,8 +486,10 @@ async function runStaticArmOn(base) {
       : `已逐顆查證 ${DYNAMIC_LABELS.length} 個動態控件：${DYNAMIC_LABELS.map((d) => `${d.owner}「${d.label}」`).join('、')}（全選／雙擊最適欄寬／刪除分頁／雙擊快速填滿／自動填滿選項）`);
 
   // --- 盤點總數（既有檢查 3 的賬要對得上） ---
-  lcheck('總數 盤點到 63 顆指令鈕（與 selfcheck 檢查 3 同一把尺）',
-    btns.length === 63, `實盤 ${btns.length} 顆（live ${live.length}／pending ${pendings.length}）`);
+  // 69＝v12 設計分頁落地後的真盤點（63 顆＋tab.switch 設計鈕 1＋design.themeColor 4＋
+  // design.openMarket 1）。賬面對不上＝有鈕新增未登記或消失未除帳，照樣判紅。
+  lcheck('總數 盤點到 69 顆指令鈕（v12 設計分頁＋6；與 sheet.html 盤點器同一把尺）',
+    btns.length === 69, `實盤 ${btns.length} 顆（live ${live.length}／pending ${pendings.length}）`);
 
   return local;
 }
@@ -719,8 +721,9 @@ const SNAP_FN = `(() => {
 /**
  * 逐鈕查證表（掛 live 的每一顆鈕＝每一個 DOM 座位，一條不缺）。
  *
- * 產生方式：以 sheet.html 的 <button data-cmd> 逐座位展開（59 顆 live 座位全覆蓋，含同 cmd
- * 的重複座位——插入／公式／資料／檢視分頁上的複製鈕、分頁列的 + 鈕）。每條的 why＝憑什麼判定
+ * 產生方式：以 sheet.html 的 <button data-cmd> 逐座位展開（65 顆 live 座位全覆蓋，含同 cmd
+ * 的重複座位——插入／公式／資料／檢視分頁上的複製鈕、分頁列的 + 鈕、v12 設計分頁的四顆主題色
+ * 與模板市場鈕）。每條的 why＝憑什麼判定
  * 這顆算「真的有反應」：寫明真實副作用落在哪一欄（DOM 樣式／模型 cells／commandLog／下載／
  * 檔案選取器／toast 六類之一）。setup＝先用用戶路徑（真滑鼠選格、真拖曳選區、真打字、真複製）
  * 把「這顆鈕要有意義」的前置狀態做出來，否則 contextual no-op（單格排序、空剪貼簿貼上）會被
@@ -735,9 +738,15 @@ const LIVE_CASES = [
   { cmd: 'file.saveCsv', key: 'file.saveCsv#0', setup: 'none', why: 'ui exportCsvText→downloadBlob＋toast「已匯出….csv」' },
   { cmd: 'tab.switch', key: 'tab.switch#0', tabBtn: 'tab-home', setup: 'activateData', why: 'ui 切 .qs-panel.active／aria-selected＋core state.activeTab（資料→常用，面板指紋必變）' },
   { cmd: 'tab.switch', key: 'tab.switch#1', tabBtn: 'tab-insert', setup: 'activateHome', why: 'ui 切面板（常用→插入）：.qs-panel.active／aria-selected／state.activeTab 三處同步改變' },
-  { cmd: 'tab.switch', key: 'tab.switch#2', tabBtn: 'tab-formulas', setup: 'activateHome', why: 'ui 切面板（常用→公式）：面板指紋與 state.activeTab 改變' },
-  { cmd: 'tab.switch', key: 'tab.switch#3', tabBtn: 'tab-data', setup: 'activateHome', why: 'ui 切面板（常用→資料）：面板指紋與 state.activeTab 改變' },
-  { cmd: 'tab.switch', key: 'tab.switch#4', tabBtn: 'tab-view', setup: 'activateHome', why: 'ui 切面板（常用→檢視）：面板指紋與 state.activeTab 改變' },
+  { cmd: 'tab.switch', key: 'tab.switch#2', tabBtn: 'tab-design', setup: 'activateHome', why: 'ui 切面板（常用→設計，v12 新分頁）：.qs-panel.active／aria-selected／state.activeTab 三處同步改變' },
+  { cmd: 'tab.switch', key: 'tab.switch#3', tabBtn: 'tab-formulas', setup: 'activateHome', why: 'ui 切面板（常用→公式）：面板指紋與 state.activeTab 改變' },
+  { cmd: 'tab.switch', key: 'tab.switch#4', tabBtn: 'tab-data', setup: 'activateHome', why: 'ui 切面板（常用→資料）：面板指紋與 state.activeTab 改變' },
+  { cmd: 'tab.switch', key: 'tab.switch#5', tabBtn: 'tab-view', setup: 'activateHome', why: 'ui 切面板（常用→檢視）：面板指紋與 state.activeTab 改變' },
+  { cmd: 'design.themeColor', key: 'design.themeColor#0', payload: '#107c41|#e6f4ea', panel: 'tab-design', setup: 'type', why: 'v12 設計分頁主題色（經典翠綠）：ui handleCommand→core._pushUndo＋第 1 列 cells 寫入 bold/bg/color→tdSig（td style）與 dirty 改變' },
+  { cmd: 'design.themeColor', key: 'design.themeColor#1', payload: '#185abd|#ebf3fc', panel: 'tab-design', setup: 'type', why: '同上（商務藍調）：第 1 列樣式落地→tdSig 改變' },
+  { cmd: 'design.themeColor', key: 'design.themeColor#2', payload: '#c2410c|#ffedd5', panel: 'tab-design', setup: 'type', why: '同上（暖橘分析）：第 1 列樣式落地→tdSig 改變' },
+  { cmd: 'design.themeColor', key: 'design.themeColor#3', payload: '#334155|#e2e8f0', panel: 'tab-design', setup: 'type', why: '同上（深灰專業）：第 1 列樣式落地→tdSig 改變' },
+  { cmd: 'design.openMarket', key: 'design.openMarket#0', panel: 'tab-design', embed: true, setup: 'none', why: 'v12 模板市場鈕：嵌入態（?embed=1）點下去必走 showToast 誠實告知「嵌入模式不允許跳離」＋core.onCommand blockedInEmbed——toast 文字與 show 類別為可觀察效果；非嵌入態會整頁導航 templates.html，量測器會把「導航成功」誤記成「量測擲錯」，故座位固定在嵌入態量測（跳離本體由 v12_embed_probe 實測）' },
   { cmd: 'edit.paste', key: 'edit.paste#0', panel: 'tab-home', setup: 'copyAt', why: 'core.pasteAtSelection 寫入剪貼簿內容→cells 指紋改變' },
   { cmd: 'edit.cut', key: 'edit.cut#0', panel: 'tab-home', setup: 'type', why: 'core.copySelection(cut) 建剪貼簿＋onCommand 記一筆（模型狀態改變）' },
   { cmd: 'edit.copy', key: 'edit.copy#0', panel: 'tab-home', setup: 'type', why: 'core.copySelection 建剪貼簿＋onCommand 記一筆（模型狀態改變）' },
@@ -906,12 +915,18 @@ async function runBrowserArm() {
     await cdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: dlDir, eventsEnabled: true });
     await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await cdp.send('Page.navigate', { url: BASE_URL });
-    await sleep(2600);
-    if (!(await cdp.eval('!!(window.QSheetShell && window.QSheetShell.core)'))) {
-      throw new Error('sheet.html 未掛上 window.QSheetShell（頁面骨架未啟動，後續斷言無效）');
-    }
-    await cdp.eval(SNAP_FN);
+    // 整頁導航會清掉注入的量測器，導航後一律重新掛 SNAP_FN＋重驗骨架（gotoFresh 是唯一入口）。
+    let pageEmbed = false;
+    const gotoFresh = async (url, embed) => {
+      await cdp.send('Page.navigate', { url });
+      await sleep(2600);
+      if (!(await cdp.eval('!!(window.QSheetShell && window.QSheetShell.core)'))) {
+        throw new Error(`${url} 未掛上 window.QSheetShell（頁面骨架未啟動，後續斷言無效）`);
+      }
+      await cdp.eval(SNAP_FN);
+      pageEmbed = embed;
+    };
+    await gotoFresh(BASE_URL, false);
 
     // ---- 真輸入原語（全走 CDP Input；不用 element.click()、不用 dispatchEvent）----
     const clickXY = async (x, y, clickCount = 1) => {
@@ -950,7 +965,7 @@ async function runBrowserArm() {
       await reveal(sel);
       let p = await cdp.eval(`window.__s9lPoint(${JSON.stringify(sel)})`);
       if (!p) {
-        for (const tp of ['tab-home', 'tab-insert', 'tab-formulas', 'tab-data', 'tab-view']) {
+        for (const tp of ['tab-home', 'tab-insert', 'tab-design', 'tab-formulas', 'tab-data', 'tab-view']) {
           const tsel = `button[data-tab="${tp}"]`;
           const tp2 = await reveal(tsel);
           if (!tp2) continue;
@@ -1029,6 +1044,11 @@ async function runBrowserArm() {
       const sel = selFor(cse);
       const name = `B1 掛 live 的鈕真點下去必有反應：${cse.key}`;
       try {
+        // 座位聲明 embed=true ⇒ 必須在嵌入態量測（openMarket 非嵌入態會整頁導航走，
+        // 量測器會把導航誤記成擲錯）；embed=false 的座位若在嵌入態也要導航回來。
+        if ((cse.embed || false) !== pageEmbed) {
+          await gotoFresh(cse.embed ? `${BASE_URL}?embed=1` : BASE_URL, !!cse.embed);
+        }
         await runSetup(cse.setup, cse.panel);
         await cdp.eval('window.__s9lClearToast()');
         cdp.drainEvents('Browser.download');
