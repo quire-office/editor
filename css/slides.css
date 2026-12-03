@@ -167,6 +167,7 @@ html, body {
   position: relative;
   overflow: hidden;
   padding: 0;
+  contain: layout style paint;
 }
 
 .qp-thumb-stage {

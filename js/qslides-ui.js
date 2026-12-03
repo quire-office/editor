@@ -159,41 +159,264 @@ function syncStatusBar() {
   }
 }
 
+const THUMB_IMG_CACHE_MAX = 64;
+const THUMB_DOWNSAMPLE_THRESHOLD = 64 * 1024;
+const THUMB_MAX_IMG_W = 320;
+const thumbImageCache = new Map();
+const thumbImageInflight = new Map();
+
+function thumbImageCacheKey(src) {
+  return `${src.length}:${src.slice(0, 64)}:${src.slice(-64)}`;
+}
+
+function cacheThumbImageUrl(key, url) {
+  if (thumbImageCache.has(key)) thumbImageCache.delete(key);
+  thumbImageCache.set(key, url);
+  while (thumbImageCache.size > THUMB_IMG_CACHE_MAX) {
+    const oldest = thumbImageCache.keys().next().value;
+    thumbImageCache.delete(oldest);
+  }
+}
+
+function getDownsampledThumbUrl(src) {
+  const key = thumbImageCacheKey(src);
+  if (thumbImageCache.has(key)) {
+    const hit = thumbImageCache.get(key);
+    cacheThumbImageUrl(key, hit);
+    return Promise.resolve(hit);
+  }
+  if (thumbImageInflight.has(key)) return thumbImageInflight.get(key);
+  if (typeof Image === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(src);
+  }
+  const p = new Promise((resolve) => {
+    const loader = new Image();
+    loader.decoding = 'async';
+    loader.onload = () => {
+      try {
+        const nw = loader.naturalWidth || 0;
+        const nh = loader.naturalHeight || 0;
+        if (nw <= THUMB_MAX_IMG_W || nw <= 0 || nh <= 0) {
+          cacheThumbImageUrl(key, src);
+          resolve(src);
+          return;
+        }
+        const scale = THUMB_MAX_IMG_W / nw;
+        const tw = Math.max(1, Math.round(nw * scale));
+        const th = Math.max(1, Math.round(nh * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          cacheThumbImageUrl(key, src);
+          resolve(src);
+          return;
+        }
+        ctx.drawImage(loader, 0, 0, tw, th);
+        let out = '';
+        try { out = canvas.toDataURL('image/webp', 0.75); } catch {}
+        if (!out || !out.startsWith('data:image/')) {
+          try { out = canvas.toDataURL('image/jpeg', 0.78); } catch {}
+        }
+        const finalUrl = out && out.length < src.length ? out : src;
+        cacheThumbImageUrl(key, finalUrl);
+        resolve(finalUrl);
+      } catch {
+        resolve(src);
+      }
+    };
+    loader.onerror = () => resolve(src);
+    loader.src = src;
+  }).finally(() => {
+    thumbImageInflight.delete(key);
+  });
+  thumbImageInflight.set(key, p);
+  return p;
+}
+
+function computeSlideSig(slide) {
+  const parts = [slide.background || '#FFFFFF'];
+  for (const el of (slide.elements || [])) {
+    const imgKey = el.imageDataUrl
+      ? `${el.imageDataUrl.length}:${el.imageDataUrl.slice(0, 32)}:${el.imageDataUrl.slice(-32)}`
+      : '';
+    const rowsKey = Array.isArray(el.rows) ? JSON.stringify(el.rows) : '';
+    parts.push([
+      el.id, el.kind, el.x, el.y, el.w, el.h,
+      el.text || '', el.fontSize || 20, el.bold ? 1 : 0, el.italic ? 1 : 0,
+      el.color || '', el.align || '', el.fill || '', el.stroke || '',
+      el.readonly ? 1 : 0, el.placeholderLabel || '', imgKey, rowsKey,
+    ].join('\x1f'));
+  }
+  return parts.join('\x1e');
+}
+
+function computeThumbStructureKey(st) {
+  return `${st.widthPt || 960}x${st.heightPt || 540}|${st.slides.map((s) => s.id).join(',')}`;
+}
+
+let thumbScaleRaf = 0;
 function syncThumbScales() {
+  thumbScaleRaf = 0;
   if (!thumbsEl) return;
   const st = core.getState();
   const baseW = st.widthPt || 960;
-  thumbsEl.querySelectorAll('.qp-thumb-box').forEach((box) => {
+  // 讀寫分離批次更新：先集中讀取 clientWidth，再集中寫入 transform，消除 layout thrashing。
+  const measurements = [];
+  for (const box of thumbsEl.querySelectorAll('.qp-thumb-box')) {
     const stage = box.querySelector('.qp-thumb-stage');
-    if (!stage) return;
+    if (!stage) continue;
     const cw = box.clientWidth;
-    if (cw > 10) {
-      stage.style.transform = `scale(${cw / baseW})`;
+    if (cw > 10) measurements.push([stage, cw]);
+  }
+  for (const [stage, cw] of measurements) {
+    const scaleStr = String(cw / baseW);
+    if (stage.dataset.thumbScale !== scaleStr) {
+      stage.dataset.thumbScale = scaleStr;
+      stage.style.transform = `scale(${scaleStr})`;
     }
-  });
+  }
+}
+
+function scheduleThumbScaleSync() {
+  if (thumbScaleRaf) return;
+  if (typeof requestAnimationFrame === 'function') {
+    thumbScaleRaf = requestAnimationFrame(() => syncThumbScales());
+  } else {
+    syncThumbScales();
+  }
 }
 
 let thumbResizeBound = false;
+let thumbResizeObserver = null;
 function ensureThumbResizeObserver() {
   if (thumbResizeBound || !thumbsEl) return;
   thumbResizeBound = true;
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => syncThumbScales());
-    ro.observe(thumbsEl);
+    thumbResizeObserver = new ResizeObserver(() => scheduleThumbScaleSync());
+    thumbResizeObserver.observe(thumbsEl);
+  } else {
+    window.addEventListener('resize', () => scheduleThumbScaleSync());
   }
-  window.addEventListener('resize', () => syncThumbScales());
+}
+
+let thumbIntersectionObserver = null;
+let lastThumbStructureKey = '';
+const pendingDirtyThumbIndices = new Set();
+let dirtyThumbRaf = 0;
+
+function hydrateThumbWrap(wrap, idx, st) {
+  if (!wrap) return;
+  const slide = st.slides[idx];
+  if (!slide) return;
+  const box = wrap.querySelector('.qp-thumb-box');
+  const stage = wrap.querySelector('.qp-thumb-stage');
+  if (!box || !stage) return;
+  const firstText = slide.elements.find((e) => e.text)?.text
+    || slide.elements.find((e) => e.placeholderLabel)?.placeholderLabel
+    || `投影片 ${idx + 1}`;
+  box.style.background = slide.background || '#FFFFFF';
+  box.setAttribute('aria-label', `投影片 ${idx + 1}：${firstText.slice(0, 48)}`);
+  renderElementsInto(stage, slide, st, false, { isThumbnail: true });
+  wrap.dataset.hydrated = '1';
+  wrap.dataset.slideBg = slide.background || '#FFFFFF';
+  wrap.dataset.slideSig = computeSlideSig(slide);
+}
+
+function ensureThumbIntersectionObserver() {
+  if (thumbIntersectionObserver || !thumbsEl || typeof IntersectionObserver === 'undefined') return;
+  thumbIntersectionObserver = new IntersectionObserver((entries) => {
+    const st = core.getState();
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const wrap = entry.target;
+      if (wrap.dataset.hydrated === '1') {
+        thumbIntersectionObserver.unobserve(wrap);
+        continue;
+      }
+      const idx = Number(wrap.dataset.slideIdx);
+      if (Number.isInteger(idx) && idx >= 0 && idx < st.slides.length) {
+        hydrateThumbWrap(wrap, idx, st);
+      }
+      thumbIntersectionObserver.unobserve(wrap);
+    }
+  }, { root: thumbsEl, rootMargin: '260px 260px', threshold: 0 });
+}
+
+function syncActiveThumb() {
+  if (!thumbsEl) return false;
+  const st = core.getState();
+  const wraps = thumbsEl.children;
+  if (wraps.length !== st.slides.length) return false;
+  for (let i = 0; i < wraps.length; i += 1) {
+    const wrap = wraps[i];
+    const isActive = i === st.activeSlideIndex;
+    wrap.classList.toggle('active', isActive);
+    if (isActive && wrap.dataset.hydrated !== '1') {
+      hydrateThumbWrap(wrap, i, st);
+      thumbIntersectionObserver?.unobserve(wrap);
+    }
+  }
+  return true;
+}
+
+function flushDirtyThumbs() {
+  dirtyThumbRaf = 0;
+  if (!thumbsEl || pendingDirtyThumbIndices.size === 0) return;
+  const st = core.getState();
+  const wraps = thumbsEl.children;
+  const indices = Array.from(pendingDirtyThumbIndices);
+  pendingDirtyThumbIndices.clear();
+  for (const idx of indices) {
+    const wrap = wraps[idx];
+    const slide = st.slides[idx];
+    if (!wrap || !slide) continue;
+    const isActive = idx === st.activeSlideIndex;
+    if (wrap.dataset.hydrated === '1' || isActive) {
+      hydrateThumbWrap(wrap, idx, st);
+    } else {
+      const bg = slide.background || '#FFFFFF';
+      if (wrap.dataset.slideBg !== bg) {
+        const box = wrap.querySelector('.qp-thumb-box');
+        if (box) box.style.background = bg;
+        wrap.dataset.slideBg = bg;
+      }
+      wrap.dataset.slideSig = '';
+    }
+  }
+}
+
+function scheduleDirtyThumbRefresh(indices) {
+  for (const idx of indices) pendingDirtyThumbIndices.add(idx);
+  if (dirtyThumbRaf) return;
+  if (typeof requestAnimationFrame === 'function') {
+    dirtyThumbRaf = requestAnimationFrame(() => flushDirtyThumbs());
+  } else {
+    flushDirtyThumbs();
+  }
 }
 
 function renderThumbnails() {
   const st = core.getState();
   if (!thumbsEl) return;
   ensureThumbResizeObserver();
+  ensureThumbIntersectionObserver();
+  thumbIntersectionObserver?.disconnect();
+  pendingDirtyThumbIndices.clear();
   const baseW = st.widthPt || 960;
   const baseH = st.heightPt || 540;
-  thumbsEl.replaceChildren();
+  const frag = document.createDocumentFragment();
+  const deferredWraps = [];
+  const eagerIndices = [];
   st.slides.forEach((s, idx) => {
     const wrap = document.createElement('div');
     wrap.className = 'qp-thumb' + (idx === st.activeSlideIndex ? ' active' : '');
+    wrap.dataset.slideId = s.id;
+    wrap.dataset.slideIdx = String(idx);
+    wrap.dataset.hydrated = '0';
+    wrap.dataset.slideSig = '';
+    wrap.dataset.slideBg = s.background || '#FFFFFF';
     const num = document.createElement('div');
     num.className = 'qp-thumb-num';
     num.textContent = String(idx + 1);
@@ -210,21 +433,30 @@ function renderThumbnails() {
     miniStage.className = 'qp-thumb-stage';
     miniStage.style.width = `${baseW}px`;
     miniStage.style.height = `${baseH}px`;
-    renderElementsInto(miniStage, s, st, false);
     box.appendChild(miniStage);
 
     wrap.append(num, box);
     wrap.addEventListener('click', () => core.goToSlide(idx));
-    thumbsEl.appendChild(wrap);
+    frag.appendChild(wrap);
+
+    if (idx === st.activeSlideIndex || !thumbIntersectionObserver) {
+      eagerIndices.push([wrap, idx]);
+    } else {
+      deferredWraps.push(wrap);
+    }
   });
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => syncThumbScales());
-  } else {
-    syncThumbScales();
+  thumbsEl.replaceChildren(frag);
+  lastThumbStructureKey = computeThumbStructureKey(st);
+  for (const [wrap, idx] of eagerIndices) {
+    hydrateThumbWrap(wrap, idx, st);
   }
+  if (thumbIntersectionObserver) {
+    for (const w of deferredWraps) thumbIntersectionObserver.observe(w);
+  }
+  scheduleThumbScaleSync();
 }
 
-function renderElementsInto(container, slide, st, interactive) {
+function renderElementsInto(container, slide, st, interactive, { isThumbnail = false } = {}) {
   container.replaceChildren();
   container.style.background = slide.background || '#FFFFFF';
   const w = st.widthPt || 960;
@@ -250,8 +482,22 @@ function renderElementsInto(container, slide, st, interactive) {
 
     if (el.kind === 'image' && el.imageDataUrl) {
       const img = document.createElement('img');
-      img.src = el.imageDataUrl;
       img.alt = '';
+      if (isThumbnail) {
+        img.decoding = 'async';
+        img.loading = 'lazy';
+        img.fetchPriority = 'low';
+        if (el.imageDataUrl.length > THUMB_DOWNSAMPLE_THRESHOLD) {
+          const src = el.imageDataUrl;
+          getDownsampledThumbUrl(src).then((thumbUrl) => {
+            if (img.isConnected) img.src = thumbUrl;
+          });
+        } else {
+          img.src = el.imageDataUrl;
+        }
+      } else {
+        img.src = el.imageDataUrl;
+      }
       node.appendChild(img);
     } else if (el.kind === 'table' && Array.isArray(el.rows)) {
       const wrap = document.createElement('div');
@@ -351,6 +597,19 @@ function renderElementsInto(container, slide, st, interactive) {
   }
 }
 
+function renderActiveSlidePane() {
+  const st = core.getState();
+  const slide = core.getActiveSlide();
+  if (!slide) return;
+  if (bgColorIn && /^#[0-9a-fA-F]{6}$/.test(slide.background || '')) {
+    bgColorIn.value = slide.background;
+  }
+  if (canvasEl) renderElementsInto(canvasEl, slide, st, true);
+  if (notesEl && document.activeElement !== notesEl) notesEl.value = slide.notes || '';
+  syncToolbarForSelection();
+  syncStatusBar();
+}
+
 function renderAll() {
   const st = core.getState();
   const slide = core.getActiveSlide();
@@ -359,16 +618,10 @@ function renderAll() {
   if (fileNameInput && document.activeElement !== fileNameInput) {
     fileNameInput.value = st.fileName;
   }
-  if (bgColorIn && /^#[0-9a-fA-F]{6}$/.test(slide.background || '')) {
-    bgColorIn.value = slide.background;
-  }
 
   renderLossyBanner();
   renderThumbnails();
-  if (canvasEl) renderElementsInto(canvasEl, slide, st, true);
-  if (notesEl && document.activeElement !== notesEl) notesEl.value = slide.notes || '';
-  syncToolbarForSelection();
-  syncStatusBar();
+  renderActiveSlidePane();
 }
 
 // Slideshow fullscreen
@@ -532,7 +785,7 @@ function openSaveAsDialog({ forceLossyConfirm = false } = {}) {
     if (fmt === 'pptx') {
       downloadBlob(exportPptxBytes(core), `${outBase}.pptx`, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
       core.state.dirty = false;
-      renderAll();
+      syncStatusBar();
     } else if (fmt === 'html') {
       downloadBlob(new TextEncoder().encode(exportSlidesHtml(core)), `${outBase}.html`, 'text/html;charset=utf-8');
     } else if (fmt === 'md') {
@@ -606,7 +859,7 @@ function handleCommand(cmdId, payload = null, req = 'live') {
     const outName = cleanName(core.getState().fileName || '未命名簡報').replace(/\.pptx$/i, '') + '.pptx';
     downloadBlob(exportPptxBytes(core), outName, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     core.state.dirty = false;
-    renderAll();
+    syncStatusBar();
     showToast(`已匯出 ${outName}`);
   } else if (cmdId === 'file.saveAs') {
     openSaveAsDialog();
@@ -715,7 +968,7 @@ function handleCommand(cmdId, payload = null, req = 'live') {
   return core.onCommand(cmdId, payload, req);
 }
 
-// Wire DOM events（C5：選取不重建 DOM；拖曳期跳過 renderElementsInto）
+// Wire DOM events（C5：選取不重建 DOM；切頁分流不重建縮圖；單頁編輯差異節流重繪）
 core.subscribe((type) => {
   if (type === 'selection:change') {
     syncSelectionUI();
@@ -725,10 +978,41 @@ core.subscribe((type) => {
     syncStatusBar();
     return;
   }
+  if (type === 'slide:change') {
+    if (!syncActiveThumb()) renderThumbnails();
+    renderActiveSlidePane();
+    return;
+  }
   if (isDragging) {
-    renderThumbnails();
+    scheduleDirtyThumbRefresh([core.getState().activeSlideIndex]);
     syncStatusBar();
     return;
+  }
+  if (type === 'slides:mutated') {
+    const st = core.getState();
+    const structKey = computeThumbStructureKey(st);
+    if (thumbsEl && structKey === lastThumbStructureKey && thumbsEl.children.length === st.slides.length) {
+      const changed = [];
+      for (let i = 0; i < st.slides.length; i += 1) {
+        const wrap = thumbsEl.children[i];
+        const slide = st.slides[i];
+        const bg = slide.background || '#FFFFFF';
+        if (wrap.dataset.hydrated === '1' || i === st.activeSlideIndex) {
+          const sig = computeSlideSig(slide);
+          if (wrap.dataset.slideSig !== sig) changed.push(i);
+        } else if (wrap.dataset.slideBg !== bg) {
+          changed.push(i);
+        }
+      }
+      if (fileNameInput && document.activeElement !== fileNameInput) {
+        fileNameInput.value = st.fileName;
+      }
+      renderLossyBanner();
+      syncActiveThumb();
+      if (changed.length > 0) scheduleDirtyThumbRefresh(changed);
+      renderActiveSlidePane();
+      return;
+    }
   }
   renderAll();
 });
@@ -764,7 +1048,7 @@ canvasEl?.addEventListener('pointerdown', (e) => {
 fileNameInput?.addEventListener('change', () => {
   core.state.fileName = cleanName(fileNameInput.value) || '未命名簡報.pptx';
   core.state.dirty = true;
-  renderAll();
+  syncStatusBar();
 });
 
 notesEl?.addEventListener('input', () => {
@@ -887,8 +1171,21 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+let resizeCanvasRaf = 0;
 window.addEventListener('resize', () => {
-  if (!isDragging) renderAll();
+  if (isDragging || resizeCanvasRaf) return;
+  const run = () => {
+    resizeCanvasRaf = 0;
+    if (isDragging) return;
+    const st = core.getState();
+    const slide = core.getActiveSlide();
+    if (slide && canvasEl) renderElementsInto(canvasEl, slide, st, true);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    resizeCanvasRaf = requestAnimationFrame(run);
+  } else {
+    run();
+  }
 });
 
 window.QSlidesShell = {
