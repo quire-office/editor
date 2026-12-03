@@ -1,4 +1,11 @@
 /* Quire 模板市場樣式（現代 Microsoft 365 亮色浮動卡片風） */
+/* 本頁只掛 m365-shell.css＋本檔，兩者皆無 body 重設——UA 預設 body margin 8px
+   會把 100vw 寬的 .m365-shell 整體右推（桌面 1280 態 scrollWidth=1288、手機 390 態
+   佈局視埠被撐到 398）。外殼是 flex 滿版版面，歸零邊距屬外殼前提，由本頁樣式補。 */
+body {
+  margin: 0;
+}
+
 .tm-main {
   background: #f5f5f5;
   min-height: 100vh;
