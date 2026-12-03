@@ -109,7 +109,7 @@ jobs:
                    css/m365-shell.css css/style.css css/sheet.css css/slides.css css/templates.css icons/quire-mark.svg js/home.js \
                    js/qword-ui.js js/qword-core.js js/doc-formats.js js/qsheet-formula.js js/qsheet-xlsx.js \
                    js/qsheet-core.js js/qsheet-ui.js js/qslides-core.js js/qslides-pptx.js js/qslides-ui.js \
-                   js/engine-adapter.js js/recent-store.js js/template-registry.js js/templates-ui.js js/embed-demo.js \
+                   js/engine-adapter.js js/recent-store.js js/ui-dialog.js js/template-registry.js js/templates-ui.js js/embed-demo.js \
                    js/components/index.js js/components/quire-logo.js js/components/quire-rail.js \
                    js/components/quire-storage-bar.js js/components/quire-template-gallery.js \
                    js/components/quire-embed.js js/components/quire-embed-bridge.js \
@@ -117,7 +117,7 @@ jobs:
                    vendor/pkg/quire_web.js vendor/pkg/quire_web_bg.wasm CNAME; do
             test -f "dist/$f" || { echo "缺 dist/$f"; exit 1; }
           done
-          ls -la dist dist/js dist/icons dist/vendor/pkg
+          ls -la dist dist/js dist/js/components dist/icons dist/vendor/pkg
 
       - name: 純 Node 探針與瀏覽器閘門（含 google-chrome 檢查）
         run: |
