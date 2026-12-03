@@ -30,20 +30,40 @@ BASE="http://127.0.0.1:${PORT}"
 # 逐條列在此處而非 CI 檔，是因為本地開發者也要能用同一條命令跑到同一組閘門。
 # u4k_paragraph_semantics_probe 曾列觀察（CDP 逾時指紋）。實錄更正：真因是本機堆了
 # 69 個孤兒 headless Chrome 搶 CDP（清乾淨後單跑 PASS），屬「同機同時有其他 Chrome」
-# 那一類環境抖動（見 u6 條目），非斷言缺陷；CI 乾淨 runner 無此問題。故轉回 DEFAULT，
-# 且它與 u6 同指紋——若日後 CI 再現同一逾時，先查本機孤兒 Chrome 再懷疑探針。
+# 那一類環境抖動，非斷言缺陷；CI 乾淨 runner 無此問題。故轉回 DEFAULT。
+# （舊句曾稱它「與 u6 同指紋」——u6 條目實錄證明 u6 的紅並非此 CDP 逾時指紋，該類比已刪，
+#  免得誤導：u4k 型紅先查孤兒 Chrome，u6 型紅先查 vendor/pkg，兩條路不同。）
+#
+# u6_mac_ime_probe 曾列觀察（舊歸因「CDP 逾時: Runtime.enable＝環境敏感型」）。實錄更正
+# （本卡實測）：在新建 worktree 上 u6 的紅**根本不是 CDP 逾時**，而是每次同指紋的
+# 「頁內例外: TypeError ... openDefaultSample of undefined」且 0.7 秒內必死（必紅非抖動）。
+# 真因：`vendor/pkg/`（引擎 wasm 產物，.gitignore 第 3 行，嚴禁進倉）在新 worktree 是空的
+# ⇒ js/engine-adapter.js 第 11 行 `import * as wasmPkg from '../vendor/pkg/quire_web.js'`
+# 於頁面載入期 404 ⇒ 整個 ES module 圖（qword-ui.js→engine-adapter.js）解析失敗 ⇒
+# `window.QWordShell` 從未掛上 ⇒ boot 敲不到 openDefaultSample。這是**所有載入 word.html
+# 的探針共有的前置條件**（非 u6 特有），由 `scripts/fetch-wasm.mjs`（npm run fetch:wasm／
+# prestart／CI 的 --strict 步驟）依 engine.assets.json 的 SHA-256 取得；本 worktree 實跑
+# fetch-wasm.mjs 補齊後（release v0.1.0-beta.20，sha 相符）u6 轉綠。
+# 故 u6 的「穩定化」實測證據：vendor/pkg 就緒後連跑 10 次（每次全新 Chrome／profile、
+# 固定 port 9401–9410 遞增避免碰撞）**10/10 rc=0**，DPR=1／DPR=2 兩輪 × L0–L5 全綠，
+# 單輪 22–25 秒（距 timeout 180s 有大量餘裕，無逾時預算問題），跑完機上無殘留孤兒 Chrome。
+# ⇒ 轉 DEFAULT。日後 u6 若再現「QWordShell undefined／openDefaultSample」型紅，
+#   先查該 worktree 的 vendor/pkg 是否就緒（跑一次 fetch-wasm.mjs），別再懷疑探針或 CDP。
 DEFAULT_PROBES="u4l_format_scope_probe u5_caret_geometry_probe u5_mobile_editing_probe \
 u5_n_font_ruler_probe u5_ui_fuzz_probe u4f_underline_style_live_probe u4c_ribbon_probe \
 u4g_underline_canvas_probe u4h_typing_focus_probe u4j_startpage_probe \
 u4k_paragraph_semantics_probe qslides_drag_dblclick_probe ruler_margin_probe v7_bundle_probe \
-u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe"
+u4f_table_overlay_caret_probe qslides_zorder_probe s9_sheet_lossy_browser_probe \
+u6_mac_ime_probe"
 # 觀察清單（WATCH）：本機實錄為紅，且原因不是「本卡能修的產品缺陷」就是「環境抖動」，
 # 直接混進 DEFAULT 會讓整個 CI 常駐紅燈、訓練大家無視紅燈。誠實處理＝照跑、照印紅、
 # 照計數，只是預設不阻斷本批結算；QUIRE_GATE_STRICT=1（CI）下 WATCH 的紅一併算紅。
 #   u5_caret_ink_align_probe：本機實錄「判定：FAIL（3 段偏位）」——游標與墨跡垂直偏移，
 #     屬真樹實態（在途改動影響），需該範圍的卡處理，本卡不得改 js/。
-#   u6_mac_ime_probe：本機實錄「CDP 逾時: Runtime.enable」——環境敏感型（同機同時有
-#     其他 Chrome 時易逾時），故列觀察；穩定度確認後應轉 DEFAULT。
+#   u6_mac_ime_probe：已離開觀察清單（見上方 DEFAULT 區 u6 條目的實錄更正）。舊註解把它的
+#     紅歸因成「CDP 逾時＝環境敏感型」，本卡實測證明該指紋在此根本不成立——真因是
+#     worktree 缺 vendor/pkg 引擎產物（前置條件缺件，非抖動），補齊後 10/10 全綠，
+#     故列 DEFAULT；其環境依賴（fetch:wasm 前置）已由上方條目寫明，不再是黑箱。
 WATCH_PROBES="u5_caret_ink_align_probe"
 PROBES=${PROBES:-$DEFAULT_PROBES}
 WATCH=${WATCH:-$WATCH_PROBES}
