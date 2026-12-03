@@ -3,60 +3,80 @@
  * v12_wasm_chunks_probe.mjs —「按需 Wasm 分塊適配器」降級鎖考題（t_4cd2c711）
  *
  * 存在理由：分塊資產（vendor/pkg-pptx/、vendor/pkg-xlsx/）**尚未發佈**（PM 裁定返修
- * 收案前不準打 tag；部署端也沒有抓分塊的步驟），所以真實線上態就是「adapter 恆回傳
- * null、開檔恆走既有 JS 解析器」。這條降級路徑是用戶「分塊沒上線也不能開檔壞掉」的
- * 唯一防線，必須有考卷釘住它；同時「分塊存在時走 wasm 路徑」這段尚未上線的程式碼也要
- * 先有考卷，否則分塊上線那天是在零覆蓋下第一次執行它。
+ * 收案前不準打 tag；部署端也沒有抓分塊的步驟），所以真實線上態就是「分塊不存在、開檔
+ * 必須走既有 JS 解析器且用戶無感」。這條降級路徑是用戶不開檔壞掉的唯一防線，必須有考卷
+ * 釘住它；同時「分塊存在時走 wasm 路徑」這段尚未上線的程式碼也要先有考卷，否則分塊上線
+ * 那天是在零覆蓋下第一次執行它。
  *
- * 六盞燈：
- *  W1  無分塊態開 .pptx 成功走 JS 路徑：真 OOXML 語料經 QSlidesShell.openFile 開檔
- *      3 次全成功、簡報真有內容（2 頁／>=3 物件／首頁文字＝語料文字），且**沒碰到任何
- *      分塊代碼**（stub 旗標全 0）。零非預期 console 錯誤／零未捕獲例外。
- *  W2  `_chunkUnavailable` 快取鎖：同頁 3 次開檔，對膠水分塊的請求**恰好 1 次**（404）。
- *      抓的是「每次開檔都重發一次必然失敗的請求」這種轟炸。
- *  W3  假分塊態走 wasm 路徑：注入形結構合法的 ES module stub（`default()`＋
- *      `WasmPptxDoc`）後開檔，必須看到 stub 的三個旗標（module loaded／init／new）全
- *      >0、簡報內容來自 stub（SENTINEL 文字，非 JS 解析器產物）、且 `free()` 被調用
- *      （資源釋放路徑）。零非預期 console 錯誤。
- *  W3b 假分塊態的請求狀態碼必為 200（證明真打到分塊路由，不是降級冒充）。
- *  W4  xlsx 同型最小化臂：無分塊態開 .xlsx 3 次成功走 JS 路徑（格內容＝語料文字）、
- *      沒碰 xlsx 分塊、零非預期 console 錯誤。
- *  W4b xlsx 快取鎖：3 次開檔 → pkg-xlsx 請求恰好 1 次。
+ * 兩層鎖（本考題的核心結構，也是為什麼要分「能力閘門關」與「能力閘門開」兩組燈）：
+ *   外層＝能力閘門（js/qslides-ui.js 的 pptxChunksEnabled／js/qsheet-ui.js 的
+ *         xlsxChunksEnabled）：資產沒部署就**根本不打**那個必然失敗的探測請求。
+ *   內層＝adapter 降級鎖（js/pptx-wasm-adapter.js／js/xlsx-wasm-adapter.js 逐字照封包
+ *         落地，本卡不改它一行）：閘門放行但分塊缺件時回傳 null 讓上層落回 JS 解析器，
+ *         並用 `_chunkUnavailable` 記住「這台沒有分塊」，不每次開檔都重試轟炸。
+ *   為什麼外層不可省（本卡實測，非臆測）：動態 import／GET／HEAD 三種探測方式在 Chrome
+ *   **一律**留下 1 則「Failed to load resource: 404」console error（只有「完全不發請求」
+ *   是 0 則，實測見 docs/reports/WASM_CHUNKS_LEDGER.md）。少了外層閘門，用戶每次開檔都
+ *   白吃一次網路往返與一條 console 錯誤，本站既有的「零 console 錯誤」閘門
+ *   （hf_slides_thumb_probe T7）也會被打成紅燈（本卡實錄：接線後 T7 由 8/8 綠轉 1/8 紅，
+ *   pristine 對照樹同環境仍 8/8 綠 ⇒ 歸屬明確）。
+ *
+ * 七盞燈：
+ *  W1  線上態（能力閘門預設＝關）開 .pptx 成功走 JS 路徑：真 OOXML 語料經
+ *      QSlidesShell.openFile 開檔 3 次全成功、2 頁／>=3 物件／首頁文字＝語料、分塊代碼
+ *      零執行（stub 旗標全 0）、零非預期 console 錯誤。
+ *  W2  線上態零請求鎖：3 次開檔對分塊膠水的請求數必須**恰好 0**（外層閘門的判準）。
+ *  W2b 降級鎖＋快取鎖（**打開能力閘門**、分塊仍缺件）：開檔 3 次仍成功走 JS 路徑（用戶
+ *      無感）、分塊代碼零執行、對膠水管線的請求**恰好 1 次**（`_chunkUnavailable` 生效，
+ *      不重試轟炸）、零非預期 console 錯誤（404 噪音走白名單並與請求數對帳）。
+ *      ← BUGGY 對照臂的必紅燈。
+ *  W3  假分塊態（閘門開＋站內注入形結構合法的 ES module stub）走 wasm 路徑：四旗標
+ *      （模組打入／default() 初始化／new Doc／free()）全 >0，內容來自 stub（SENTINEL，
+ *      非 JS 解析器產物），零非預期 console 錯誤。
+ *  W3b 該態請求狀態碼必 200（證明真打到分塊路由，不是降級冒充綠）。
+ *  W4  xlsx 線上態（閘門關）：3 次開檔生效（fileName／工作表名／格內容＝語料）、分塊
+ *      代碼零執行、請求 0 次、零非預期 console 錯誤。
+ *  W4b xlsx 降級鎖＋快取鎖（閘門開、分塊缺件）：3 次開檔仍成功走 JS 路徑、請求恰好 1 次。
+ *      ← BUGGY 對照臂的必紅燈（xlsx 同型最小化臂）。
  *
  * BUGGY 對照臂（鑑別力鎖；**同一支探針只換被測根目錄**，判據一字不降）：
- *  對照樹把兩個 adapter 的吞錯降級 `catch { _chunkUnavailable = true; return null; }`
- *  改成 `catch (e) { throw e; }`（向上拋）。無分塊態下 W1＋W4 必紅（開檔失敗＝用戶直接
- *  開不了檔），證明降級鎖真的在保護用戶，而不是裝飾。
+ *  對照樹把兩支 adapter 的吞錯降級 `catch { _chunkUnavailable = true; return null; }`
+ *  改成 `catch (e) { throw e; }`（向上拋）。W2b／W4b 必紅——用戶在「閘門已開但分塊缺件」
+ *  時直接開不了檔，證明降級鎖真的在保護用戶而不是裝飾。
  *  鑑別力歸屬（老實寫，避免誤讀成「每盞燈都該在 BUGGY 臂紅」）：
- *    W1/W4＝降級鎖的鑑別燈（BUGGY 必紅，實測見 docs/reports/WASM_CHUNKS_LEDGER.md）。
- *    W3/W3b＝分塊存在時的正向鎖（BUGGY 臂也應綠：那條路徑不經過被改的 catch）。
- *    W2/W4b＝快取鎖。此燈在 BUGGY 臂**也是綠**，原因不是探針沒牙，而是兩層快取各自擋住
- *      第二次請求：(1) adapter 的 `_chunkPromise` 即便 reject 也被記憶化，後續呼叫複用
- *      同一個已失敗 promise；(2) 瀏覽器 module map 對「fetch 失敗的 URL」有負快取。
- *      故 W2 的判準（恰好 1 次）在兩臂同值，實測數字照印進報告；它防的是「日後有人把
- *      分塊 URL 改成帶 query/版本參數而繞過兩層快取」這種真會轟炸的改動。
+ *    W2b／W4b＝降級鎖的鑑別燈（BUGGY 必紅；實測 rc 見 docs/reports/WASM_CHUNKS_LEDGER.md）。
+ *    W1／W2／W4＝線上態燈：BUGGY 臂**同綠**，因為外層閘門關掉後那段有缺陷的代碼根本不會
+ *      被執行。這不是探針沒牙，恰恰是外層閘門的價值（防禦分層）：資產沒上線時，連有缺陷
+ *      的內層碼都碰不到。
+ *    W3／W3b＝分塊在場的正向鎖：BUGGY 臂同綠（那條路徑不經過被改的 catch）。
  *
- * 防假綠三道自證：
- *  1. 自起站（in-process Node 靜態站，serve **被測根目錄**）＋開站前端口必須乾淨，
- *     被佔用即 rc=2 點名佔用者（同 tests/lib/self_serve_gate.mjs 口徑：明確報錯、
- *     不自動換埠）。
+ * 防假綠六道自證：
+ *  1. 自起站（in-process Node 靜態站，serve **被測根目錄**）＋開站前埠必須乾淨，被佔用
+ *     即 rc=2 點名佔用者（同 tests/lib/self_serve_gate.mjs 口徑：明確報錯、不自動換埠）。
  *  2. 內容指紋：serve 回來的 js/qslides-ui.js、js/qsheet-ui.js、兩支 adapter 必須逐
- *     bytes 等於被測根目錄那一份，否則 rc=2（防測到別棵樹）。
- *  3. 態指紋：聲明 GOOD 就必須在 serve 出來的 adapter 裡看到吞錯降級 catch；聲明
- *     BUGGY 就必須看到向上拋 catch。不符即 rc=2「跑了等於錯態」。
+ *     bytes 等於被測根目錄那份，否則 rc=2（防測到別棵樹）。
+ *  3. 態指紋：聲明 GOOD 必須在 adapter 原始碼看到吞錯降級 catch；聲明 BUGGY 必須看到
+ *     向上拋 catch。不符即 rc=2「跑了等於錯態」。
+ *  4. 語料自驗：.pptx／.xlsx 語料產出後立刻用同一 JS importer 讀回，讀不回即 rc=2——
+ *     否則紅燈可能是「語料是假的」而不是「產品壞了」。
+ *  5. console 白名單只認「分塊膠水管線自身的 404／fetch 失敗」，且筆數必須與 Network 層
+ *     實測的分塊請求數對得起來（噪音 > 請求數直接算紅）——不是看到 404 就免責。
+ *  6. 閘門狀態自證：每組燈都讀回 `window.QUIRE_WASM_CHUNKS` 實際值並印出，聲明的態與
+ *     實際不一致即 rc=2（防「以為開了其實沒開」導致 W2b 假綠）。
  *
- * 為什麼站用 in-process Node 而非 python http.server：W3 的假分塊必須**只在記憶體**
- * 注入（覆寫一條路由）。用 python 就得把 stub 實檔寫進被測工作樹的 vendor/，探針被
- * SIGKILL 時會留下髒檔（且那是真實部署路徑）。記憶體疊加層對工作樹零寫入。
+ * 為什麼站用 in-process Node 而非 python http.server：W3 的假分塊必須**只在記憶體**注入
+ * （覆寫一條路由）。用 python 就得把 stub 實檔寫進被測工作樹的 vendor/，探針被 SIGKILL
+ * 會留髒檔（且那是真實部署路徑）。記憶體疊加層對工作樹零寫入。
  *
- * 誠實邊界（不得越線宣稱）：本考題證的是「降級可用」＋「本地注入態能走 wasm」。它不
- * 證明線上已啟用 wasm 加速——線上無分塊、亦無抓分塊的步驟（PM 另開 fetch 閘門卡）。
- * 口徑照 PM 裁決：降級可用、分塊待部署。
+ * 誠實邊界（不得越線宣稱）：本考題證的是「降級可用」＋「本地注入態能走 wasm」。它不證明
+ * 線上已啟用 wasm 加速——線上無分塊、亦無抓分塊的步驟。口徑照 PM 裁決：降級可用、分塊
+ * 待部署。
  *
  * 用法：node tests/v12_wasm_chunks_probe.mjs
  *   env：V12_WASM_ROOT（被測根目錄；BUGGY 對照臂指 /tmp/buggy-wasm-*，預設倉庫根）
  *        V12_WASM_CDP_PORT／CHROME_BIN／V12_WASM_BUGGY=1／V12_WASM_OUT（逐燈 JSON 匯出）
- *   預設不借外部站（無 *URL 環境變數可指去別處），故不受批次閘門的 8791 洩漏鎖管轄。
+ *   無任何 *URL 外部站變數（只認 V12_WASM_ROOT），故批次閘門的 8791 洩漏鎖範圍內它天生
+ *   不可能借他人的站。
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -153,7 +173,7 @@ export class WasmXlsxDoc {
 window.__xlsxChunkModuleLoaded = (window.__xlsxChunkModuleLoaded || 0) + 1;
 `;
 
-// 記憶體疊加層：只有明確打開的 key 才會回應分塊路徑；其餘一律走磁碟（＝本樹）。
+// 記憶體疊加層：只有明確打開的 key 才會回應分塊路徑；其餘一律走磁碟（＝被測樹）。
 const overlay = new Map();
 
 const MIME = {
@@ -187,7 +207,7 @@ server = http.createServer((req, res) => {
       return;
     }
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    let cand = path.resolve(realRoot, rel);
+    const cand = path.resolve(realRoot, rel);
     if (cand !== realRoot && !cand.startsWith(realRoot + path.sep)) {
       res.writeHead(403, SECURITY_HEADERS); res.end('Forbidden'); return;
     }
@@ -353,10 +373,10 @@ if (BUGGY) {
   }
 }
 
-// ── 前提自證：無分塊態（現況＝線上態）必須真的成立，否則 W1/W2/W4 判準全部失真 ──
+// ── 前提自證：分塊必須真的不在（否則「線上態」「閘門開＋缺件」兩組燈判準全部失真）──
 for (const rel of ['vendor/pkg-pptx/quire_web_pptx.js', 'vendor/pkg-xlsx/quire_web_xlsx.js']) {
   if (fs.existsSync(path.join(realRoot, rel))) {
-    console.error(`✋ 被測樹已有 ${rel}——那是真分塊資產，「無分塊態」前提不成立，拒絕在錯前提下結算。`);
+    console.error(`✋ 被測樹已有 ${rel}——那是真分塊資產，「分塊缺件」前提不成立，拒絕在錯前提下結算。`);
     cleanup(); process.exit(2);
   }
 }
@@ -399,7 +419,8 @@ function buildXlsxBytes() {
 
 const pptxBytes = buildPptxBytes();
 const xlsxBytes = buildXlsxBytes();
-// 語料自我驗證：產物立刻用同一 JS importer 讀回，確保「紅燈是產品壞了」而不是「語料是假的」。
+// 自證 4：語料自我驗證——產物立刻用同一 JS importer 讀回，確保「紅燈是產品壞了」而不是
+// 「語料是假的」。
 {
   const doc = await slidesPptxMod.importPptxBytes(new Uint8Array(pptxBytes), 'selfcheck.pptx');
   const els = doc.slides.reduce((a, s) => a + (s.elements?.length || 0), 0);
@@ -410,7 +431,7 @@ const xlsxBytes = buildXlsxBytes();
   const wb = await xlsxMod.importXlsxBytes(new Uint8Array(xlsxBytes));
   const cellCount = (wb.sheets?.[0]?.cells?.size) || 0;
   if (cellCount < 3) {
-    console.error(`✋ .xlsx 語料自驗失敗（0 格可讀）＝語料壞了，考卷紅燈不可信`);
+    console.error(`✋ .xlsx 語料自驗失敗（${cellCount} 格可讀）＝語料壞了，考卷紅燈不可信`);
     cleanup(); process.exit(2);
   }
 }
@@ -444,11 +465,35 @@ async function loadPage(url) {
   }
   return false;
 }
+// 自證 6：能力閘門實際狀態必讀回、必核對（防「以為開了其實沒開」→ W2b/W3 假綠）。
+// 「關閉」有兩種合法形態：旗標**不存在**（部署端現況，fail-safe 預設＝關）或被顯式寫成
+// false。兩者都算關；只有旗標為真才算開——這樣「忘記設定」永遠不會意外啟用分塊。
+const GATE_ON = '{"pptx":true,"xlsx":true}';
+const GATE_OFF = '{"pptx":false,"xlsx":false}';
+const gateClosed = (g) => (g === null || g === GATE_OFF);
+async function readGate() {
+  const r = await cdp.eval('JSON.stringify(window.QUIRE_WASM_CHUNKS || null)');
+  // 留意：JSON.stringify(null) 回傳的是**字串** "null"（非 JS null），直接 `|| null` 會把
+  // 它當真值留下——曾讓「旗標不存在」被誤判成「旗標是怪東西」而 rc=2。
+  if (r.value === null || r.value === undefined || r.value === 'null') return null;
+  return String(r.value);
+}
+async function setGate(on) {
+  await cdp.eval(on
+    ? 'window.QUIRE_WASM_CHUNKS = { pptx: true, xlsx: true }; "on"'
+    : 'window.QUIRE_WASM_CHUNKS = { pptx: false, xlsx: false }; "off"');
+  return readGate();
+}
 
 try {
-  // ════════════ W1＋W2：無分塊態（vendor/pkg-pptx 不存在＝線上現況）════════════
+  // ════════════ 組一：線上態（能力閘門預設＝關，＝部署端現況）════════════
   if (!await loadPage(`${BASE}/slides.html`)) {
     console.error('❌ slides.html 載入逾時（window.QSlidesShell 從未掛上）＝產品起動壞了');
+    cleanup(); process.exit(2);
+  }
+  const gate0 = await readGate();
+  if (!gateClosed(gate0)) {
+    console.error(`✋ 自證失敗：預設態的能力閘門旗標不是關閉（實得 ${gate0}）＝前提不成立，拒絕結算`);
     cleanup(); process.exit(2);
   }
   resetLogs();
@@ -466,135 +511,215 @@ try {
       chunkModuleLoaded: window.__wasmChunkModuleLoaded || 0,
     };
   })()`);
-  const pptxReqs = chunkRequests(/vendor\/pkg-pptx\/quire_web_pptx\.js/);
+  const pptxReqsClosed = chunkRequests(/vendor\/pkg-pptx\/quire_web_pptx\.js/);
   const w1 = open3.value || {};
   if (open3.__ex) {
-    lamp('W1 無分塊態開 .pptx 成功走 JS 路徑＋零非預期錯誤', false, `頁面例外：${open3.__ex}`);
+    lamp('W1 線上態開 .pptx 成功走 JS 路徑＋零非預期錯誤', false, `頁面例外：${open3.__ex}`);
   } else {
     const problems = [];
-    if (!(w1.opens || []).every(Boolean)) problems.push(`openFile 回報失敗：${JSON.stringify(w1.opens)}（降級鎖失效＝用戶開不了檔）`);
+    if (!(w1.opens || []).every(Boolean)) problems.push(`openFile 回報失敗：${JSON.stringify(w1.opens)}`);
     if (!(w1.slideCount >= 2)) problems.push(`頁數=${w1.slideCount}（預期 2）`);
     if (!(w1.elCount >= 3)) problems.push(`元素數=${w1.elCount}（預期 >=3）`);
     if (!String(w1.firstText).includes('降級鎖語料')) problems.push(`首頁文字非語料：「${w1.firstText}」`);
-    if (w1.chunkUsed || w1.chunkModuleLoaded) problems.push(`無分塊態卻執行到分塊代碼（used=${w1.chunkUsed} loaded=${w1.chunkModuleLoaded}）`);
+    if (w1.chunkUsed || w1.chunkModuleLoaded) problems.push(`閘門關閉態卻執行到分塊代碼（used=${w1.chunkUsed} loaded=${w1.chunkModuleLoaded}）`);
     const errs = unexpectedErrors();
     if (errs.length) problems.push(`非預期 console 錯誤／未捕獲例外 ${errs.length} 則：${errs.slice(0, 2).join(' ; ')}`);
-    // 白名單數量核對：被免責的 404 噪音筆數必須與實際發出的降級探測請求數一致，
-    // 否則就是有人把真錯誤塞進這個 bucket 混水摸魚。
-    if (cdp.chunkNetErrors.length > pptxReqs.length) {
-      problems.push(`分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 分塊請求 ${pptxReqs.length} 次＝白名單被濫用`);
+    if (cdp.chunkNetErrors.length > pptxReqsClosed.length) {
+      problems.push(`分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 分塊請求 ${pptxReqsClosed.length} 次＝白名單被濫用`);
     }
-    lamp('W1 無分塊態開 .pptx 成功走 JS 路徑＋零非預期錯誤', problems.length === 0,
+    lamp('W1 線上態開 .pptx 成功走 JS 路徑＋零非預期錯誤', problems.length === 0,
       problems.length ? problems.join('｜')
-        : `3 次開檔全成功、${w1.slideCount} 頁/${w1.elCount} 物件、來源=JS 解析器、降級探測 404 ${cdp.chunkNetErrors.length} 則（已與請求數對帳）`);
+        : `3 次開檔全成功、${w1.slideCount} 頁/${w1.elCount} 物件、來源=JS 解析器、分塊代碼零執行`);
   }
+  lamp('W2 線上態零請求鎖（閘門關閉→完全不打分塊請求）', pptxReqsClosed.length === 0,
+    `3 次開檔 → 分塊請求 ${pptxReqsClosed.length} 次（預期 0；少了外層閘門每發一次必然失敗的請求就在 Chrome 留 1 則 console error）`);
 
-  const w2Problems = [];
-  if (pptxReqs.length !== 1) {
-    w2Problems.push(`對 pkg-pptx 膠水管線的請求數=${pptxReqs.length}（預期恰好 1：3 次開檔只該打一次必然失敗的探測）`);
+  // ════════════ 組二：降級鎖＋快取鎖（打開能力閘門、分塊仍缺件）════════════
+  // 這組打的才是內層鎖：閘門放行後，分塊缺件必須透明降級回 JS 解析器且只打一次請求。
+  const gateOn = await setGate(true);
+  if (gateOn !== GATE_ON) {
+    console.error(`✋ 自證失敗：聲明已打開能力閘門，實讀 window.QUIRE_WASM_CHUNKS=${gateOn}＝態不符，拒絕結算`);
+    cleanup(); process.exit(2);
   }
-  if (pptxReqs.length && !pptxReqs.every((r) => r.status === 404)) {
-    w2Problems.push(`探測狀態碼非 404：${pptxReqs.map((r) => r.status).join('/')}＝無分塊態前提可疑`);
+  resetLogs();
+  const degraded = await cdp.eval(`(async () => {
+    const bytes = new Uint8Array(${PPTX_LITERAL});
+    const opens = [];
+    for (let i = 0; i < 3; i++) opens.push(Boolean(await window.QSlidesShell.openFile(bytes, 'wasm-chunks-probe.pptx')));
+    const st = window.QSlidesShell.core.getState();
+    return {
+      opens,
+      slideCount: st.slides.length,
+      elCount: st.slides.reduce((a, s) => a + (s.elements ? s.elements.length : 0), 0),
+      firstText: (st.slides[0] && st.slides[0].elements || []).map((e) => e.text || '').filter(Boolean)[0] || '',
+      chunkUsed: window.__wasmChunkUsed || 0,
+    };
+  })()`);
+  const pptxReqsOpen = chunkRequests(/vendor\/pkg-pptx\/quire_web_pptx\.js/);
+  const w2b = degraded.value || {};
+  const w2bProblems = [];
+  if (degraded.__ex) w2bProblems.push(`頁面例外：${degraded.__ex}`);
+  if (!(w2b.opens || []).every(Boolean)) w2bProblems.push(`openFile 回報失敗：${JSON.stringify(w2b.opens)}（降級鎖失效＝用戶開不了檔）`);
+  if (!(w2b.slideCount >= 2)) w2bProblems.push(`頁數=${w2b.slideCount}（預期 2＝降級後內容仍正確）`);
+  if (!(w2b.elCount >= 3)) w2bProblems.push(`元素數=${w2b.elCount}（預期 >=3）`);
+  if (!String(w2b.firstText).includes('降級鎖語料')) w2bProblems.push(`首頁文字非語料：「${w2b.firstText}」`);
+  if (w2b.chunkUsed) w2bProblems.push(`分塊缺件卻執行到分塊代碼（used=${w2b.chunkUsed}）`);
+  if (pptxReqsOpen.length !== 1) {
+    w2bProblems.push(`對膠水管線的請求數=${pptxReqsOpen.length}（預期恰好 1：3 次開檔只該打一次，_chunkUnavailable 快取必須生效）`);
   }
-  lamp('W2 _chunkUnavailable 快取鎖（3 次開檔→分塊請求恰好 1 次）', w2Problems.length === 0,
-    w2Problems.join('｜') || `3 次開檔 → 請求 1 次（狀態碼 ${pptxReqs.map((r) => r.status).join('/')}）`);
+  if (pptxReqsOpen.length && !pptxReqsOpen.every((r) => r.status === 404)) {
+    w2bProblems.push(`探測狀態碼非 404：${pptxReqsOpen.map((r) => r.status).join('/')}＝分塊缺件前提可疑`);
+  }
+  const errsW2b = unexpectedErrors();
+  if (errsW2b.length) w2bProblems.push(`非預期 console 錯誤 ${errsW2b.length} 則：${errsW2b.slice(0, 2).join(' ; ')}`);
+  if (cdp.chunkNetErrors.length > pptxReqsOpen.length) {
+    w2bProblems.push(`分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 分塊請求 ${pptxReqsOpen.length} 次＝白名單被濫用`);
+  }
+  lamp('W2b 降級鎖＋快取鎖（閘門開、分塊缺件：仍走 JS 路徑且只打 1 次請求）', w2bProblems.length === 0,
+    w2bProblems.length ? w2bProblems.join('｜')
+      : `3 次開檔全成功、${w2b.slideCount} 頁/${w2b.elCount} 物件、請求恰好 1 次（狀態碼 ${pptxReqsOpen.map((r) => r.status).join('/')}）、404 噪音 ${cdp.chunkNetErrors.length} 則已與請求數對帳`);
 
-  // ════════════ W3：假分塊態（記憶體疊加層注入形結構合法的 stub）════════════
+  // ════════════ W3：假分塊態（閘門開＋記憶體疊加層注入形結構合法的 stub）════════════
   // 重新載入頁面是**產品語義**而非測試旁路：分塊可用性快取屬單頁生命週期，重新載入
   // 即重新探測（模組層 `_chunkPromise`／`_chunkUnavailable` 隨文件重生）。
   overlay.set(PPTX_CHUNK_URL, PPTX_STUB_SRC);
   if (!await loadPage(`${BASE}/slides.html`)) {
     lamp('W3 假分塊態走 wasm 路徑', false, '注入後 slides.html 載入逾時');
   } else {
-    resetLogs();
-    const w3 = await cdp.eval(`(async () => {
-      const bytes = new Uint8Array(${PPTX_LITERAL});
-      const ok = Boolean(await window.QSlidesShell.openFile(bytes, 'wasm-chunks-probe.pptx'));
-      const st = window.QSlidesShell.core.getState();
-      const texts = st.slides.flatMap((s) => (s.elements || []).map((e) => e.text || e.placeholderLabel || ''));
-      return {
-        ok,
-        slideCount: st.slides.length,
-        texts,
-        kinds: st.slides.flatMap((s) => (s.elements || []).map((e) => e.kind)),
-        loaded: window.__wasmChunkModuleLoaded || 0,
-        init: window.__wasmChunkInitCalls || 0,
-        used: window.__wasmChunkUsed || 0,
-        freed: window.__wasmChunkFree || 0,
-      };
-    })()`);
-    const problems = [];
-    if (w3.__ex) problems.push(`頁面例外：${w3.__ex}`);
-    const v = w3.value || {};
-    if (!v.ok) problems.push('openFile 回傳 false（分塊在場卻開不了檔）');
-    if (!(v.loaded > 0)) problems.push('stub 模組從未被打入＝分塊路徑是進不去的死代碼');
-    if (!(v.init > 0)) problems.push('膠水管線 default() 未被呼叫＝初始化沒跑');
-    if (!(v.used > 0)) problems.push('WasmPptxDoc 未被 new＝分塊在場卻沒走 wasm');
-    if (!(v.freed > 0)) problems.push('doc.free() 未被呼叫＝資源釋放路徑失靈');
-    if (!v.texts.some((t) => String(t).includes('WASM_CHUNK_STUB_SENTINEL'))) {
-      problems.push(`內容非 stub 產出（可能偷偷走回 JS 解析器）：${JSON.stringify(v.texts).slice(0, 160)}`);
+    // 重新載入後旗標隨文件重生而消失 → 再次打開閘門（同一自證口徑）。
+    const gate3 = await setGate(true);
+    if (gate3 !== GATE_ON) {
+      lamp('W3 假分塊態：開檔走 wasm 路徑', false, `能力閘門未能重新打開（實讀 ${gate3}）`);
+    } else {
+      resetLogs();
+      const w3 = await cdp.eval(`(async () => {
+        const bytes = new Uint8Array(${PPTX_LITERAL});
+        const ok = Boolean(await window.QSlidesShell.openFile(bytes, 'wasm-chunks-probe.pptx'));
+        const st = window.QSlidesShell.core.getState();
+        const texts = st.slides.flatMap((s) => (s.elements || []).map((e) => e.text || e.placeholderLabel || ''));
+        return {
+          ok,
+          slideCount: st.slides.length,
+          texts,
+          kinds: st.slides.flatMap((s) => (s.elements || []).map((e) => e.kind)),
+          loaded: window.__wasmChunkModuleLoaded || 0,
+          init: window.__wasmChunkInitCalls || 0,
+          used: window.__wasmChunkUsed || 0,
+          freed: window.__wasmChunkFree || 0,
+        };
+      })()`);
+      const problems = [];
+      if (w3.__ex) problems.push(`頁面例外：${w3.__ex}`);
+      const v = w3.value || {};
+      if (!v.ok) problems.push('openFile 回傳 false（分塊在場卻開不了檔）');
+      if (!(v.loaded > 0)) problems.push('stub 模組從未被打入＝分塊路徑是進不去的死代碼');
+      if (!(v.init > 0)) problems.push('膠水管線 default() 未被呼叫＝初始化沒跑');
+      if (!(v.used > 0)) problems.push('WasmPptxDoc 未被 new＝分塊在場卻沒走 wasm');
+      if (!(v.freed > 0)) problems.push('doc.free() 未被呼叫＝資源釋放路徑失靈');
+      if (!v.texts.some((t) => String(t).includes('WASM_CHUNK_STUB_SENTINEL'))) {
+        problems.push(`內容非 stub 產出（可能偷偷走回 JS 解析器）：${JSON.stringify(v.texts).slice(0, 160)}`);
+      }
+      if (!(v.slideCount >= 1)) problems.push('簡報 0 頁');
+      const errs3 = unexpectedErrors();
+      if (errs3.length) problems.push(`非預期 console 錯誤 ${errs3.length} 則：${errs3.slice(0, 2).join(' ; ')}`);
+      lamp('W3 假分塊態：開檔走 wasm 路徑（stub 四旗標＋內容可判別）＋零非預期錯誤', problems.length === 0,
+        problems.length ? problems.join('｜')
+          : `打入=${v.loaded} init=${v.init} new=${v.used} free=${v.freed}、內容含 SENTINEL、元素型=${[...new Set(v.kinds || [])].join('/')}`);
+      const w3reqs = chunkRequests(/vendor\/pkg-pptx\/quire_web_pptx\.js/);
+      lamp('W3b 假分塊態確實以 200 打到分塊路由（非降級冒充）',
+        w3reqs.length >= 1 && w3reqs.every((r) => r.status === 200),
+        `分塊請求 ${w3reqs.length} 次，狀態碼 ${w3reqs.map((r) => r.status).join('/') || '（無）'}`);
     }
-    if (!(v.slideCount >= 1)) problems.push('簡報 0 頁');
-    const errs = unexpectedErrors();
-    if (errs.length) problems.push(`非預期 console 錯誤 ${errs.length} 則：${errs.slice(0, 2).join(' ; ')}`);
-    const w3reqs = chunkRequests(/vendor\/pkg-pptx\/quire_web_pptx\.js/);
-    lamp('W3 假分塊態：開檔走 wasm 路徑（stub 四旗標＋內容可判別）＋零非預期錯誤', problems.length === 0,
-      problems.length ? problems.join('｜')
-        : `打入=${v.loaded} init=${v.init} new=${v.used} free=${v.freed}、內容含 SENTINEL、元素型=${[...new Set(v.kinds || [])].join('/')}`);
-    lamp('W3b 假分塊態確實以 200 打到分塊路由（非降級冒充）',
-      w3reqs.length >= 1 && w3reqs.every((r) => r.status === 200),
-      `分塊請求 ${w3reqs.length} 次，狀態碼 ${w3reqs.map((r) => r.status).join('/') || '（無）'}`);
   }
   overlay.delete(PPTX_CHUNK_URL);
 
-  // ════════════ W4：xlsx 同型最小化臂 ════════════
+  // ════════════ 組三：xlsx 同型（線上態＋降級鎖最小化臂）════════════
   if (!await loadPage(`${BASE}/sheet.html`)) {
-    lamp('W4 xlsx 無分塊態開檔成功走 JS 路徑', false, 'sheet.html 載入逾時（window.QSheetShell 未掛上）');
+    lamp('W4 xlsx 線上態開檔成功走 JS 路徑', false, 'sheet.html 載入逾時（window.QSheetShell 未掛上）');
   } else {
-    resetLogs();
-    const w4 = await cdp.eval(`(async () => {
-      const bytes = new Uint8Array(${XLSX_LITERAL});
-      // 留意：QSheetShell.openFile 走 openFileBytes，它**不回傳值**（Slides 那側回傳
-      // 布林）。故本燈不拿回傳值當判準——改用「模型真的被換掉」這條可觀察事實：檔名、
-      // 工作表名、格內容三者都要變成語料內容（換檔名 3 次也是為了能辨認最後一次真的生效）。
-      const names = ['wasm-chunks-probe-0.xlsx', 'wasm-chunks-probe-1.xlsx', 'wasm-chunks-probe-2.xlsx'];
-      for (const nm of names) await window.QSheetShell.openFile(bytes, nm);
-      const st = window.QSheetShell.getState();
-      const sheet = window.QSheetShell.core.activeSheet;
-      const cells = [];
-      if (sheet && sheet.cells) for (const [k, val] of sheet.cells) cells.push(k + '=' + (val && val.raw));
-      return {
-        fileName: st.fileName || '',
-        sheetNames: st.sheetNames || [],
-        cells,
-        used: window.__xlsxChunkUsed || 0,
-      };
-    })()`);
-    const xlsxReqs = chunkRequests(/vendor\/pkg-xlsx\/quire_web_xlsx\.js/);
-    const problems = [];
-    if (w4.__ex) problems.push(`頁面例外：${w4.__ex}`);
-    const v = w4.value || {};
-    if (!String(v.fileName).includes('wasm-chunks-probe-2')) problems.push(`最後一次開檔未生效（fileName=${v.fileName}）`);
-    if (!(v.sheetNames || []).length) problems.push('工作表清單為空');
-    const got = (v.cells || []).join(',');
-    if (!got.includes('降級鎖')) problems.push(`格內容非語料：${got.slice(0, 120) || '（0 格）'}`);
-    if (v.used) problems.push(`無分塊態卻執行到 xlsx 分塊代碼（used=${v.used}）`);
-    const errs = unexpectedErrors();
-    if (errs.length) problems.push(`非預期 console 錯誤 ${errs.length} 則：${errs.slice(0, 2).join(' ; ')}`);
-    if (cdp.chunkNetErrors.length > xlsxReqs.length) {
-      problems.push(`xlsx 分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 請求 ${xlsxReqs.length} 次＝白名單被濫用`);
-    }
-    lamp('W4 xlsx 無分塊態開檔成功走 JS 路徑＋零非預期錯誤', problems.length === 0,
-      problems.length ? problems.join('｜')
-        : `3 次開檔皆生效（fileName=${v.fileName}）、工作表=${(v.sheetNames || []).join('/')}、格=${got.slice(0, 48)}`);
+    const gate4 = await readGate();
+    if (!gateClosed(gate4)) {
+      lamp('W4 xlsx 線上態開檔成功走 JS 路徑', false, `預設閘門旗標非關閉（實得 ${gate4}）`);
+    } else {
+      resetLogs();
+      const w4 = await cdp.eval(`(async () => {
+        const bytes = new Uint8Array(${XLSX_LITERAL});
+        // 留意：QSheetShell.openFile 走 openFileBytes，它**不回傳值**（Slides 那側回傳
+        // 布林）。故本燈不拿回傳值當判準——改用「模型真的被換掉」這條可觀察事實：檔名、
+        // 工作表名、格內容三者都要變成語料內容（換檔名 3 次也是為了能辨認最後一次真的生效）。
+        const names = ['wasm-chunks-probe-0.xlsx', 'wasm-chunks-probe-1.xlsx', 'wasm-chunks-probe-2.xlsx'];
+        for (const nm of names) await window.QSheetShell.openFile(bytes, nm);
+        const st = window.QSheetShell.getState();
+        const sheet = window.QSheetShell.core.activeSheet;
+        const cells = [];
+        if (sheet && sheet.cells) for (const [k, val] of sheet.cells) cells.push(k + '=' + (val && val.raw));
+        return {
+          fileName: st.fileName || '',
+          sheetNames: st.sheetNames || [],
+          cells,
+          used: window.__xlsxChunkUsed || 0,
+        };
+      })()`);
+      const xlsxReqsClosed = chunkRequests(/vendor\/pkg-xlsx\/quire_web_xlsx\.js/);
+      const problems = [];
+      if (w4.__ex) problems.push(`頁面例外：${w4.__ex}`);
+      const v = w4.value || {};
+      if (!String(v.fileName).includes('wasm-chunks-probe-2')) problems.push(`最後一次開檔未生效（fileName=${v.fileName}）`);
+      if (!(v.sheetNames || []).length) problems.push('工作表清單為空');
+      const got = (v.cells || []).join(',');
+      if (!got.includes('降級鎖')) problems.push(`格內容非語料：${got.slice(0, 120) || '（0 格）'}`);
+      if (v.used) problems.push(`閘門關閉態卻執行到 xlsx 分塊代碼（used=${v.used}）`);
+      const errs4 = unexpectedErrors();
+      if (errs4.length) problems.push(`非預期 console 錯誤 ${errs4.length} 則：${errs4.slice(0, 2).join(' ; ')}`);
+      if (cdp.chunkNetErrors.length > xlsxReqsClosed.length) {
+        problems.push(`xlsx 分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 請求 ${xlsxReqsClosed.length} 次＝白名單被濫用`);
+      }
+      lamp('W4 xlsx 線上態開檔成功走 JS 路徑＋零請求＋零非預期錯誤', problems.length === 0 && xlsxReqsClosed.length === 0,
+        problems.length ? problems.join('｜')
+          : `3 次開檔皆生效（fileName=${v.fileName}）、工作表=${(v.sheetNames || []).join('/')}、分塊請求 ${xlsxReqsClosed.length} 次（預期 0）`);
 
-    const xProblems = [];
-    if (xlsxReqs.length !== 1) xProblems.push(`對 pkg-xlsx 膠水管線的請求數=${xlsxReqs.length}（預期恰好 1）`);
-    if (xlsxReqs.length && !xlsxReqs.every((r) => r.status === 404)) {
-      xProblems.push(`探測狀態碼非 404：${xlsxReqs.map((r) => r.status).join('/')}`);
+      // xlsx 降級鎖最小化臂（卡面「同型最小化一臂即可」）：開閘門、分塊缺件。
+      const gateX = await setGate(true);
+      if (gateX !== GATE_ON) {
+        lamp('W4b xlsx 降級鎖＋快取鎖', false, `能力閘門未能打開（實讀 ${gateX}）`);
+      } else {
+        resetLogs();
+        const w4b = await cdp.eval(`(async () => {
+          const bytes = new Uint8Array(${XLSX_LITERAL});
+          const names = ['wasm-chunks-probe-b0.xlsx', 'wasm-chunks-probe-b1.xlsx', 'wasm-chunks-probe-b2.xlsx'];
+          for (const nm of names) await window.QSheetShell.openFile(bytes, nm);
+          const st = window.QSheetShell.getState();
+          const sheet = window.QSheetShell.core.activeSheet;
+          const cells = [];
+          if (sheet && sheet.cells) for (const [k, val] of sheet.cells) cells.push(k + '=' + (val && val.raw));
+          return {
+            fileName: st.fileName || '',
+            cells,
+            used: window.__xlsxChunkUsed || 0,
+          };
+        })()`);
+        const xlsxReqsOpen = chunkRequests(/vendor\/pkg-xlsx\/quire_web_xlsx\.js/);
+        const xProblems = [];
+        if (w4b.__ex) xProblems.push(`頁面例外：${w4b.__ex}`);
+        const xv = w4b.value || {};
+        if (!String(xv.fileName).includes('wasm-chunks-probe-b2')) xProblems.push(`閘門開後開檔失效（fileName=${xv.fileName}）＝降級鎖失效`);
+        const xgot = (xv.cells || []).join(',');
+        if (!xgot.includes('降級鎖')) xProblems.push(`降級後格內容非語料：${xgot.slice(0, 120) || '（0 格）'}`);
+        if (xv.used) xProblems.push(`分塊缺件卻執行到 xlsx 分塊代碼（used=${xv.used}）`);
+        if (xlsxReqsOpen.length !== 1) xProblems.push(`對 pkg-xlsx 膠水管線的請求數=${xlsxReqsOpen.length}（預期恰好 1）`);
+        if (xlsxReqsOpen.length && !xlsxReqsOpen.every((r) => r.status === 404)) {
+          xProblems.push(`探測狀態碼非 404：${xlsxReqsOpen.map((r) => r.status).join('/')}`);
+        }
+        const errsX = unexpectedErrors();
+        if (errsX.length) xProblems.push(`非預期 console 錯誤 ${errsX.length} 則：${errsX.slice(0, 2).join(' ; ')}`);
+        if (cdp.chunkNetErrors.length > xlsxReqsOpen.length) {
+          xProblems.push(`xlsx 分塊 404 噪音 ${cdp.chunkNetErrors.length} 則 > 請求 ${xlsxReqsOpen.length} 次＝白名單被濫用`);
+        }
+        lamp('W4b xlsx 降級鎖＋快取鎖（閘門開、分塊缺件：仍走 JS 路徑且只打 1 次請求）', xProblems.length === 0,
+          xProblems.length ? xProblems.join('｜')
+            : `3 次開檔皆生效、請求恰好 1 次（狀態碼 ${xlsxReqsOpen.map((r) => r.status).join('/')}）`);
+      }
     }
-    lamp('W4b xlsx 快取鎖（3 次開檔→分塊請求恰好 1 次）', xProblems.length === 0,
-      xProblems.join('｜') || `3 次開檔 → 請求 1 次（狀態碼 ${xlsxReqs.map((r) => r.status).join('/')}）`);
   }
 
   const failed = results.filter((r) => !r.ok);
@@ -602,7 +727,12 @@ try {
     try {
       fs.mkdirSync(path.dirname(OUT), { recursive: true });
       fs.writeFileSync(OUT, JSON.stringify({
-        arm: BUGGY ? 'BUGGY' : 'GOOD', root: realRoot, state, results,
+        arm: BUGGY ? 'BUGGY' : 'GOOD', root: realRoot, state,
+        counts: {
+          pptxReqsGateClosed: pptxReqsClosed.length,
+          pptxReqsGateOpen: pptxReqsOpen.length,
+        },
+        results,
       }, null, 2));
     } catch (e) { console.error(`（逐燈 JSON 匯出失敗：${e.message}）`); }
   }

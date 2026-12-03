@@ -819,6 +819,27 @@ function validatePptxFile(name, byteLength) {
   return { ok: true, norm };
 }
 
+/**
+ * 路線二（按需 Wasm 分塊）的**能力閘門**：分塊資產（vendor/pkg-pptx/）尚未發佈，且
+ * 部署端目前沒有抓取分塊的步驟（PM 另開 fetch 閘門卡），所以預設**不發**那個必然 404
+ * 的探測請求。理由不是潔癖：實測（本卡 experiments 量測）動態 import／GET／HEAD 三種
+ * 探測方式在 Chrome 一律留下 1 則「Failed to load resource: 404」console error——也就是
+ * 用戶每次開 .pptx 都會吃一次無意義的網路往返＋一條 console 錯誤，並會把本站既有的
+ * 「零 console 錯誤」閘門（hf_slides_thumb_probe T7）打成紅燈。探測方式無解（HEAD 也報），
+ * 唯一零噪音的做法就是「資產沒部署就根本不打那個請求」。
+ *
+ * 啟用契約（交給 fetch 閘門卡承接）：部署端把分塊放進 vendor/pkg-pptx/ 的**同時**，於
+ * 頁面設定 `window.QUIRE_WASM_CHUNKS = { pptx: true }`（或由 fetch 閘門產出的開檔旗標
+ * 注入）。旗標為真而分塊實際缺件時，adapter 照舊誠實降級／非法檔誠實拋錯，語義不變。
+ * 口徑：降級可用、分塊待部署。
+ */
+function pptxChunksEnabled() {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.QUIRE_WASM_CHUNKS
+      && window.QUIRE_WASM_CHUNKS.pptx);
+  } catch { return false; }
+}
+
 async function openPptxFile(bytes, name) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
   const v = validatePptxFile(name || 'presentation.pptx', u8.byteLength);
@@ -827,9 +848,8 @@ async function openPptxFile(bytes, name) {
     return false;
   }
   try {
-    // 路線二（按需 Wasm 分塊）：先試 vendor/pkg-pptx/ 的 Rust 分塊，未部署時 adapter
-    // 回傳 null → `||` 落回既有 JS 解析器（降級可用、分塊待部署）。
-    const doc = (await pptxWasmMod.tryImportPptxViaWasm?.(u8, v.norm)) || (await importPptxBytes(u8, v.norm));
+    // 分塊在能力閘門放行時才試；未部署（預設態）回傳 null → `||` 落回既有 JS 解析器。
+    const doc = (pptxChunksEnabled() && (await pptxWasmMod.tryImportPptxViaWasm?.(u8, v.norm))) || (await importPptxBytes(u8, v.norm));
     core.loadPresentation(doc);
     if (doc.lossyImport) {
       const summary = formatUnsupportedItems(doc.unsupported).join('；');

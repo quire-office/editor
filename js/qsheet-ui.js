@@ -891,14 +891,27 @@ function openFindBar() {
   findQ.select();
 }
 
+/**
+ * 路線二（按需 Wasm 分塊）的**能力閘門**（與 js/qslides-ui.js 的 pptxChunksEnabled 同型、
+ * 同一契約）：分塊資產（vendor/pkg-xlsx/）尚未發佈、部署端也沒有抓取步驟，故預設不發
+ * 那個必然 404 的探測請求——實測動態 import／GET／HEAD 三種探測在 Chrome 一律留一則
+ * 「Failed to load resource: 404」console error，用戶每次開 .xlsx 都會白吃一次網路往返
+ * 與一條 console 錯誤。啟用契約：部署端放進分塊的同時設 `window.QUIRE_WASM_CHUNKS.xlsx`。
+ */
+function xlsxChunksEnabled() {
+  try {
+    return Boolean(typeof window !== 'undefined' && window.QUIRE_WASM_CHUNKS
+      && window.QUIRE_WASM_CHUNKS.xlsx);
+  } catch { return false; }
+}
+
 async function openFileBytes(bytes, name) {
   try {
     const cleanName = typeof normalizeSheetFileName === 'function'
       ? normalizeSheetFileName(name)
       : String(name || '').trim();
-    // 路線二（按需 Wasm 分塊）：.xlsx 先試 vendor/pkg-xlsx/ 的 Rust 分塊，未部署時
-    // adapter 回傳 null → `||` 落回既有 JS 解析器（降級可用、分塊待部署）。
-    const wasmWb = cleanName.toLowerCase().endsWith('.xlsx')
+    // 分塊在能力閘門放行時才試；未部署（預設態）回傳 null → `||` 原樣落回既有三條分支。
+    const wasmWb = (xlsxChunksEnabled() && cleanName.toLowerCase().endsWith('.xlsx'))
       ? await xlsxWasmMod.tryImportXlsxViaWasm?.(bytes, cleanName, createEmptySheet)
       : null;
     const wb = wasmWb || (typeof importSheetFileBytes === 'function'
