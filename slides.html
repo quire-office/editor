@@ -10,95 +10,490 @@
   <link rel="stylesheet" href="./css/slides.css">
 </head>
 <body>
+<!-- Quire Slides 專屬 24×24 多色分層 Fluent UI SVG 圖示庫（HTML5 原生 SVG，零外部依賴） -->
+<svg style="display:none;" aria-hidden="true">
+  <defs>
+    <symbol id="qp-ico-save" viewBox="0 0 24 24" fill="none">
+      <path d="M4.5 3.5h12.2l3.8 3.8V19.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" fill="#FCECE7" stroke="#C43E1C" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M7.5 3.5h8v5a.8.8 0 0 1-.8.8H8.3a.8.8 0 0 1-.8-.8v-5Z" fill="#FFFFFF" stroke="#C43E1C" stroke-width="1.3"/>
+      <rect x="7" y="13" width="10" height="7.5" rx="0.8" fill="#FFFFFF" stroke="#C43E1C" stroke-width="1.3"/>
+      <path d="M9.5 16h5" stroke="#F3835D" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-undo" viewBox="0 0 24 24" fill="none">
+      <path d="M8.5 6.5 4 10.5l4.5 4" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4.5 10.5H14a5.5 5.5 0 1 1 0 11h-3.5" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-redo" viewBox="0 0 24 24" fill="none">
+      <path d="M15.5 6.5 20 10.5l-4.5 4" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M19.5 10.5H10a5.5 5.5 0 1 0 0 11h3.5" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-open" viewBox="0 0 24 24" fill="none">
+      <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.3l1.7 2H19.5A1.5 1.5 0 0 1 21 8.5V10H3V6.5Z" fill="#F2C864" stroke="#B7791F" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M2.6 10.5h18.8a1 1 0 0 1 .96 1.27l-1.8 6.5a1.5 1.5 0 0 1-1.45 1.1H4.9a1.5 1.5 0 0 1-1.45-1.1l-1.8-6.5a1 1 0 0 1 .95-1.27Z" fill="#FBE39D" stroke="#B7791F" stroke-width="1.4" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-new-file" viewBox="0 0 24 24" fill="none">
+      <path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M14 3v4a1 1 0 0 0 1 1h4" fill="#FCECE7" stroke="#5B626A" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M8.5 13h7M8.5 16.5h5" stroke="#C43E1C" stroke-width="1.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-paste" viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="4.5" width="12.5" height="16" rx="1.8" fill="#F4D284" stroke="#B7791F" stroke-width="1.4"/>
+      <path d="M7.5 3h5.5a1 1 0 0 1 1 1v1.8h-7.5V4a1 1 0 0 1 1-1Z" fill="#D2D0CE" stroke="#605E5C" stroke-width="1.3"/>
+      <path d="M10.5 9.5h7l2.5 2.5v8.5a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M12.5 14h5M12.5 17h4" stroke="#C43E1C" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-cut" viewBox="0 0 24 24" fill="none">
+      <circle cx="6.5" cy="17.5" r="2.6" stroke="#C43E1C" stroke-width="1.5"/>
+      <circle cx="17.5" cy="17.5" r="2.6" stroke="#C43E1C" stroke-width="1.5"/>
+      <path d="M8.3 15.4 16.5 4.5M15.7 15.4 7.5 4.5" stroke="#5B626A" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-copy" viewBox="0 0 24 24" fill="none">
+      <rect x="4.5" y="3.5" width="10.5" height="13.5" rx="1.2" fill="#F5F7FA" stroke="#605E5C" stroke-width="1.4"/>
+      <rect x="9" y="7" width="10.5" height="13.5" rx="1.2" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <path d="M11.5 11h5.5M11.5 14h5.5M11.5 17h3.5" stroke="#C43E1C" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-new-slide" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="6" width="17" height="13" rx="1.6" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <path d="M7 11.5h10M7 15h6" stroke="#8A8886" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M6.5 2.5v4.5M4.2 4.8h4.6M4.9 3.2l3.2 3.2M8.1 3.2 4.9 6.4" stroke="#E5A93C" stroke-width="1.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-dup-slide" viewBox="0 0 24 24" fill="none">
+      <rect x="3" y="4.5" width="13.5" height="10" rx="1.4" fill="#F5F5F5" stroke="#8A8886" stroke-width="1.3"/>
+      <rect x="7.5" y="9.5" width="13.5" height="10" rx="1.4" fill="#FFFFFF" stroke="#C43E1C" stroke-width="1.4"/>
+      <path d="M10.5 14h7.5M10.5 16.8h4.5" stroke="#5B626A" stroke-width="1.25" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-move-up" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="6" width="12" height="12" rx="1.4" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.35"/>
+      <path d="M18.5 17V7m0 0-2.6 2.8M18.5 7l2.6 2.8" stroke="#C43E1C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-move-down" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="6" width="12" height="12" rx="1.4" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.35"/>
+      <path d="M18.5 7v10m0 0-2.6-2.8m2.6 2.8 2.6-2.8" stroke="#C43E1C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-del-slide" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="5.5" width="17" height="13" rx="1.5" fill="#FCE4E8" stroke="#C4314B" stroke-width="1.4"/>
+      <path d="M9.5 9.5 14.5 14.5M14.5 9.5l-5 5" stroke="#C4314B" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-bold" viewBox="0 0 24 24" fill="none">
+      <path d="M7 5h5.8a3.4 3.4 0 0 1 0 6.8H7V5Zm0 6.8h6.5a3.7 3.7 0 0 1 0 7.4H7v-7.4Z" stroke="#242424" stroke-width="2.2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-italic" viewBox="0 0 24 24" fill="none">
+      <path d="M10.5 5h6M7.5 19h6M13.8 5l-3.6 14" stroke="#242424" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-font-grow" viewBox="0 0 24 24" fill="none">
+      <path d="M4.5 19 9.5 6h1.4l5 13M6.3 14.8h7.8" stroke="#242424" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M16 9.5 18.5 6.5 21 9.5" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-font-shrink" viewBox="0 0 24 24" fill="none">
+      <path d="M5.5 19 9.8 8h1.2l4.3 11M7.1 15.3h6.6" stroke="#242424" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M16 9.5 18.5 12.5 21 9.5" stroke="#C43E1C" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-align-left" viewBox="0 0 24 24" fill="none">
+      <path d="M4 6h16M4 10h11M4 14h15M4 18h10" stroke="#484644" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-align-center" viewBox="0 0 24 24" fill="none">
+      <path d="M4 6h16M6.5 10h11M4.5 14h15M7 18h10" stroke="#484644" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-align-right" viewBox="0 0 24 24" fill="none">
+      <path d="M4 6h16M9 10h11M5 14h15M10 18h10" stroke="#484644" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-textbox" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="5" width="17" height="14" rx="1.5" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <path d="M6.8 14 9.3 8.5 11.8 14M7.6 12.4h3.4" stroke="#185ABD" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M14 9.5h3.8M14 12h3.8M14 14.5h2.6" stroke="#8A8886" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-rect" viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="6" width="16" height="12" rx="1.5" fill="#FCECE7" stroke="#C43E1C" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="qp-ico-ellipse" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="7.5" fill="#DCEAFB" stroke="#185ABD" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="qp-ico-picture" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.8" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <circle cx="8.5" cy="9" r="1.6" fill="#F2C864"/>
+      <path d="M4.5 17.5 9.5 12l3.3 3.4 2.7-2.6 4 4.7H4.5Z" fill="#41A5EE" stroke="#185ABD" stroke-width="1.2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-arrange-front" viewBox="0 0 24 24" fill="none">
+      <rect x="9" y="9" width="11" height="11" rx="1.4" fill="#F3F2F1" stroke="#8A8886" stroke-width="1.3"/>
+      <rect x="4" y="4" width="11" height="11" rx="1.4" fill="#F4D284" stroke="#B7791F" stroke-width="1.4"/>
+    </symbol>
+    <symbol id="qp-ico-arrange-back" viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="4" width="11" height="11" rx="1.4" fill="#F4D284" stroke="#B7791F" stroke-width="1.4"/>
+      <rect x="9" y="9" width="11" height="11" rx="1.4" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+    </symbol>
+    <symbol id="qp-ico-table" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <rect x="3.5" y="4.5" width="17" height="4.2" rx="1.2" fill="#FCECE7" stroke="#C43E1C" stroke-width="1.3"/>
+      <path d="M3.5 14h17M9.2 8.7v10.8M14.8 8.7v10.8" stroke="#8A8886" stroke-width="1.2"/>
+    </symbol>
+    <symbol id="qp-ico-chart" viewBox="0 0 24 24" fill="none">
+      <rect x="4.5" y="11" width="3.8" height="9" rx="0.6" fill="#2B7CD3"/>
+      <rect x="10.1" y="5" width="3.8" height="15" rx="0.6" fill="#F2C864" stroke="#C98A2E" stroke-width="0.9"/>
+      <rect x="15.7" y="8.5" width="3.8" height="11.5" rx="0.6" fill="#C43E1C"/>
+      <path d="M3 20.2h18" stroke="#5B626A" stroke-width="1.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="qp-ico-present-start" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="4" width="17" height="12" rx="1.6" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <path d="M12 16v4M8.5 20h7" stroke="#5B626A" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M10 7.5 15.5 10 10 12.5V7.5Z" fill="#107C41" stroke="#107C41" stroke-width="1.2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-present-cur" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="4" width="17" height="12" rx="1.6" fill="#FCECE7" stroke="#C43E1C" stroke-width="1.4"/>
+      <path d="M12 16v4M8.5 20h7" stroke="#5B626A" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M10 7.5 15.5 10 10 12.5V7.5Z" fill="#C43E1C" stroke="#C43E1C" stroke-width="1.2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-slide-size" viewBox="0 0 24 24" fill="none">
+      <rect x="3.5" y="6" width="17" height="12" rx="1.4" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <path d="M6.5 9h3v3M17.5 15h-3v-3" stroke="#185ABD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="qp-ico-notes" viewBox="0 0 24 24" fill="none">
+      <rect x="4.5" y="3.5" width="15" height="17" rx="1.4" fill="#FFFFFF" stroke="#5B626A" stroke-width="1.4"/>
+      <rect x="7" y="6" width="10" height="5.5" rx="0.6" fill="#FCECE7" stroke="#C43E1C" stroke-width="1.1"/>
+      <path d="M7.5 14.5h9M7.5 17.5h6.5" stroke="#5B626A" stroke-width="1.3" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
 <div class="m365-shell">
-  <aside class="m365-rail" aria-label="Quire 應用程式切換">
-    <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>首頁</span>
-    </a>
-    <div class="m365-rail-divider" role="separator"></div>
-    <a class="m365-rail-item app-word" href="./index.html?app=word" title="Quire Docs（DOCX 文件）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>文件</span>
-    </a>
-    <a class="m365-rail-item app-excel" href="./index.html?app=sheet" title="Quire Sheets（XLSX 試算表）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>試算表</span>
-    </a>
-    <a class="m365-rail-item app-ppt active" href="./slides.html" aria-current="page" title="Quire Slides（PPTX 簡報）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>簡報</span>
-    </a>
-  </aside>
+  <quire-rail class="m365-rail" active="slides"><a class="m365-rail-item app-home" href="./index.html" aria-hidden="true"></a></quire-rail>
 
   <div class="m365-main">
     <div class="qp-root">
+      <!-- 1. 現代 M365 白底標題列與快速存取列 (QAT) -->
       <header class="qp-qat">
         <div class="qp-qat-left">
-          <a class="qp-brand" href="./index.html">
+          <a class="qp-brand" href="./index.html" title="返回 Quire 首頁">
             <svg viewBox="0 0 256 256" width="20" height="20" aria-hidden="true">
               <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
               <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
             </svg>
             <span>Quire 簡報</span>
           </a>
+          <button type="button" class="qp-qat-ico" id="qp-btn-save" data-cmd="file.savePptx" data-requirement="live" title="儲存為 .pptx (Ctrl+S)" aria-label="儲存 PPTX 簡報">
+            <svg viewBox="0 0 24 24"><use href="#qp-ico-save"></use></svg>
+          </button>
+          <button type="button" class="qp-qat-ico" data-cmd="edit.undo" data-requirement="live" title="復原 (Ctrl+Z)" aria-label="復原">
+            <svg viewBox="0 0 24 24"><use href="#qp-ico-undo"></use></svg>
+          </button>
+          <button type="button" class="qp-qat-ico" data-cmd="edit.redo" data-requirement="live" title="重做 (Ctrl+Y)" aria-label="重做">
+            <svg viewBox="0 0 24 24"><use href="#qp-ico-redo"></use></svg>
+          </button>
+          <button type="button" class="qp-qat-ico" data-cmd="view.presentFromStart" data-requirement="live" title="從首張投影片放映 (F5)" aria-label="從首張投影片放映">
+            <svg viewBox="0 0 24 24"><use href="#qp-ico-present-start"></use></svg>
+          </button>
+          <span class="qp-sep"></span>
           <button type="button" class="qp-btn" data-cmd="file.new" data-requirement="live" aria-label="新建空白簡報">新建</button>
-          <button type="button" class="qp-btn" data-cmd="file.open" data-requirement="live" aria-label="開啟 PPTX 簡報">開啟 .pptx</button>
-          <button type="button" class="qp-btn primary" id="qp-btn-save" data-cmd="file.savePptx" data-requirement="live" title="匯出 .pptx（支援文字、圖形、圖片、表格唯讀投影、超連結與備忘稿；含未支援物件之簡報將改走另存確認）" aria-label="儲存 PPTX 簡報">存為 .pptx</button>
+          <button type="button" class="qp-btn" data-cmd="file.open" data-requirement="live" aria-label="開啟 PPTX 簡報">開啟</button>
           <button type="button" class="qp-btn" id="qp-btn-saveas" data-cmd="file.saveAs" data-requirement="live" title="另存為 .pptx、獨立 HTML5、Markdown 或透過列印輸出 PDF" aria-label="另存新檔（可選多種格式）">另存新檔</button>
-          <button type="button" class="qp-btn" data-cmd="edit.undo" data-requirement="live" aria-label="復原">復原</button>
-          <button type="button" class="qp-btn" data-cmd="edit.redo" data-requirement="live" aria-label="重做">重做</button>
+        </div>
+        <div class="qp-qat-center">
           <input class="qp-filename" id="qp-filename" type="text" value="未命名簡報.pptx" aria-label="簡報檔名">
         </div>
         <div class="qp-qat-right">
-          <button type="button" class="qp-btn primary" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片開始放映 (F5)">開始放映</button>
+          <button type="button" class="qp-btn primary" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片開始放映 (F5)">▶ 開始放映</button>
         </div>
       </header>
 
-      <div class="qp-toolbar" role="toolbar" aria-label="簡報編輯工具列">
-        <button type="button" class="qp-btn" data-cmd="slide.add" data-requirement="live" aria-label="新增投影片">+ 新增投影片</button>
-        <button type="button" class="qp-btn" data-cmd="slide.duplicate" data-requirement="live" aria-label="複製目前投影片">複製頁</button>
-        <button type="button" class="qp-btn" data-cmd="slide.moveUp" data-requirement="live" aria-label="投影片上移">上移</button>
-        <button type="button" class="qp-btn" data-cmd="slide.moveDown" data-requirement="live" aria-label="投影片下移">下移</button>
-        <button type="button" class="qp-btn" data-cmd="slide.delete" data-requirement="live" aria-label="刪除目前投影片">刪除頁</button>
-        <span class="qp-sep"></span>
-        <button type="button" class="qp-btn" data-cmd="insert.text" data-requirement="live" aria-label="插入文字方塊">文字方塊</button>
-        <button type="button" class="qp-btn" data-cmd="insert.rect" data-requirement="live" aria-label="插入矩形">矩形</button>
-        <button type="button" class="qp-btn" data-cmd="insert.ellipse" data-requirement="live" aria-label="插入圓形">圓形</button>
-        <button type="button" class="qp-btn" data-cmd="insert.image" data-requirement="live" aria-label="插入圖片">圖片</button>
-        <span class="qp-sep"></span>
-        <select class="qp-select" id="qp-font-size" aria-label="字級">
-          <option value="14">14 pt</option>
-          <option value="18">18 pt</option>
-          <option value="20" selected>20 pt</option>
-          <option value="24">24 pt</option>
-          <option value="32">32 pt</option>
-          <option value="44">44 pt</option>
-        </select>
-        <button type="button" class="qp-btn" data-cmd="element.bold" data-requirement="live" aria-label="粗體"><strong>B</strong></button>
-        <button type="button" class="qp-btn" data-cmd="element.italic" data-requirement="live" aria-label="斜體"><em>I</em></button>
-        <input class="qp-color" id="qp-text-color" type="color" value="#111827" title="文字色彩" aria-label="文字色彩">
-        <input class="qp-color" id="qp-fill-color" type="color" value="#fdf0ec" title="填滿色彩" aria-label="填滿色彩">
-        <button type="button" class="qp-btn" data-cmd="element.delete" data-requirement="live" aria-label="刪除選取物件">刪物件</button>
-        <span class="qp-sep"></span>
-        <label style="font-size:12px;color:#605e5c;">背景</label>
-        <input class="qp-color" id="qp-bg-color" type="color" value="#ffffff" title="投影片背景色彩" aria-label="投影片背景色彩">
-        <select class="qp-select" id="qp-theme" aria-label="佈景主題">
-          <option value="">套用主題…</option>
-        </select>
-      </div>
+      <!-- 2. 現代 M365 分頁列與圓角浮動多列功能區 (Ribbon) -->
+      <nav class="qp-toolbar qp-ribbon" role="toolbar" aria-label="簡報編輯功能區">
+        <div class="qp-tabs" role="tablist" aria-label="簡報功能區分頁">
+          <button type="button" class="qp-tab-btn is-file" data-cmd="file.open" data-requirement="live" aria-label="檔案（開啟簡報）">檔案</button>
+          <button type="button" class="qp-tab-btn active" role="tab" aria-selected="true" data-cmd="tab.switch" data-tab="qp-tab-home" data-requirement="live" aria-label="常用">常用</button>
+          <button type="button" class="qp-tab-btn" role="tab" aria-selected="false" data-cmd="tab.switch" data-tab="qp-tab-insert" data-requirement="live" aria-label="插入">插入</button>
+          <button type="button" class="qp-tab-btn" role="tab" aria-selected="false" data-cmd="tab.switch" data-tab="qp-tab-design" data-requirement="live" aria-label="設計">設計</button>
+          <button type="button" class="qp-tab-btn" role="tab" aria-selected="false" data-cmd="tab.switch" data-tab="qp-tab-transitions" data-requirement="live" aria-label="轉場">轉場</button>
+          <button type="button" class="qp-tab-btn" role="tab" aria-selected="false" data-cmd="tab.switch" data-tab="qp-tab-slideshow" data-requirement="live" aria-label="投影片放映">投影片放映</button>
+          <button type="button" class="qp-tab-btn" role="tab" aria-selected="false" data-cmd="tab.switch" data-tab="qp-tab-view" data-requirement="live" aria-label="檢視">檢視</button>
+        </div>
+
+        <div class="qp-panels">
+          <!-- 常用分頁 -->
+          <div class="qp-panel active" id="qp-tab-home" role="tabpanel">
+            <!-- 剪貼簿 -->
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="insert.text" data-requirement="live" aria-label="新增文字方塊" title="新增文字方塊">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-paste"></use></svg>
+                  <span>貼上</span>
+                </button>
+                <div class="qp-stack">
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="element.delete" data-requirement="live" aria-label="剪下或刪除物件" title="刪除選取物件">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-cut"></use></svg>
+                    <span>剪下</span>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="slide.duplicate" data-requirement="live" aria-label="複製目前投影片" title="複製目前投影片">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-copy"></use></svg>
+                    <span>複製</span>
+                  </button>
+                </div>
+              </div>
+              <div class="qp-group-label">剪貼簿</div>
+            </div>
+
+            <!-- 投影片 -->
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="slide.add" data-requirement="live" aria-label="新增投影片" title="新增投影片">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-new-slide"></use></svg>
+                  <span>新投影片</span>
+                </button>
+                <div class="qp-stack">
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="slide.duplicate" data-requirement="live" aria-label="複製投影片">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-dup-slide"></use></svg>
+                    <span>複製頁</span>
+                  </button>
+                  <div class="qp-row">
+                    <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="slide.moveUp" data-requirement="live" aria-label="投影片上移" title="上移投影片">
+                      <svg viewBox="0 0 24 24"><use href="#qp-ico-move-up"></use></svg>
+                    </button>
+                    <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="slide.moveDown" data-requirement="live" aria-label="投影片下移" title="下移投影片">
+                      <svg viewBox="0 0 24 24"><use href="#qp-ico-move-down"></use></svg>
+                    </button>
+                    <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="slide.delete" data-requirement="live" aria-label="刪除目前投影片" title="刪除投影片">
+                      <svg viewBox="0 0 24 24"><use href="#qp-ico-del-slide"></use></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="qp-group-label">投影片</div>
+            </div>
+
+            <!-- 字型 -->
+            <div class="qp-group">
+              <div class="qp-group-body qp-col">
+                <div class="qp-row">
+                  <select class="qp-select" id="qp-font-size" aria-label="字級">
+                    <option value="14">14</option>
+                    <option value="18">18</option>
+                    <option value="20" selected>20</option>
+                    <option value="24">24</option>
+                    <option value="32">32</option>
+                    <option value="44">44</option>
+                    <option value="60">60</option>
+                  </select>
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.fontGrow" data-requirement="live" aria-label="放大字級" title="放大字級">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-font-grow"></use></svg>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.fontShrink" data-requirement="live" aria-label="縮小字級" title="縮小字級">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-font-shrink"></use></svg>
+                  </button>
+                </div>
+                <div class="qp-row">
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.bold" data-requirement="live" aria-label="粗體" title="粗體">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-bold"></use></svg>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.italic" data-requirement="live" aria-label="斜體" title="斜體">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-italic"></use></svg>
+                  </button>
+                  <label class="qp-color-pill" title="文字色彩">
+                    <span style="font-weight:700;font-size:12px;">A</span>
+                    <input class="qp-color" id="qp-text-color" type="color" value="#111827" aria-label="文字色彩">
+                  </label>
+                </div>
+              </div>
+              <div class="qp-group-label">字型</div>
+            </div>
+
+            <!-- 段落 -->
+            <div class="qp-group">
+              <div class="qp-group-body qp-col">
+                <div class="qp-row">
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.alignLeft" data-requirement="live" aria-label="文字靠左" title="靠左對齊">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-align-left"></use></svg>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.alignCenter" data-requirement="live" aria-label="文字置中" title="置中對齊">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-align-center"></use></svg>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-ico" data-cmd="element.alignRight" data-requirement="live" aria-label="文字靠右" title="靠右對齊">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-align-right"></use></svg>
+                  </button>
+                </div>
+                <div class="qp-row">
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="element.align" data-requirement="live" aria-label="切換對齊">對齊切換</button>
+                </div>
+              </div>
+              <div class="qp-group-label">段落</div>
+            </div>
+
+            <!-- 繪圖（PowerPoint 圖案庫＋排列＋填滿） -->
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <div class="qp-shape-gallery" aria-label="常用圖案庫">
+                  <button type="button" class="qp-shape-btn" data-cmd="insert.text" data-requirement="live" aria-label="插入文字方塊" title="文字方塊">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-textbox"></use></svg>
+                  </button>
+                  <button type="button" class="qp-shape-btn" data-cmd="insert.rect" data-requirement="live" aria-label="插入矩形" title="矩形">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-rect"></use></svg>
+                  </button>
+                  <button type="button" class="qp-shape-btn" data-cmd="insert.ellipse" data-requirement="live" aria-label="插入圓形" title="圓形">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-ellipse"></use></svg>
+                  </button>
+                  <button type="button" class="qp-shape-btn" data-cmd="insert.image" data-requirement="live" aria-label="插入圖片" title="圖片">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-picture"></use></svg>
+                  </button>
+                </div>
+                <div class="qp-stack">
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="element.bringForward" data-requirement="live" aria-label="上移一層">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-arrange-front"></use></svg>
+                    <span>上移一層</span>
+                  </button>
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="element.sendBackward" data-requirement="live" aria-label="下移一層">
+                    <svg viewBox="0 0 24 24"><use href="#qp-ico-arrange-back"></use></svg>
+                    <span>下移一層</span>
+                  </button>
+                </div>
+                <div class="qp-stack">
+                  <label class="qp-color-pill" title="圖案填滿色彩">
+                    <span style="font-size:11px;color:#484644;">填滿</span>
+                    <input class="qp-color" id="qp-fill-color" type="color" value="#fdf0ec" aria-label="填滿色彩">
+                  </label>
+                  <button type="button" class="qp-rbtn qp-rbtn-sm" data-cmd="element.delete" data-requirement="live" aria-label="刪除選取物件" style="color:#c4314b;">刪除物件</button>
+                </div>
+              </div>
+              <div class="qp-group-label">繪圖</div>
+            </div>
+          </div>
+
+          <!-- 插入分頁 -->
+          <div class="qp-panel" id="qp-tab-insert" role="tabpanel">
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="slide.add" data-requirement="live" aria-label="新增投影片">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-new-slide"></use></svg>
+                  <span>新投影片</span>
+                </button>
+              </div>
+              <div class="qp-group-label">投影片</div>
+            </div>
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="insert.image" data-requirement="live" aria-label="插入圖片">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-picture"></use></svg>
+                  <span>圖片</span>
+                </button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="insert.rect" data-requirement="live" aria-label="插入矩形">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-rect"></use></svg>
+                  <span>矩形</span>
+                </button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="insert.ellipse" data-requirement="live" aria-label="插入圓形">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-ellipse"></use></svg>
+                  <span>圓形</span>
+                </button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="insert.text" data-requirement="live" aria-label="插入文字方塊">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-textbox"></use></svg>
+                  <span>文字方塊</span>
+                </button>
+              </div>
+              <div class="qp-group-label">影像與圖例</div>
+            </div>
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="insert.table" data-requirement="pending:p2" aria-label="插入表格（開發中）" title="開發中（P2）：目前支援匯入並唯讀投影既有 .pptx 表格">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-table"></use></svg>
+                  <span>表格</span>
+                </button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="insert.chart" data-requirement="pending:p2" aria-label="插入圖表（開發中）" title="開發中（P2）">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-chart"></use></svg>
+                  <span>圖表</span>
+                </button>
+              </div>
+              <div class="qp-group-label">進階物件</div>
+            </div>
+          </div>
+
+          <!-- 設計分頁（視覺化佈景主題卡＋背景色） -->
+          <div class="qp-panel" id="qp-tab-design" role="tabpanel">
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <div class="qp-theme-gallery" id="qp-theme-gallery">
+                  <button type="button" class="qp-theme-card" data-cmd="design.theme" data-theme-id="quire-light" data-requirement="live" aria-label="套用 Quire 亮白主題" style="background:#FFFFFF;color:#111827;border-bottom:4px solid #C43E1C;">
+                    <span>Quire 亮白</span>
+                  </button>
+                  <button type="button" class="qp-theme-card" data-cmd="design.theme" data-theme-id="slate-dark" data-requirement="live" aria-label="套用深邃簡報主題" style="background:#111827;color:#F9FAFB;border-bottom:4px solid #F3835D;">
+                    <span>深邃簡報</span>
+                  </button>
+                  <button type="button" class="qp-theme-card" data-cmd="design.theme" data-theme-id="cobalt-corp" data-requirement="live" aria-label="套用商務藍調主題" style="background:#F4F7FB;color:#12408A;border-bottom:4px solid #185ABD;">
+                    <span>商務藍調</span>
+                  </button>
+                  <button type="button" class="qp-theme-card" data-cmd="design.theme" data-theme-id="emerald-clean" data-requirement="live" aria-label="套用清新翠綠主題" style="background:#F4FAF7;color:#0E5A31;border-bottom:4px solid #107C41;">
+                    <span>清新翠綠</span>
+                  </button>
+                </div>
+                <select class="qp-select" id="qp-theme" aria-label="佈景主題" style="margin-left:4px;">
+                  <option value="">套用主題…</option>
+                </select>
+              </div>
+              <div class="qp-group-label">佈景主題</div>
+            </div>
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="design.slideSize" data-requirement="pending:p2" aria-label="投影片大小 16:9（開發中）" title="目前固定為標準寬螢幕 16:9 (960×540 pt)">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-slide-size"></use></svg>
+                  <span>16:9 寬螢幕</span>
+                </button>
+                <label class="qp-color-pill" title="設定目前投影片背景色彩" style="height:44px;padding:0 10px;">
+                  <span style="font-size:12px;color:#484644;">背景色彩</span>
+                  <input class="qp-color" id="qp-bg-color" type="color" value="#ffffff" aria-label="投影片背景色彩">
+                </label>
+              </div>
+              <div class="qp-group-label">自訂</div>
+            </div>
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <quire-template-gallery id="qp-design-template-gallery" app="slides" aria-label="簡報模板清單"></quire-template-gallery>
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="design.openMarket" data-requirement="live" aria-label="前往模板市場下載更多簡報模板">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-new-slide"></use></svg>
+                  <span>模板市場</span>
+                </button>
+              </div>
+              <div class="qp-group-label">簡報模板庫（內建＋已下載）</div>
+            </div>
+          </div>
+
+          <!-- 轉場分頁 -->
+          <div class="qp-panel" id="qp-tab-transitions" role="tabpanel">
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="transition.none" data-requirement="pending:p2" aria-label="無轉場（開發中）" title="轉場動畫排入 P2 開發">無</button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="transition.fade" data-requirement="pending:p2" aria-label="淡出轉場（開發中）" title="轉場動畫排入 P2 開發">淡出</button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="transition.push" data-requirement="pending:p2" aria-label="推入轉場（開發中）" title="轉場動畫排入 P2 開發">推入</button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg is-pending" data-cmd="transition.wipe" data-requirement="pending:p2" aria-label="擦去轉場（開發中）" title="轉場動畫排入 P2 開發">擦去</button>
+              </div>
+              <div class="qp-group-label">切換到此投影片（P2 規劃中）</div>
+            </div>
+          </div>
+
+          <!-- 投影片放映分頁 -->
+          <div class="qp-panel" id="qp-tab-slideshow" role="tabpanel">
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="view.presentFromStart" data-requirement="live" aria-label="從首張投影片放映">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-present-start"></use></svg>
+                  <span>從首張投影片</span>
+                </button>
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="view.present" data-requirement="live" aria-label="從目前投影片放映">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-present-cur"></use></svg>
+                  <span>從目前投影片</span>
+                </button>
+              </div>
+              <div class="qp-group-label">開始投影片放映</div>
+            </div>
+          </div>
+
+          <!-- 檢視分頁 -->
+          <div class="qp-panel" id="qp-tab-view" role="tabpanel">
+            <div class="qp-group">
+              <div class="qp-group-body">
+                <button type="button" class="qp-rbtn qp-rbtn-lg" data-cmd="view.toggleNotes" data-requirement="live" aria-label="顯示或隱藏講者備忘稿">
+                  <svg viewBox="0 0 24 24"><use href="#qp-ico-notes"></use></svg>
+                  <span>備忘稿</span>
+                </button>
+              </div>
+              <div class="qp-group-label">簡報檢視</div>
+            </div>
+          </div>
+        </div>
+      </nav>
 
       <div class="qp-lossy-banner" id="qp-lossy-banner" role="alert" hidden></div>
 
@@ -108,7 +503,7 @@
           <div class="qp-stage-area">
             <div class="qp-canvas" id="qp-canvas" aria-label="投影片畫布"></div>
           </div>
-          <div class="qp-notes">
+          <div class="qp-notes" id="qp-notes-wrap">
             <label for="qp-notes">講者備忘稿</label>
             <textarea id="qp-notes" placeholder="在此輸入本頁講者備忘稿…"></textarea>
           </div>

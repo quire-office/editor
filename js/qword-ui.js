@@ -22,6 +22,9 @@ const { EngineAdapter, getBlankDocxBytes, getDefaultSampleBytes, UNDERLINE_KINDS
 // （無 indexedDB）import 安全——模組內所有操作都在被呼叫時才碰 indexedDB。
 import * as recentStore from './recent-store.js';
 import * as docFormats from './doc-formats.js';
+import * as quireComponents from './components/index.js';
+import * as embedBridge from './components/quire-embed-bridge.js';
+import * as tplRegistry from './template-registry.js';
 
 /**
  * 檔名副檔名 → MIME（僅在瀏覽器未給 file.type 時備援使用）。
@@ -4657,9 +4660,79 @@ if (typeof window !== 'undefined') {
     //   （無參數）→ 先收起始頁放進 IndexedDB 的 pending 檔（開啟／最近／拖放
     //   三條路都在起始頁完成選檔，位元組經本機 pending 鍵交接，零上傳）。
     // 探針照舊呼叫 openDefaultSample()／setFileInputFiles，不走這條，零擾動。
+    const applyDocsTemplate = async (tpl) => {
+      if (!tpl || !tpl.payload) return false;
+      const p = tpl.payload;
+      let paras = [];
+      if (Array.isArray(p.paragraphs)) {
+        paras = p.paragraphs;
+      } else if (typeof p.markdown === 'string' && typeof docFormats.parseMarkdownToParagraphs === 'function') {
+        paras = docFormats.parseMarkdownToParagraphs(p.markdown);
+      }
+      if (!paras.length) paras = [{ text: tpl.name || '未命名文件', heading: 1 }];
+      const bytes = docFormats.buildDocxFromParagraphs(paras);
+      const fileName = p.fileName || `${tpl.name}.docx`;
+      await ui.loadFile(bytes, fileName);
+      if (typeof ui.showFormatHint === 'function') {
+        ui.showFormatHint(`已載入文件模板「${tpl.name}」`);
+      }
+      return true;
+    };
+
+    void quireComponents;
+    document.getElementById('qword-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
+      if (ev.detail && ev.detail.template) void applyDocsTemplate(ev.detail.template);
+    });
+
+    const docsBridge = embedBridge.initEmbedGuestBridge?.('docs', {
+      loadFile: async (bytes, fileName) => {
+        await ui.loadFile(bytes, fileName || 'document.docx');
+      },
+      loadTemplate: async (templateId) => {
+        const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
+        if (!tpl || tpl.app !== 'docs') throw new Error(`找不到 Docs 模板：${templateId}`);
+        await applyDocsTemplate(tpl);
+        return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.docx` };
+      },
+      exportFile: async () => {
+        const bytes = ui.adapter?.engine?.save_docx_bytes?.() || ui.adapter?.saveDocxBytes?.();
+        if (!bytes) throw new Error('目前尚無可匯出的 DOCX 文件');
+        const fileName = ui.currentFileName || 'document.docx';
+        return {
+          bytes,
+          fileName,
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        };
+      },
+      getState: () => ({
+        app: 'docs',
+        fileName: ui.currentFileName || '未命名文件.docx',
+        dirty: !!ui.isDirty,
+      }),
+    });
+    ui.core?.on?.('document:mutated', () => {
+      docsBridge?.emit?.('changed', { fileName: ui.currentFileName || '', dirty: true });
+    });
+
+    document.querySelector('[data-command="design:open-market"]')?.addEventListener('click', () => {
+      window.location.href = './templates.html?app=docs';
+    });
+
     const params = new URLSearchParams(location.search);
     const pendingToken = params.get('pending');
-    if (params.get('sample') === '1') {
+    const tplId = params.get('tpl');
+    if (tplId && typeof tplRegistry.resolveTemplateById === 'function') {
+      tplRegistry.resolveTemplateById(tplId, recentStore).then((tpl) => {
+        if (ui._bootLoadClaimed) return;
+        if (tpl && tpl.app === 'docs') {
+          void applyDocsTemplate(tpl).catch((err) => console.warn('[QWordUI] 模板載入失敗:', err));
+        } else {
+          void ui.loadBlankDocument().catch(() => {});
+        }
+      }).catch(() => {
+        if (!ui._bootLoadClaimed) void ui.loadBlankDocument().catch(() => {});
+      });
+    } else if (params.get('sample') === '1') {
       ui.loadDefaultSample();
     } else if (params.get('blank') === '1') {
       void ui.loadBlankDocument().catch((err) => console.warn('[QWordUI] 空白文件啟動失敗:', err));

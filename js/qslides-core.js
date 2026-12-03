@@ -108,7 +108,7 @@ const KNOWN_COMMANDS = new Set([
   // 資料模型與 PPTX 匯出都不支援，依誠實紅線不掛假鈕（見 qslides-ui 右鍵選單註解）。
   'element.fontGrow', 'element.fontShrink', 'element.align',
   'element.bringForward', 'element.sendBackward',
-  'edit.undo', 'edit.redo', 'view.present',
+  'edit.undo', 'edit.redo', 'view.present', 'element.alignRight', 'element.alignCenter', 'element.alignLeft', 'view.toggleNotes', 'view.presentFromStart', 'design.theme', 'tab.switch',
 ]);
 
 export class QSlidesCore {

@@ -6,6 +6,9 @@
 import * as slidesCoreMod from './qslides-core.js';
 import * as slidesPptxMod from './qslides-pptx.js';
 import * as recentStore from './recent-store.js';
+import * as quireComponents from './components/index.js';
+import * as embedBridge from './components/quire-embed-bridge.js';
+import * as tplRegistry from './template-registry.js';
 
 const { QSlidesCore, SLIDE_THEMES, createBlankPresentation, createSamplePresentation } = slidesCoreMod;
 const {
@@ -601,6 +604,30 @@ function handleCommand(cmdId, payload = null, req = 'live') {
     const next = cmdId === 'element.fontGrow' ? Math.min(96, cur + 2) : Math.max(8, cur - 2);
     if (next === cur) { showToast(next === 8 ? '已達最小字級' : '已達最大字級'); return false; }
     core.updateElement(sel.id, { fontSize: next });
+  } else if (cmdId === 'tab.switch' && payload) {
+    document.querySelectorAll('.qp-tab-btn[data-tab]').forEach((b) => {
+      const on = b.dataset.tab === payload;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('.qp-panel').forEach((p) => p.classList.toggle('active', p.id === payload));
+  } else if (cmdId === 'design.openMarket') {
+    window.location.href = './templates.html?app=slides';
+  } else if (cmdId === 'design.theme' && payload) {
+    core.applyTheme(payload);
+    if (themeSel) themeSel.value = payload;
+    showToast('已套用佈景主題');
+  } else if (cmdId === 'view.presentFromStart') {
+    core.selectSlide(0);
+    openPresentMode();
+  } else if (cmdId === 'view.toggleNotes') {
+    const nw = document.getElementById('qp-notes-wrap');
+    if (nw) nw.hidden = !nw.hidden;
+  } else if (cmdId === 'element.alignLeft' || cmdId === 'element.alignCenter' || cmdId === 'element.alignRight') {
+    const sel = core.getSelectedElement();
+    if (!sel || sel.readonly || sel.kind === 'image') { showToast('請先選取文字物件'); return false; }
+    const alignVal = cmdId === 'element.alignLeft' ? 'left' : cmdId === 'element.alignRight' ? 'right' : 'center';
+    core.updateElement(sel.id, { align: alignVal });
   } else if (cmdId === 'element.align') {
     const sel = core.getSelectedElement();
     if (!sel || sel.readonly || sel.kind === 'image') { showToast('此物件不支援文字對齊'); return false; }
@@ -642,7 +669,14 @@ core.subscribe((type) => {
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-cmd]');
   if (!btn) return;
-  handleCommand(btn.getAttribute('data-cmd'), null, btn.getAttribute('data-requirement') || 'live');
+  const cmd = btn.getAttribute('data-cmd');
+  const req = btn.getAttribute('data-requirement') || 'live';
+  if (req.startsWith('pending:')) {
+    showToast(`${btn.getAttribute('aria-label') || '此功能'} 規劃於下一階段實作`);
+    return;
+  }
+  const payload = btn.dataset.tab || btn.dataset.themeId || null;
+  handleCommand(cmd, payload, req);
 });
 
 canvasEl?.addEventListener('pointerdown', (e) => {
@@ -1059,5 +1093,94 @@ function initMobileSlidesChrome() {
   root.appendChild(bar);
 }
 
+async function applySlidesTemplate(tpl) {
+  if (!tpl || !tpl.payload) return;
+  const p = tpl.payload;
+  const t = p.theme || {
+    bg: (tpl.preview && tpl.preview.bg) || '#ffffff',
+    accent: (tpl.preview && tpl.preview.accent) || '#c43e1c',
+    text: (tpl.preview && tpl.preview.text) || '#1e293b',
+    sub: '#475569',
+  };
+  const createSlideFn = slidesCoreMod.createBlankSlide;
+  const slideDefs = Array.isArray(p.slides) && p.slides.length
+    ? p.slides
+    : [{ title: tpl.name, subtitle: tpl.description || '', notes: '' }];
+  const builtSlides = slideDefs.map((s) => {
+    const themeArg = {
+      bg: t.bg || '#ffffff',
+      accent: t.accent || '#c43e1c',
+      titleColor: t.titleColor || t.text || '#111827',
+      bodyColor: t.bodyColor || t.sub || '#475569',
+    };
+    const sl = createSlideFn(s.title || '', s.subtitle || '', themeArg);
+    if (s.notes) sl.notes = String(s.notes);
+    return sl;
+  });
+  core.loadPresentation({
+    fileName: p.fileName || `${tpl.name}.pptx`,
+    widthPt: 960,
+    heightPt: 540,
+    slides: builtSlides,
+  });
+  try {
+    if (typeof slidesPptxMod.exportPptxBytes === 'function' && typeof recentStore.recordOpen === 'function') {
+      const bytes = slidesPptxMod.exportPptxBytes(core.state);
+      await recentStore.recordOpen(core.state.fileName, bytes);
+    }
+  } catch {
+    // ignore storage quota errors on template snapshot
+  }
+  showToast(`已套用簡報模板「${tpl.name}」（共 ${builtSlides.length} 頁）`);
+}
+
+void quireComponents;
+document.getElementById('qp-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
+  if (ev.detail && ev.detail.template) void applySlidesTemplate(ev.detail.template);
+});
+
+async function checkPendingSlidesTemplate() {
+  const params = new URLSearchParams(window.location.search);
+  const tplId = params.get('tpl');
+  if (!tplId || typeof tplRegistry.resolveTemplateById !== 'function') return;
+  const tpl = await tplRegistry.resolveTemplateById(tplId, recentStore);
+  if (tpl && tpl.app === 'slides') {
+    await applySlidesTemplate(tpl);
+  }
+}
+
+const slidesBridge = embedBridge.initEmbedGuestBridge?.('slides', {
+  loadFile: async (bytes, fileName) => {
+    const deck = slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
+    core.loadPresentation(deck);
+  },
+  loadTemplate: async (templateId) => {
+    const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
+    if (!tpl || tpl.app !== 'slides') throw new Error(`找不到 Slides 模板：${templateId}`);
+    await applySlidesTemplate(tpl);
+    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.pptx`, slideCount: core.state.slides.length };
+  },
+  exportFile: async () => {
+    const bytes = slidesPptxMod.exportPptxBytes(core.state);
+    const fileName = core.state.fileName || 'presentation.pptx';
+    return {
+      bytes,
+      fileName,
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    };
+  },
+  getState: () => ({
+    app: 'slides',
+    fileName: core.state.fileName || '未命名簡報.pptx',
+    slideCount: Array.isArray(core.state.slides) ? core.state.slides.length : 0,
+    dirty: !!core.state.dirty,
+  }),
+});
+core.on?.('slides:mutated', () => {
+  slidesBridge?.emit?.('changed', { fileName: core.state.fileName || '', slideCount: core.state.slides.length, dirty: true });
+});
+
 initMobileSlidesChrome();
-bootstrap();
+bootstrap().then(() => {
+  checkPendingSlidesTemplate();
+});

@@ -1888,3 +1888,59 @@ body, html {
     font-size: 11px;
   }
 }
+
+/* === 文件設計頁籤：動態文件模板庫（內建＋IndexedDB 已下載） === */
+.qword-tpl-gallery {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 440px;
+  overflow-x: auto;
+  padding: 2px 4px;
+}
+.qword-tpl-chip {
+  width: 96px;
+  height: 58px;
+  padding: 0;
+  border: 1px solid #d1d1d1;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.qword-tpl-chip:hover {
+  transform: translateY(-1px);
+  border-color: #185abd;
+  box-shadow: 0 3px 10px rgba(24, 90, 189, 0.15);
+}
+.qword-tpl-chip-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #1f2937;
+  background: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.qword-tpl-chip-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(24, 90, 189, 0.92);
+  color: #ffffff;
+}

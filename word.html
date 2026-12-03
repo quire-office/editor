@@ -446,37 +446,7 @@
 
 <!-- 視窗骨架 (.m365-shell > .qword-app) -->
 <div class="m365-shell">
-  <aside class="m365-rail" aria-label="Quire 應用程式切換">
-    <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁（文件庫）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>首頁</span>
-    </a>
-    <div class="m365-rail-divider" role="separator"></div>
-    <a class="m365-rail-item app-word active" href="./word.html?blank=1" aria-current="page" title="Quire Docs（DOCX 文件）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>文件</span>
-    </a>
-    <a class="m365-rail-item app-excel" href="./index.html?app=sheet" title="Quire Sheets（XLSX 試算表）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>試算表</span>
-    </a>
-    <a class="m365-rail-item app-ppt" href="./index.html?app=slides" title="Quire Slides（PPTX 簡報）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>簡報</span>
-    </a>
-  </aside>
+  <quire-rail class="m365-rail" active="docs"></quire-rail>
   <div class="m365-main">
 <div class="qword-app" data-view-mode="print">
 
@@ -1090,9 +1060,14 @@
               <svg class="qword-icon"><use href="#icon-themes"></use></svg>
               <span class="qword-btn-label">樣式集</span>
             </button>
+            <quire-template-gallery id="qword-design-template-gallery" app="docs" aria-label="文件模板清單"></quire-template-gallery>
+            <button type="button" class="qword-btn qword-btn-large" data-command="design:open-market" data-requirement="live" aria-label="前往模板市場下載更多文件模板" title="開啟模板市場下載與管理自訂文件模板">
+              <svg class="qword-icon"><use href="#icon-themes"></use></svg>
+              <span class="qword-btn-label">模板市場</span>
+            </button>
           </div>
           <div class="qword-group-footer">
-            <span class="qword-group-title">主題</span>
+            <span class="qword-group-title">主題與文件模板</span>
           </div>
         </div>
 

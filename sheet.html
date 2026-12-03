@@ -10,37 +10,7 @@
 </head>
 <body>
 <div class="m365-shell">
-  <aside class="m365-rail" aria-label="Quire 應用程式切換">
-    <a class="m365-rail-item app-home" href="./index.html" title="Quire 首頁（文件庫）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#111111" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#C43120" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>首頁</span>
-    </a>
-    <div class="m365-rail-divider" role="separator"></div>
-    <a class="m365-rail-item app-word" href="./index.html?app=word" title="Quire Docs（DOCX 文件）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#185ABD" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#41A5EE" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>文件</span>
-    </a>
-    <a class="m365-rail-item app-excel active" href="./sheet.html" aria-current="page" title="Quire Sheets（XLSX 試算表）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#107C41" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#33C481" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>試算表</span>
-    </a>
-    <a class="m365-rail-item app-ppt" href="./index.html?app=slides" title="Quire Slides（PPTX 簡報）">
-      <svg viewBox="0 0 256 256" aria-hidden="true">
-        <path fill="#C43E1C" d="M 56.91 55.77 L 56.91 196.57 L 176.0 196.8 L 194.97 214.17 L 200.69 208.0 L 145.14 151.09 L 144.69 167.31 L 84.8 166.86 L 84.8 85.03 L 155.89 84.57 L 156.57 56.0 Z"/>
-        <path fill="#F3835D" d="M 157.26 55.77 L 156.8 95.54 L 167.54 96.46 L 167.54 157.71 L 204.34 195.89 L 220.11 195.89 L 197.49 171.43 L 197.49 96.46 Z"/>
-      </svg>
-      <span>簡報</span>
-    </a>
-  </aside>
+  <quire-rail class="m365-rail" active="sheets"></quire-rail>
   <div class="m365-main">
 <div class="qsheet-app" id="qsheet-app">
   <!-- 1. Excel 經典深綠標題列與快速存取工具列 -->
@@ -75,6 +45,7 @@
       <a class="qs-tab-file" href="./index.html?app=sheet" title="返回試算表檔案頁">檔案</a>
       <button class="qs-tab-btn active" role="tab" aria-selected="true" data-tab="tab-home" data-cmd="tab.switch" data-requirement="live" aria-label="常用分頁">常用</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-insert" data-cmd="tab.switch" data-requirement="live" aria-label="插入分頁">插入</button>
+      <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-design" data-cmd="tab.switch" data-requirement="live" aria-label="設計分頁">設計</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-formulas" data-cmd="tab.switch" data-requirement="live" aria-label="公式分頁">公式</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-data" data-cmd="tab.switch" data-requirement="live" aria-label="資料分頁">資料</button>
       <button class="qs-tab-btn" role="tab" aria-selected="false" data-tab="tab-view" data-cmd="tab.switch" data-requirement="live" aria-label="檢視分頁">檢視</button>
@@ -244,6 +215,25 @@
       </div>
 
       <!-- 公式 -->
+      <div class="qs-panel" id="tab-design" role="tabpanel">
+        <div class="qs-group">
+          <div class="qs-group-body" style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="qs-theme-pill" data-cmd="design.themeColor" data-payload="#107c41|#e6f4ea" data-requirement="live" aria-label="套用經典翠綠主題" style="border-bottom:3px solid #107c41;background:#f4faf7;color:#0e5a31;">經典翠綠</button>
+            <button type="button" class="qs-theme-pill" data-cmd="design.themeColor" data-payload="#185abd|#ebf3fc" data-requirement="live" aria-label="套用商務藍調主題" style="border-bottom:3px solid #185abd;background:#f4f7fb;color:#12408a;">商務藍調</button>
+            <button type="button" class="qs-theme-pill" data-cmd="design.themeColor" data-payload="#c2410c|#ffedd5" data-requirement="live" aria-label="套用暖橘分析主題" style="border-bottom:3px solid #c2410c;background:#fff7ed;color:#9a3412;">暖橘分析</button>
+            <button type="button" class="qs-theme-pill" data-cmd="design.themeColor" data-payload="#334155|#e2e8f0" data-requirement="live" aria-label="套用深灰專業主題" style="border-bottom:3px solid #334155;background:#f8fafc;color:#1e293b;">深灰專業</button>
+          </div>
+          <div class="qs-group-label">工作表色彩主題</div>
+        </div>
+        <div class="qs-group">
+          <div class="qs-group-body" style="display:flex;align-items:center;gap:8px;">
+            <quire-template-gallery id="qs-design-template-gallery" app="sheets" aria-label="試算表模板清單"></quire-template-gallery>
+            <button type="button" class="qs-btn qs-btn-lg" data-cmd="design.openMarket" data-requirement="live" aria-label="前往模板市場下載更多試算表模板"><span>模板市場</span></button>
+          </div>
+          <div class="qs-group-label">試算表模板庫（內建＋已下載）</div>
+        </div>
+      </div>
+
       <div class="qs-panel" id="tab-formulas" role="tabpanel">
         <div class="qs-group">
           <div class="qs-group-body">

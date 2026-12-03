@@ -14,6 +14,9 @@ import * as sheetCoreMod from './qsheet-core.js';
 import * as formulaMod from './qsheet-formula.js';
 import * as xlsxMod from './qsheet-xlsx.js';
 import * as recentStore from './recent-store.js';
+import * as quireComponents from './components/index.js';
+import * as embedBridge from './components/quire-embed-bridge.js';
+import * as tplRegistry from './template-registry.js';
 import * as uiDialogMod from './ui-dialog.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef, shiftFormulaRefs } = formulaMod;
@@ -1007,6 +1010,33 @@ function downloadBlob(bytes, fileName, mime) {
 
 function handleCommand(cmdId, payload, requirement = 'live') {
   commitEdit();
+  if (cmdId === 'design.openMarket') {
+    window.location.href = './templates.html?app=sheets';
+    return;
+  }
+  if (cmdId === 'design.themeColor' && typeof payload === 'string') {
+    const [accent, soft] = payload.split('|');
+    const sheet = core.getActiveSheet();
+    if (sheet && sheet.cells) {
+      let maxCol = 1;
+      for (const k of sheet.cells.keys()) {
+        const parts = String(k).split(',');
+        const c = Number(parts[1]) || 1;
+        if (c > maxCol) maxCol = c;
+      }
+      for (let c = 1; c <= maxCol; c++) {
+        const key = `${1},${c}`;
+        const cell = sheet.cells.get(key);
+        if (cell) {
+          cell.style = { ...(cell.style || {}), bold: true, bg: soft || '#e6f4ea', color: accent || '#107c41' };
+        }
+      }
+      core._emit?.('grid:change');
+      renderAll();
+      showToast('已套用工作表色彩主題');
+    }
+    return;
+  }
   if (cmdId === 'tab.switch') {
     document.querySelectorAll('.qs-tab-btn').forEach((b) => {
       const on = b.dataset.tab === payload;
@@ -2027,5 +2057,102 @@ function initMobileSheetsChrome() {
   else app.appendChild(bar);
 }
 
+async function applySheetsTemplate(tpl) {
+  if (!tpl || !tpl.payload || !Array.isArray(tpl.payload.sheets)) return;
+  const p = tpl.payload;
+  const accent = p.themeColor || (tpl.preview && tpl.preview.accent) || '#107c41';
+  const hdrBg = p.headerBg || (tpl.preview && tpl.preview.secondary) || '#e6f4ea';
+
+  const builtSheets = p.sheets.map((sDef, idx) => {
+    const s = createEmptySheet(sDef.name || `工作表${idx + 1}`);
+    const rows = Array.isArray(sDef.rows) ? sDef.rows : [];
+    let maxCols = 0;
+    rows.forEach((row, rIdx) => {
+      if (!Array.isArray(row)) return;
+      if (row.length > maxCols) maxCols = row.length;
+      const r = rIdx + 1;
+      const isHeader = rIdx === 0;
+      const isTotal = rIdx === rows.length - 1 && rows.length > 2 && /總計|合計|彙總/.test(String(row[0] || ''));
+      row.forEach((val, cIdx) => {
+        if (val === '' || val === null || val === undefined) return;
+        const c = cIdx + 1;
+        const isNum = typeof val === 'number' || (typeof val === 'string' && val.startsWith('='));
+        const style = isHeader
+          ? { bold: true, bg: hdrBg, color: accent, align: 'center' }
+          : isTotal
+            ? { bold: true, bg: hdrBg, align: isNum ? 'right' : 'left' }
+            : (isNum ? { align: 'right' } : {});
+        s.cells.set(`${r},${c}`, { raw: String(val), style });
+      });
+    });
+    for (let c = 1; c <= maxCols; c++) {
+      s.colWidths.set(c, c <= 2 ? 140 : 108);
+    }
+    s.rowHeights.set(1, 30);
+    return s;
+  });
+
+  const fileName = p.fileName || `${tpl.name}.xlsx`;
+  core.loadWorkbook({ fileName, sheets: builtSheets });
+  const fnInput = document.getElementById('qs-filename');
+  if (fnInput) fnInput.value = fileName;
+  try {
+    if (typeof xlsxMod !== 'undefined' && typeof xlsxMod.exportXlsxBytes === 'function' && typeof recordOpen === 'function') {
+      const bytes = xlsxMod.exportXlsxBytes(core.state);
+      await recordOpen(fileName, bytes);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  showToast(`已載入試算表模板「${tpl.name}」`);
+}
+
+void quireComponents;
+document.getElementById('qs-design-template-gallery')?.addEventListener('quire-template-select', (ev) => {
+  if (ev.detail && ev.detail.template) void applySheetsTemplate(ev.detail.template);
+});
+
+async function checkPendingSheetsTemplate() {
+  const params = new URLSearchParams(window.location.search);
+  const tplId = params.get('tpl');
+  if (!tplId || typeof tplRegistry.resolveTemplateById !== 'function') return;
+  const tpl = await tplRegistry.resolveTemplateById(tplId, recentStore);
+  if (tpl && tpl.app === 'sheets') {
+    await applySheetsTemplate(tpl);
+  }
+}
+
+const sheetsBridge = embedBridge.initEmbedGuestBridge?.('sheets', {
+  loadFile: async (bytes, fileName) => {
+    await openSheetBytes(bytes, fileName || 'workbook.xlsx');
+  },
+  loadTemplate: async (templateId) => {
+    const tpl = await tplRegistry.resolveTemplateById?.(templateId, recentStore);
+    if (!tpl || tpl.app !== 'sheets') throw new Error(`找不到 Sheets 模板：${templateId}`);
+    await applySheetsTemplate(tpl);
+    return { templateId: tpl.id, fileName: tpl.payload?.fileName || `${tpl.name}.xlsx` };
+  },
+  exportFile: async () => {
+    const bytes = xlsxMod.exportXlsxBytes(core.state);
+    const fileName = document.getElementById('qs-filename')?.value || core.state.fileName || 'workbook.xlsx';
+    return {
+      bytes,
+      fileName,
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+  },
+  getState: () => ({
+    app: 'sheets',
+    fileName: document.getElementById('qs-filename')?.value || core.state.fileName || '未命名試算表.xlsx',
+    sheetCount: Array.isArray(core.state.sheets) ? core.state.sheets.length : 0,
+    dirty: !!core.state.dirty,
+  }),
+});
+core.on?.('grid:change', () => {
+  sheetsBridge?.emit?.('changed', { fileName: core.state.fileName || '', dirty: true });
+});
+
 initMobileSheetsChrome();
-bootstrap();
+bootstrap().then(() => {
+  checkPendingSheetsTemplate();
+});

@@ -792,3 +792,75 @@ td.qs-cell.active-cell {
     font-size: 11px;
   }
 }
+
+/* === 試算表設計頁籤：色彩主題與動態模板庫 === */
+.qs-theme-pill {
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid #d1d1d1;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.qs-theme-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.1);
+}
+.qs-tpl-gallery {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 560px;
+  overflow-x: auto;
+  padding: 2px 0;
+}
+.qs-tpl-chip {
+  width: 108px;
+  height: 52px;
+  padding: 0;
+  border: 1px solid #d1d1d1;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.qs-tpl-chip:hover {
+  transform: translateY(-1px);
+  border-color: #107c41;
+  box-shadow: 0 3px 10px rgba(16, 124, 65, 0.15);
+}
+.qs-tpl-chip-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #1f2937;
+  background: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.qs-tpl-chip-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(16, 124, 65, 0.92);
+  color: #ffffff;
+}

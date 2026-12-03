@@ -10,10 +10,12 @@
  */
 
 const DB_NAME = 'quire-editor-recent';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const LEGACY_STORE = 'files';
 const META_STORE = 'meta';
 const BLOB_STORE = 'blobs';
+const TEMPLATE_STORE = 'templates';
+const DRAFT_STORE = 'drafts';
 
 export const PENDING_KEY = 'pend';
 export const MAX_STORE_FILE_BYTES = 50 * 1024 * 1024;
@@ -82,6 +84,23 @@ function openDb() {
         blobStore = db.createObjectStore(BLOB_STORE, { keyPath: 'id' });
       } else {
         blobStore = upgradeTx.objectStore(BLOB_STORE);
+      }
+
+      // v3：新增 templates（模板市場下載／自訂匯入）與 drafts（各套件本機草稿）
+      if (!db.objectStoreNames.contains(TEMPLATE_STORE)) {
+        const tplStore = db.createObjectStore(TEMPLATE_STORE, { keyPath: 'id' });
+        tplStore.createIndex('app', 'app');
+        tplStore.createIndex('installedAt', 'installedAt');
+      } else {
+        const tplStore = upgradeTx.objectStore(TEMPLATE_STORE);
+        if (!tplStore.indexNames.contains('app')) tplStore.createIndex('app', 'app');
+        if (!tplStore.indexNames.contains('installedAt')) tplStore.createIndex('installedAt', 'installedAt');
+      }
+
+      if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+        const draftStore = db.createObjectStore(DRAFT_STORE, { keyPath: 'id' });
+        draftStore.createIndex('app', 'app');
+        draftStore.createIndex('updatedAt', 'updatedAt');
       }
 
       // v1 -> v2 相容遷移：把舊 files store 拆分至 meta 與 blobs
@@ -447,5 +466,216 @@ export async function takePending(token) {
     });
   } finally {
     db.close();
+  }
+}
+
+
+function estimateJsonBytes(obj) {
+  try {
+    const str = JSON.stringify(obj);
+    return typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(str).byteLength
+      : str.length * 2;
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveTemplate(tpl) {
+  if (!tpl || typeof tpl.id !== 'string' || !tpl.id.trim()) {
+    throw new Error('無效的模板資料（缺少 id）');
+  }
+  const now = Date.now();
+  const record = {
+    ...tpl,
+    id: tpl.id.trim(),
+    app: String(tpl.app || 'docs').toLowerCase(),
+    installedAt: tpl.installedAt || now,
+    updatedAt: now,
+    size: estimateJsonBytes(tpl),
+  };
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(TEMPLATE_STORE, 'readwrite');
+      t.objectStore(TEMPLATE_STORE).put(record);
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('模板寫入 IndexedDB 失敗'));
+      t.onabort = () => reject(t.error || new Error('模板寫入交易中止'));
+    });
+    return record;
+  } finally {
+    db.close();
+  }
+}
+
+export async function listInstalledTemplates(app = null) {
+  const db = await openDb();
+  try {
+    const all = await new Promise((resolve, reject) => {
+      const t = db.transaction(TEMPLATE_STORE, 'readonly');
+      const os = t.objectStore(TEMPLATE_STORE);
+      const req = app ? os.index('app').getAll(String(app).toLowerCase()) : os.getAll();
+      t.oncomplete = () => resolve(req.result || []);
+      t.onerror = () => reject(t.error || new Error('讀取已下載模板失敗'));
+      t.onabort = () => reject(t.error || new Error('讀取已下載模板交易中止'));
+    });
+    all.sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0));
+    return all;
+  } finally {
+    db.close();
+  }
+}
+
+export async function getInstalledTemplate(id) {
+  if (!id) return null;
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const t = db.transaction(TEMPLATE_STORE, 'readonly');
+      const req = t.objectStore(TEMPLATE_STORE).get(String(id));
+      t.oncomplete = () => resolve(req.result || null);
+      t.onerror = () => reject(t.error || new Error('讀取模板失敗'));
+      t.onabort = () => reject(t.error || new Error('讀取模板交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function removeInstalledTemplate(id) {
+  if (!id) return;
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(TEMPLATE_STORE, 'readwrite');
+      t.objectStore(TEMPLATE_STORE).delete(String(id));
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('移除模板失敗'));
+      t.onabort = () => reject(t.error || new Error('移除模板交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function clearTemplates() {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(TEMPLATE_STORE, 'readwrite');
+      t.objectStore(TEMPLATE_STORE).clear();
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('清空模板失敗'));
+      t.onabort = () => reject(t.error || new Error('清空模板交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveDraft(app, payload, name = '') {
+  const key = `draft:${String(app || 'docs').toLowerCase()}`;
+  const rec = {
+    id: key,
+    app: String(app || 'docs').toLowerCase(),
+    name: String(name || ''),
+    payload,
+    updatedAt: Date.now(),
+    size: estimateJsonBytes(payload),
+  };
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(DRAFT_STORE, 'readwrite');
+      t.objectStore(DRAFT_STORE).put(rec);
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('寫入草稿失敗'));
+      t.onabort = () => reject(t.error || new Error('寫入草稿交易中止'));
+    });
+    return rec;
+  } finally {
+    db.close();
+  }
+}
+
+export async function getDraft(app) {
+  const key = `draft:${String(app || 'docs').toLowerCase()}`;
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const t = db.transaction(DRAFT_STORE, 'readonly');
+      const req = t.objectStore(DRAFT_STORE).get(key);
+      t.oncomplete = () => resolve(req.result || null);
+      t.onerror = () => reject(t.error || new Error('讀取草稿失敗'));
+      t.onabort = () => reject(t.error || new Error('讀取草稿交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function getStorageSummary() {
+  const db = await openDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const t = db.transaction([META_STORE, TEMPLATE_STORE, DRAFT_STORE], 'readonly');
+      const metaReq = t.objectStore(META_STORE).getAll();
+      const tplReq = t.objectStore(TEMPLATE_STORE).getAll();
+      const draftReq = t.objectStore(DRAFT_STORE).getAll();
+      t.oncomplete = () => {
+        const files = (metaReq.result || []).filter(
+          (r) => r && r.id && r.id !== PENDING_KEY && !String(r.id).startsWith(PENDING_PREFIX)
+        );
+        const templates = tplReq.result || [];
+        const drafts = draftReq.result || [];
+        const fileBytes = files.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : 0), 0);
+        const templateBytes = templates.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : estimateJsonBytes(r)), 0);
+        const draftBytes = drafts.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : estimateJsonBytes(r)), 0);
+        resolve({
+          fileCount: files.length,
+          fileBytes,
+          templateCount: templates.length,
+          templateBytes,
+          draftCount: drafts.length,
+          draftBytes,
+          totalBytes: fileBytes + templateBytes + draftBytes,
+        });
+      };
+      t.onerror = () => reject(t.error || new Error('讀取儲存摘要失敗'));
+      t.onabort = () => reject(t.error || new Error('讀取儲存摘要交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function clearAllData() {
+  const db = await openDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction([META_STORE, BLOB_STORE, TEMPLATE_STORE, DRAFT_STORE], 'readwrite');
+      t.objectStore(META_STORE).clear();
+      t.objectStore(BLOB_STORE).clear();
+      t.objectStore(TEMPLATE_STORE).clear();
+      t.objectStore(DRAFT_STORE).clear();
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error || new Error('清空所有本機資料失敗'));
+      t.onabort = () => reject(t.error || new Error('清空所有本機資料交易中止'));
+    });
+  } finally {
+    db.close();
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && /^quire/i.test(k)) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+    }
+  } catch {
+    // ignore storage errors
   }
 }

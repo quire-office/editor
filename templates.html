@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:;">
+  <title>Quire 模板市場 — Docs / Sheets / Slides 範本庫與本機儲存管理</title>
+  <link rel="stylesheet" href="./css/m365-shell.css">
+  <link rel="stylesheet" href="./css/templates.css">
+</head>
+<body class="m365-shell m365-scroll-page">
+  <quire-rail class="m365-rail" active="templates"></quire-rail>
+
+  <main class="m365-main tm-main">
+    <header class="tm-topbar">
+      <div class="tm-brand">
+        <quire-logo app="templates" size="24"></quire-logo>
+        <h1>Quire 模板市場</h1>
+        <span class="tm-badge-offline">IndexedDB 本機離線儲存</span>
+      </div>
+      <div class="tm-search-wrap">
+        <input id="tm-search" type="search" class="tm-search" placeholder="搜尋模板名稱、分類或標籤（如：預算、簡報、RFC）..." aria-label="搜尋模板">
+      </div>
+      <div class="tm-top-actions">
+        <button type="button" id="tm-btn-import" class="tm-btn tm-btn-primary">匯入自訂模板 (.json)</button>
+        <input type="file" id="tm-import-input" accept=".json,application/json" hidden>
+      </div>
+    </header>
+
+    <div class="tm-container">
+      <!-- IndexedDB 儲存管理與一鍵清空區 -->
+      <quire-storage-bar id="tm-storage-bar" variant="card"></quire-storage-bar>
+
+      <!-- 篩選列 -->
+      <section class="tm-filter-bar" aria-label="篩選模板">
+        <div class="tm-pills" id="tm-app-pills" role="tablist">
+          <button type="button" class="tm-pill active" data-filter="all" role="tab" aria-selected="true">全部模板</button>
+          <button type="button" class="tm-pill" data-filter="docs" role="tab" aria-selected="false">Docs 文件</button>
+          <button type="button" class="tm-pill" data-filter="sheets" role="tab" aria-selected="false">Sheets 試算表</button>
+          <button type="button" class="tm-pill" data-filter="slides" role="tab" aria-selected="false">Slides 簡報</button>
+          <button type="button" class="tm-pill" data-filter="installed" role="tab" aria-selected="false">已下載（IndexedDB）</button>
+        </div>
+        <div class="tm-count-label" id="tm-result-count">載入中...</div>
+      </section>
+
+      <!-- 模板卡片網格 -->
+      <section class="tm-grid" id="tm-grid" aria-live="polite"></section>
+    </div>
+  </main>
+
+  <div class="tm-toast" id="tm-toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="./js/templates-ui.js"></script>
+</body>
+</html>

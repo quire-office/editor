@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'self';">
+  <title>Quire Web Components 嵌入與雙向協定示範頁</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #f5f5f5; font-family: "Segoe UI", "Noto Sans TC", sans-serif; color: #242424; }
+    .demo-wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .demo-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #fff; padding: 14px 18px; border-radius: 12px; border: 1px solid #e5e5e5; }
+    .demo-brand { display: flex; align-items: center; gap: 10px; }
+    .demo-brand h1 { margin: 0; font-size: 16px; }
+    .demo-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #fff; padding: 12px 16px; border-radius: 12px; border: 1px solid #e5e5e5; }
+    .demo-btn { height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid #d1d1d1; background: #fff; color: #242424; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+    .demo-btn:hover { background: #f3f2f1; }
+    .demo-btn.primary { background: #185abd; border-color: #185abd; color: #fff; }
+    .demo-btn.primary:hover { background: #134a9c; }
+    .demo-status { margin-left: auto; font-size: 12.5px; color: #4b5563; font-family: ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <div class="demo-wrap">
+    <div class="demo-head">
+      <div class="demo-brand">
+        <quire-logo app="docs" size="26"></quire-logo>
+        <h1>外部網頁引入 Quire Docs 編輯器元件（postMessage 雙向協定示範）</h1>
+      </div>
+      <a href="./index.html" style="font-size:13px;color:#185abd;text-decoration:none;font-weight:600;">返回 Quire 首頁</a>
+    </div>
+
+    <div class="demo-bar">
+      <button type="button" class="demo-btn" id="demo-tpl-proposal">切換模板：商務企劃書</button>
+      <button type="button" class="demo-btn" id="demo-tpl-meeting">切換模板：會議紀錄</button>
+      <button type="button" class="demo-btn" id="demo-get-state">讀取編輯器狀態</button>
+      <button type="button" class="demo-btn primary" id="demo-export">匯出目前 DOCX 位元組</button>
+      <button type="button" class="demo-btn" id="demo-load-file">傳入本機 .docx</button>
+      <input type="file" id="demo-file-input" accept=".docx" hidden>
+      <span class="demo-status" id="demo-status">等待編輯器就緒...</span>
+    </div>
+
+    <quire-docs-editor id="demo-editor" template="docs-business-proposal" height="680px"></quire-docs-editor>
+  </div>
+  <script type="module" src="./js/embed-demo.js"></script>
+</body>
+</html>

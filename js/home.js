@@ -9,6 +9,7 @@
  * 命名空間匯入只要求模組本身存在，缺符號退回 `undefined`，頁面照常啟動、
  * 只有真正用到該符號的功能降級，同時由 bootGuard 顯示可讀警示。
  */
+import * as quireComponents from './components/index.js';
 import * as store from './recent-store.js';
 import * as rendererMod from '../vendor/renderer.js';
 
@@ -353,14 +354,23 @@ async function render() {
   rows.replaceChildren(frag);
 }
 
+const hubStorageBar = document.getElementById('hub-storage-bar');
+void quireComponents;
+
 btnClear.addEventListener('click', async () => {
   clearError();
   try {
     await clearAll();
     await render();
+    if (hubStorageBar && typeof hubStorageBar.refresh === 'function') await hubStorageBar.refresh();
   } catch (err) {
     showError(formatStoreError(err, '清空最近紀錄失敗。'));
   }
+});
+
+hubStorageBar?.addEventListener('quire-storage-cleared', () => {
+  clearError();
+  void render();
 });
 
 btnOpen.addEventListener('click', () => pick.click());
