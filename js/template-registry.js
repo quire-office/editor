@@ -497,19 +497,19 @@ export const CATALOG_TEMPLATES = [
     schemaVersion: 1,
     id: 'slides-quarterly-review',
     app: 'slides',
-    name: '季度業務覆盤簡報',
+    name: '季度業務回顧簡報',
     category: '管理彙報',
     description: '專業商務藍調，內含 KPI 達成回顧、亮點專案與下季行動計畫。',
     author: 'Quire Community',
     version: '1.0.0',
-    tags: ['覆盤', 'KPI', '季度報告'],
+    tags: ['回顧', 'KPI', '季度報告'],
     builtIn: false,
     preview: { bg: '#f0f6fc', accent: '#185abd', secondary: '#dbeafe', text: '#0f172a', layout: 'slide-modern' },
     payload: {
-      fileName: '季度業務覆盤.pptx',
+      fileName: '季度業務回顧.pptx',
       theme: { id: 'corporate-blue', name: '商務藍調', bg: '#f0f6fc', accent: '#185abd', text: '#0f172a', sub: '#334155' },
       slides: [
-        { title: '2026 Q4 季度業務覆盤', subtitle: '營運管理部 ｜ 數據統計截至 2026-12-03', notes: '季度覆盤封面。' },
+        { title: '2026 Q4 季度業務回顧', subtitle: '營運管理部 ｜ 數據統計截至 2026-12-03', notes: '季度回顧封面。' },
         { title: '關鍵 KPI 達成概況', subtitle: '• 季度總營收達成率：112%（超越目標）\n• 活躍團隊留存率：94.6%\n• 客戶滿意度 NPS：68 分（+9 分）', notes: '重點數據一目了然。' },
         { title: '下季關鍵行動計畫', subtitle: '1. 擴充垂直產業專屬模板庫至 30+ 套\n2. 優化跨平台檔案互通與大型試算表效能\n3. 啟動校園與中小企業推廣專案', notes: '下一季核心重點。' },
       ],
@@ -541,11 +541,174 @@ export const CATALOG_TEMPLATES = [
 
 const _runtimeExtras = [];
 
+export const MAX_TEMPLATE_JSON_BYTES = 2 * 1024 * 1024;
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SAFE_RGB_COLOR_RE = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0|1|0?\.\d+))?\s*\)$/;
+const UNSAFE_CSS_RE = /url\s*\(|expression\s*\(|image-set\s*\(|var\s*\(|gradient\s*\(|[;{}\\]/i;
+
+/**
+ * 嚴格 CSS 色彩白名單驗證器：僅接受 #RGB/#RGBA/#RRGGBB/#RRGGBBAA 或 rgb()/rgba()，
+ * 徹底封鎖 url()、expression()、分號與 CSS 注入語法。
+ */
+export function sanitizeCssColor(raw, fallback = '#ffffff') {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || UNSAFE_CSS_RE.test(trimmed)) return fallback;
+  if (SAFE_HEX_COLOR_RE.test(trimmed)) return trimmed;
+  const m = SAFE_RGB_COLOR_RE.exec(trimmed);
+  if (m) {
+    const r = Number(m[1]);
+    const g = Number(m[2]);
+    const b = Number(m[3]);
+    const a = m[4] !== undefined ? Number(m[4]) : 1;
+    if (r <= 255 && g <= 255 && b <= 255 && a >= 0 && a <= 1) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
+export function isBuiltInTemplateId(id) {
+  const key = String(id || '').trim();
+  if (!key) return false;
+  return CATALOG_TEMPLATES.some((t) => t.builtIn && t.id === key);
+}
+
+function estimateUtf8Bytes(obj) {
+  try {
+    const str = JSON.stringify(obj);
+    return typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(str).byteLength
+      : str.length * 2;
+  } catch {
+    return Infinity;
+  }
+}
+
+function sanitizePayload(app, rawPayload) {
+  const payload = rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+    ? rawPayload
+    : null;
+  if (!payload) {
+    throw new Error('模板缺少 payload 內容定義');
+  }
+
+  const out = {};
+  if (typeof payload.fileName === 'string' && payload.fileName.trim()) {
+    out.fileName = payload.fileName.trim().slice(0, 120);
+  }
+
+  if (app === 'docs') {
+    const hasMd = typeof payload.markdown === 'string';
+    const hasParas = Array.isArray(payload.paragraphs);
+    if (!hasMd && !hasParas) {
+      throw new Error('Docs 模板 payload 必須包含 markdown 字串或 paragraphs 陣列');
+    }
+    if (hasMd) {
+      if (payload.markdown.length > 200_000) {
+        throw new Error('Docs 模板 markdown 內容過長（上限 200,000 字元）');
+      }
+      out.markdown = payload.markdown;
+    }
+    if (hasParas) {
+      if (payload.paragraphs.length > 2000) {
+        throw new Error('Docs 模板 paragraphs 數量過多（上限 2,000 段）');
+      }
+      out.paragraphs = payload.paragraphs.map((item) => {
+        if (typeof item === 'string') return { text: item.slice(0, 10_000) };
+        if (item && typeof item === 'object') {
+          const cleanP = { text: String(item.text ?? '').slice(0, 10_000) };
+          if (Number.isInteger(item.heading) && item.heading >= 1 && item.heading <= 6) cleanP.heading = item.heading;
+          if (typeof item.bold === 'boolean') cleanP.bold = item.bold;
+          if (typeof item.italic === 'boolean') cleanP.italic = item.italic;
+          if (typeof item.align === 'string' && ['left', 'center', 'right', 'justify'].includes(item.align)) cleanP.align = item.align;
+          return cleanP;
+        }
+        return { text: '' };
+      });
+    }
+    return out;
+  }
+
+  if (app === 'sheets') {
+    if (!Array.isArray(payload.sheets) || payload.sheets.length === 0) {
+      throw new Error('Sheets 模板 payload 必須包含非空的 sheets 陣列');
+    }
+    if (payload.sheets.length > 30) {
+      throw new Error('Sheets 模板工作表數量超過上限（30 張）');
+    }
+    if (payload.themeColor !== undefined) {
+      out.themeColor = sanitizeCssColor(payload.themeColor, APP_META.sheets.color);
+    }
+    if (payload.headerBg !== undefined) {
+      out.headerBg = sanitizeCssColor(payload.headerBg, APP_META.sheets.soft);
+    }
+    out.sheets = payload.sheets.map((s, idx) => {
+      if (!s || typeof s !== 'object') {
+        throw new Error(`Sheets 模板第 ${idx + 1} 張工作表格式無效`);
+      }
+      const rows = Array.isArray(s.rows) ? s.rows : [];
+      if (rows.length > 2000) {
+        throw new Error(`Sheets 模板工作表列數超過上限（2,000 列）`);
+      }
+      const cleanRows = rows.map((row) => {
+        if (!Array.isArray(row)) return [];
+        if (row.length > 200) throw new Error('Sheets 模板單列欄數超過上限（200 欄）');
+        return row.map((cell) => {
+          if (cell === null || cell === undefined) return '';
+          if (typeof cell === 'number' && Number.isFinite(cell)) return cell;
+          if (typeof cell === 'boolean') return cell ? 'TRUE' : 'FALSE';
+          return String(cell).slice(0, 5000);
+        });
+      });
+      return {
+        name: String(s.name || `工作表${idx + 1}`).trim().slice(0, 40) || `工作表${idx + 1}`,
+        rows: cleanRows,
+      };
+    });
+    return out;
+  }
+
+  // slides
+  const hasSlides = Array.isArray(payload.slides);
+  const hasTheme = Boolean(payload.theme && typeof payload.theme === 'object' && !Array.isArray(payload.theme));
+  if (!hasSlides && !hasTheme) {
+    throw new Error('Slides 模板 payload 必須包含 slides 陣列或 theme 物件');
+  }
+  if (hasTheme) {
+    const t = payload.theme;
+    out.theme = {
+      id: typeof t.id === 'string' ? t.id.slice(0, 40) : 'custom',
+      name: typeof t.name === 'string' ? t.name.slice(0, 40) : '自訂主題',
+      bg: sanitizeCssColor(t.bg, '#ffffff'),
+      accent: sanitizeCssColor(t.accent, APP_META.slides.color),
+      text: sanitizeCssColor(t.text ?? t.titleColor, '#1e293b'),
+      sub: sanitizeCssColor(t.sub ?? t.bodyColor, '#475569'),
+    };
+    if (t.titleColor !== undefined) out.theme.titleColor = sanitizeCssColor(t.titleColor, out.theme.text);
+    if (t.bodyColor !== undefined) out.theme.bodyColor = sanitizeCssColor(t.bodyColor, out.theme.sub);
+  }
+  if (hasSlides) {
+    if (payload.slides.length > 100) {
+      throw new Error('Slides 模板投影片頁數超過上限（100 頁）');
+    }
+    out.slides = payload.slides.map((sl) => {
+      const s = sl && typeof sl === 'object' ? sl : {};
+      return {
+        title: String(s.title ?? '').slice(0, 200),
+        subtitle: String(s.subtitle ?? '').slice(0, 4000),
+        notes: String(s.notes ?? '').slice(0, 4000),
+      };
+    });
+  }
+  return out;
+}
+
 /**
  * 執行期擴充註冊 API：供外部模組或開發者動態加入模板
  */
 export function registerTemplate(tpl) {
-  const checked = validateTemplate(tpl);
+  const checked = normalizeTemplateSchema(tpl, { rejectBuiltInIdCollision: true });
   const idx = _runtimeExtras.findIndex((t) => t.id === checked.id);
   if (idx >= 0) _runtimeExtras[idx] = checked;
   else _runtimeExtras.push(checked);
@@ -553,12 +716,18 @@ export function registerTemplate(tpl) {
 }
 
 /**
- * 嚴格校驗匯入或註冊的模板 JSON（防壞檔與非法欄位）
+ * 統一模板 Schema 驗證與正規化器（匯入、匯出與 IndexedDB 寫入共用單一事實來源）
  */
-export function validateTemplate(raw) {
-  if (!raw || typeof raw !== 'object') {
+export function normalizeTemplateSchema(raw, options = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('模板必須為合法的 JSON 物件');
   }
+  const maxBytes = Number.isFinite(options.maxBytes) ? options.maxBytes : MAX_TEMPLATE_JSON_BYTES;
+  const estBytes = estimateUtf8Bytes(raw);
+  if (estBytes > maxBytes) {
+    throw new Error(`模板 JSON 容量超出上限（上限 ${Math.round(maxBytes / (1024 * 1024))} MB）`);
+  }
+
   const app = String(raw.app || '').toLowerCase();
   if (!APP_META[app]) {
     throw new Error('模板 app 欄位必須為 docs、sheets 或 slides');
@@ -567,24 +736,20 @@ export function validateTemplate(raw) {
   if (!id || !/^[a-zA-Z0-9._-]{2,80}$/.test(id)) {
     throw new Error('模板 id 須為 2–80 字元的英數字、連字號或底線');
   }
+  if ((options.rejectBuiltInIdCollision || raw.custom) && isBuiltInTemplateId(id)) {
+    throw new Error(`模板 id「${id}」與內建模板衝突，拒絕覆蓋內建模板`);
+  }
   const name = String(raw.name || '').trim();
   if (!name) {
     throw new Error('模板缺少名稱（name）');
   }
-  const payload = raw.payload && typeof raw.payload === 'object' ? raw.payload : null;
-  if (!payload) {
-    throw new Error('模板缺少 payload 內容定義');
-  }
-  if (app === 'docs' && typeof payload.markdown !== 'string' && !Array.isArray(payload.paragraphs)) {
-    throw new Error('Docs 模板 payload 必須包含 markdown 字串或 paragraphs 陣列');
-  }
-  if (app === 'sheets' && !Array.isArray(payload.sheets)) {
-    throw new Error('Sheets 模板 payload 必須包含 sheets 陣列');
-  }
-  if (app === 'slides' && !Array.isArray(payload.slides) && !payload.theme) {
-    throw new Error('Slides 模板 payload 必須包含 slides 陣列或 theme 物件');
-  }
-  const prev = raw.preview && typeof raw.preview === 'object' ? raw.preview : {};
+
+  const cleanPayload = sanitizePayload(app, raw.payload);
+  const prev = raw.preview && typeof raw.preview === 'object' && !Array.isArray(raw.preview) ? raw.preview : {};
+  const safeLayout = typeof prev.layout === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(prev.layout.trim())
+    ? prev.layout.trim()
+    : `${app}-default`;
+
   return {
     schemaVersion: TEMPLATE_SCHEMA_VERSION,
     id,
@@ -595,16 +760,43 @@ export function validateTemplate(raw) {
     author: String(raw.author || '自訂匯入').slice(0, 40),
     version: String(raw.version || '1.0.0').slice(0, 20),
     tags: Array.isArray(raw.tags) ? raw.tags.slice(0, 6).map((t) => String(t).slice(0, 20)) : [],
-    builtIn: !!raw.builtIn,
-    custom: !!raw.custom,
+    builtIn: Boolean(raw.builtIn) && isBuiltInTemplateId(id),
+    custom: Boolean(raw.custom),
     preview: {
-      bg: typeof prev.bg === 'string' ? prev.bg : '#ffffff',
-      accent: typeof prev.accent === 'string' ? prev.accent : APP_META[app].color,
-      secondary: typeof prev.secondary === 'string' ? prev.secondary : APP_META[app].soft,
-      text: typeof prev.text === 'string' ? prev.text : '#1f2937',
-      layout: typeof prev.layout === 'string' ? prev.layout : `${app}-default`,
+      bg: sanitizeCssColor(prev.bg, '#ffffff'),
+      accent: sanitizeCssColor(prev.accent, APP_META[app].color),
+      secondary: sanitizeCssColor(prev.secondary, APP_META[app].soft),
+      text: sanitizeCssColor(prev.text, '#1f2937'),
+      layout: safeLayout,
     },
-    payload,
+    payload: cleanPayload,
+  };
+}
+
+/**
+ * 嚴格驗證匯入或註冊的模板 JSON（防壞檔、CSS 注入與內建 ID 覆蓋）
+ */
+export function validateTemplate(raw, options = {}) {
+  return normalizeTemplateSchema(raw, options);
+}
+
+/**
+ * 統一匯出序列化器：走同一個 schema 驗證與正規化器，輸出乾淨可攜 JSON 物件
+ */
+export function serializeTemplateForExport(tpl) {
+  const normalized = normalizeTemplateSchema(tpl, { rejectBuiltInIdCollision: false });
+  return {
+    schemaVersion: normalized.schemaVersion,
+    id: normalized.id,
+    app: normalized.app,
+    name: normalized.name,
+    category: normalized.category,
+    description: normalized.description,
+    author: normalized.author,
+    version: normalized.version,
+    tags: normalized.tags,
+    preview: normalized.preview,
+    payload: normalized.payload,
   };
 }
 
@@ -620,15 +812,20 @@ export function getCatalogTemplates(app = null) {
 
 /**
  * 合併單一 App「設計」頁籤應顯示的模板：內建預設 + IndexedDB 已下載/自訂匯入模板
+ * （安全紅線：IndexedDB 條目永遠不得覆蓋內建模板 ID）
  */
 export function getActiveDesignTemplates(app, installedList = []) {
   const key = String(app).toLowerCase();
   const map = new Map();
+  const builtInIds = new Set();
   for (const tpl of getCatalogTemplates(key)) {
-    if (tpl.builtIn) map.set(tpl.id, { ...tpl, source: 'builtin' });
+    if (tpl.builtIn) {
+      builtInIds.add(tpl.id);
+      map.set(tpl.id, { ...tpl, source: 'builtin' });
+    }
   }
   for (const inst of installedList || []) {
-    if (inst && inst.app === key && inst.id) {
+    if (inst && inst.app === key && inst.id && !builtInIds.has(inst.id)) {
       map.set(inst.id, { ...inst, source: inst.custom ? 'custom' : 'installed' });
     }
   }
@@ -636,10 +833,12 @@ export function getActiveDesignTemplates(app, installedList = []) {
 }
 
 /**
- * 依 ID 解析模板（優先查 IndexedDB，其次查目錄）
+ * 依 ID 解析模板（內建模板優先受保護不可被覆寫；其餘優先查 IndexedDB，其次查目錄）
  */
 export async function resolveTemplateById(id, recentStoreMod) {
   if (!id) return null;
+  const builtInHit = CATALOG_TEMPLATES.find((t) => t.builtIn && t.id === id);
+  if (builtInHit) return builtInHit;
   if (recentStoreMod && typeof recentStoreMod.getInstalledTemplate === 'function') {
     try {
       const found = await recentStoreMod.getInstalledTemplate(id);
@@ -668,16 +867,21 @@ function formatPreviewCell(val) {
 export function createTemplatePreviewEl(tpl, opts = {}) {
   const p = (tpl && tpl.preview) || {};
   const rich = !!(opts && opts.rich);
+  const appMeta = APP_META[tpl?.app] || APP_META.docs;
+  const safeBg = sanitizeCssColor(p.bg, '#ffffff');
+  const safeAccent = sanitizeCssColor(p.accent, appMeta.color);
+  const safeSecondary = sanitizeCssColor(p.secondary, appMeta.soft);
+  const safeText = sanitizeCssColor(p.text, '#1f2937');
 
   if (rich && tpl.app === 'docs') {
     const paper = document.createElement('div');
     paper.className = 'qtpl-rich-doc';
-    paper.style.background = p.bg || '#ffffff';
-    paper.style.color = p.text || '#1f2937';
+    paper.style.backgroundColor = safeBg;
+    paper.style.color = safeText;
 
     const topBar = document.createElement('div');
     topBar.className = 'qtpl-rich-doc-bar';
-    topBar.style.background = p.accent || '#185abd';
+    topBar.style.backgroundColor = safeAccent;
     paper.appendChild(topBar);
 
     const body = document.createElement('div');
@@ -685,37 +889,57 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
     const rawMd = (tpl.payload && typeof tpl.payload.markdown === 'string') ? tpl.payload.markdown : '';
     const blocks = rawMd.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).slice(0, 7);
 
-    for (const blk of blocks) {
-      const firstLine = blk.split('\n')[0].trim();
-      if (firstLine.startsWith('# ')) {
-        const h1 = document.createElement('div');
-        h1.className = 'qtpl-rich-doc-h1';
-        h1.style.color = p.accent || '#185abd';
-        h1.textContent = firstLine.slice(2).trim();
-        body.appendChild(h1);
-      } else if (firstLine.startsWith('## ') || firstLine.startsWith('### ')) {
-        const h2 = document.createElement('div');
-        h2.className = 'qtpl-rich-doc-h2';
-        h2.style.borderLeftColor = p.accent || '#185abd';
-        h2.textContent = firstLine.replace(/^#{2,3}\s+/, '');
-        body.appendChild(h2);
-      } else if (firstLine.startsWith('- ') || firstLine.startsWith('1. ')) {
-        const lines = blk.split('\n').slice(0, 2);
-        for (const ln of lines) {
-          const li = document.createElement('div');
-          li.className = 'qtpl-rich-doc-li';
-          li.textContent = '• ' + ln.replace(/^(-|\d+\.)\s+/, '').trim();
-          body.appendChild(li);
+    if (blocks.length > 0) {
+      for (const blk of blocks) {
+        const firstLine = blk.split('\n')[0].trim();
+        if (firstLine.startsWith('# ')) {
+          const h1 = document.createElement('div');
+          h1.className = 'qtpl-rich-doc-h1';
+          h1.style.color = safeAccent;
+          h1.textContent = firstLine.slice(2).trim();
+          body.appendChild(h1);
+        } else if (firstLine.startsWith('## ') || firstLine.startsWith('### ')) {
+          const h2 = document.createElement('div');
+          h2.className = 'qtpl-rich-doc-h2';
+          h2.style.borderLeftColor = safeAccent;
+          h2.textContent = firstLine.replace(/^#{2,3}\s+/, '');
+          body.appendChild(h2);
+        } else if (firstLine.startsWith('- ') || firstLine.startsWith('1. ')) {
+          const lines = blk.split('\n').slice(0, 2);
+          for (const ln of lines) {
+            const li = document.createElement('div');
+            li.className = 'qtpl-rich-doc-li';
+            li.textContent = '• ' + ln.replace(/^(-|\d+\.)\s+/, '').trim();
+            body.appendChild(li);
+          }
+        } else {
+          const para = document.createElement('div');
+          para.className = 'qtpl-rich-doc-p';
+          if (blk.includes('｜')) {
+            para.className = 'qtpl-rich-doc-meta';
+            para.style.backgroundColor = safeSecondary;
+          }
+          para.textContent = firstLine;
+          body.appendChild(para);
         }
-      } else {
-        const para = document.createElement('div');
-        para.className = 'qtpl-rich-doc-p';
-        if (blk.includes('｜')) {
-          para.className = 'qtpl-rich-doc-meta';
-          para.style.background = p.secondary || '#f3f4f6';
+      }
+    } else if (tpl.payload && Array.isArray(tpl.payload.paragraphs)) {
+      for (const item of tpl.payload.paragraphs.slice(0, 7)) {
+        const txt = typeof item === 'string' ? item : String(item?.text ?? '');
+        if (!txt.trim()) continue;
+        const heading = typeof item === 'object' && item ? Number(item.heading) : 0;
+        const el = document.createElement('div');
+        if (heading === 1) {
+          el.className = 'qtpl-rich-doc-h1';
+          el.style.color = safeAccent;
+        } else if (heading >= 2) {
+          el.className = 'qtpl-rich-doc-h2';
+          el.style.borderLeftColor = safeAccent;
+        } else {
+          el.className = 'qtpl-rich-doc-p';
         }
-        para.textContent = firstLine;
-        body.appendChild(para);
+        el.textContent = txt.trim();
+        body.appendChild(el);
       }
     }
     paper.appendChild(body);
@@ -725,8 +949,8 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
   if (rich && tpl.app === 'sheets') {
     const sheetWrap = document.createElement('div');
     sheetWrap.className = 'qtpl-rich-sheet';
-    const accent = (tpl.payload && tpl.payload.themeColor) || p.accent || '#107c41';
-    const soft = (tpl.payload && tpl.payload.headerBg) || p.secondary || '#e6f4ea';
+    const accent = sanitizeCssColor(tpl.payload && tpl.payload.themeColor, safeAccent);
+    const soft = sanitizeCssColor(tpl.payload && tpl.payload.headerBg, safeSecondary);
     const s0 = tpl.payload && Array.isArray(tpl.payload.sheets) && tpl.payload.sheets[0];
     const rows = (s0 && Array.isArray(s0.rows) ? s0.rows : []).slice(0, 5);
     const cols = Math.min(4, Math.max(3, (rows[0] && rows[0].length) || 4));
@@ -766,11 +990,11 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
         const rawVal = row[c];
         td.textContent = formatPreviewCell(rawVal);
         if (isHdr) {
-          td.style.background = accent;
+          td.style.backgroundColor = accent;
           td.style.color = '#ffffff';
           td.style.fontWeight = '700';
         } else if (isTot) {
-          td.style.background = soft;
+          td.style.backgroundColor = soft;
           td.style.fontWeight = '700';
         } else if (typeof rawVal === 'number' || String(rawVal || '').startsWith('=')) {
           td.style.textAlign = 'right';
@@ -798,16 +1022,16 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
     const deck = document.createElement('div');
     deck.className = 'qtpl-rich-slide';
     const t = (tpl.payload && tpl.payload.theme) || {};
-    const bg = t.bg || p.bg || '#ffffff';
-    const accent = t.accent || p.accent || '#c43e1c';
-    const text = t.titleColor || t.text || p.text || '#1e293b';
-    const subColor = t.bodyColor || t.sub || p.text || '#475569';
-    deck.style.background = bg;
+    const bg = sanitizeCssColor(t.bg, safeBg);
+    const accent = sanitizeCssColor(t.accent, safeAccent);
+    const text = sanitizeCssColor(t.titleColor || t.text, safeText);
+    const subColor = sanitizeCssColor(t.bodyColor || t.sub, safeText);
+    deck.style.backgroundColor = bg;
     deck.style.color = text;
 
     const stripe = document.createElement('div');
     stripe.className = 'qtpl-rich-slide-stripe';
-    stripe.style.background = accent;
+    stripe.style.backgroundColor = accent;
     deck.appendChild(stripe);
 
     const slides = (tpl.payload && Array.isArray(tpl.payload.slides)) ? tpl.payload.slides : [];
@@ -830,7 +1054,7 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
 
     const accentBar = document.createElement('div');
     accentBar.className = 'qtpl-rich-slide-accent';
-    accentBar.style.background = accent;
+    accentBar.style.backgroundColor = accent;
     content.appendChild(accentBar);
 
     deck.appendChild(content);
@@ -843,13 +1067,13 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
     for (let i = 0; i < cnt; i++) {
       const d = document.createElement('span');
       d.className = 'qtpl-rich-slide-dot';
-      d.style.background = i === 0 ? accent : subColor;
+      d.style.backgroundColor = i === 0 ? accent : subColor;
       d.style.opacity = i === 0 ? '1' : '0.35';
       dots.appendChild(d);
     }
     const badge = document.createElement('span');
     badge.className = 'qtpl-rich-slide-count';
-    badge.style.background = accent;
+    badge.style.backgroundColor = accent;
     badge.textContent = `${slides.length || 1} 頁`;
     footer.append(dots, badge);
     deck.appendChild(footer);
@@ -859,23 +1083,23 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
   // Compact mode (for Ribbon small chips)
   const wrap = document.createElement('div');
   wrap.className = `qtpl-mini qtpl-mini-${tpl.app}`;
-  wrap.style.background = p.bg || '#ffffff';
-  wrap.style.color = p.text || '#1f2937';
+  wrap.style.backgroundColor = safeBg;
+  wrap.style.color = safeText;
 
   if (tpl.app === 'docs') {
     const bar = document.createElement('div');
     bar.className = 'qtpl-mini-bar';
-    bar.style.background = p.accent || '#185abd';
+    bar.style.backgroundColor = safeAccent;
     wrap.appendChild(bar);
 
     const title = document.createElement('div');
     title.className = 'qtpl-mini-doc-title';
-    title.style.background = p.accent || '#185abd';
+    title.style.backgroundColor = safeAccent;
     wrap.appendChild(title);
 
     const sub = document.createElement('div');
     sub.className = 'qtpl-mini-line short';
-    sub.style.background = p.secondary || '#dbeafe';
+    sub.style.backgroundColor = safeSecondary;
     wrap.appendChild(sub);
 
     for (let i = 0; i < 4; i++) {
@@ -886,7 +1110,7 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
   } else if (tpl.app === 'sheets') {
     const hdr = document.createElement('div');
     hdr.className = 'qtpl-mini-sheet-hdr';
-    hdr.style.background = p.accent || '#107c41';
+    hdr.style.backgroundColor = safeAccent;
     wrap.appendChild(hdr);
 
     const grid = document.createElement('div');
@@ -894,25 +1118,25 @@ export function createTemplatePreviewEl(tpl, opts = {}) {
     for (let i = 0; i < 12; i++) {
       const cell = document.createElement('div');
       cell.className = 'qtpl-mini-sheet-cell';
-      if (i < 4) cell.style.background = p.secondary || '#e6f4ea';
+      if (i < 4) cell.style.backgroundColor = safeSecondary;
       grid.appendChild(cell);
     }
     wrap.appendChild(grid);
   } else {
     const strip = document.createElement('div');
     strip.className = 'qtpl-mini-slide-strip';
-    strip.style.background = p.accent || '#c43e1c';
+    strip.style.backgroundColor = safeAccent;
     wrap.appendChild(strip);
 
     const heading = document.createElement('div');
     heading.className = 'qtpl-mini-slide-title';
-    heading.textContent = tpl.name.slice(0, 8);
-    heading.style.color = p.text || '#1f2937';
+    heading.textContent = String(tpl.name || '').slice(0, 8);
+    heading.style.color = safeText;
     wrap.appendChild(heading);
 
     const pill = document.createElement('div');
     pill.className = 'qtpl-mini-slide-sub';
-    pill.style.background = p.accent || '#c43e1c';
+    pill.style.backgroundColor = safeAccent;
     wrap.appendChild(pill);
   }
   return wrap;

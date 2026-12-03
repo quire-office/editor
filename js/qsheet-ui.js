@@ -1946,6 +1946,10 @@ function initMobileSheetsChrome() {
   if (typeof process !== 'undefined' && process.env && process.env.V10_BUGGY === '1') return;
 
   const chevronSvg = (up) => {
+    if (typeof quireComponents.createQuireIconSvg === 'function') {
+      const icon = quireComponents.createQuireIconSvg(up ? 'quire-ico-chevron-up' : 'quire-ico-chevron-down', { width: 12, height: 12 });
+      if (icon) return icon;
+    }
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('width', '12');
     svg.setAttribute('height', '12');
@@ -1959,6 +1963,42 @@ function initMobileSheetsChrome() {
     path.setAttribute('stroke-linecap', 'round');
     path.setAttribute('stroke-linejoin', 'round');
     svg.appendChild(path);
+    return svg;
+  };
+  const buildSheetSharedIcon = (iconId, size) => {
+    if (typeof quireComponents.createQuireIconSvg === 'function') {
+      const icon = quireComponents.createQuireIconSvg(iconId, { width: size, height: size });
+      if (icon) return icon;
+    }
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    if (iconId === 'quire-ico-more') {
+      for (const cx of [5.5, 12, 18.5]) {
+        const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('cx', String(cx));
+        c.setAttribute('cy', '12');
+        c.setAttribute('r', '1.9');
+        c.setAttribute('fill', 'currentColor');
+        svg.appendChild(c);
+      }
+    } else {
+      const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p1.setAttribute('d', 'M3.5 18.5 8 6h1.6l4.5 12.5M5.2 14.2h7.2');
+      p1.setAttribute('stroke', 'currentColor');
+      p1.setAttribute('stroke-width', '1.8');
+      p1.setAttribute('stroke-linecap', 'round');
+      p1.setAttribute('stroke-linejoin', 'round');
+      const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p2.setAttribute('d', 'M14.8 17.5 19.8 12.5l1.7 1.7-5 5-2.3.6.6-2.3Z');
+      p2.setAttribute('stroke', 'currentColor');
+      p2.setAttribute('stroke-width', '1.6');
+      p2.setAttribute('stroke-linejoin', 'round');
+      svg.append(p1, p2);
+    }
     return svg;
   };
   const updateDrawerBtn = (open) => {
@@ -1984,7 +2024,8 @@ function initMobileSheetsChrome() {
   topDrawerBtn.id = 'qs-mobile-drawer-top';
   topDrawerBtn.className = 'qs-mobile-top-btn';
   topDrawerBtn.setAttribute('aria-label', '展開或收合試算表功能區');
-  topDrawerBtn.textContent = 'A✎';
+  topDrawerBtn.title = '展開或收合試算表功能區';
+  topDrawerBtn.appendChild(buildSheetSharedIcon('quire-ico-format-edit', 17));
   topDrawerBtn.addEventListener('click', () => toggleDrawer());
 
   const topMoreBtn = document.createElement('button');
@@ -1992,24 +2033,7 @@ function initMobileSheetsChrome() {
   topMoreBtn.className = 'qs-mobile-top-btn';
   topMoreBtn.setAttribute('aria-label', '檔案選單');
   topMoreBtn.title = '檔案選單';
-  {
-    // 「更多」圖示：SVG 三圓點（功能性圖示，非符號字元/emoji——用戶設計規範）
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    for (const cx of [5.5, 12, 18.5]) {
-      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      c.setAttribute('cx', String(cx));
-      c.setAttribute('cy', '12');
-      c.setAttribute('r', '1.9');
-      c.setAttribute('fill', 'currentColor');
-      svg.appendChild(c);
-    }
-    topMoreBtn.appendChild(svg);
-  }
+  topMoreBtn.appendChild(buildSheetSharedIcon('quire-ico-more', 16));
   topMoreBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     closeFloatingMenus();

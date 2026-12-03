@@ -329,6 +329,9 @@ async function render() {
         try {
           await removeRecent(it.id);
           await render();
+          if (hubStorageBar && typeof hubStorageBar.refresh === 'function') {
+            await hubStorageBar.refresh();
+          }
         } catch (err) {
           showError(formatStoreError(err, '移除本機紀錄失敗。'));
         }
@@ -368,9 +371,20 @@ btnClear.addEventListener('click', async () => {
   }
 });
 
-hubStorageBar?.addEventListener('quire-storage-cleared', () => {
+hubStorageBar?.addEventListener('quire-storage-cleared', async (ev) => {
   clearError();
-  void render();
+  await render();
+  if (hubStorageBar && typeof hubStorageBar.refresh === 'function') {
+    await hubStorageBar.refresh();
+  }
+  const detail = ev.detail || {};
+  if (detail.localStorageCleared === false) {
+    showError(`已清空 IndexedDB 本機資料，但 localStorage 清理失敗：${detail.localStorageError || '存取受限'}`);
+  }
+});
+hubStorageBar?.addEventListener('quire-storage-clear-failed', (ev) => {
+  const msg = ev.detail && ev.detail.error ? ev.detail.error : '清空所有本機資料失敗，請稍後再試。';
+  showError(msg);
 });
 
 btnOpen.addEventListener('click', () => pick.click());

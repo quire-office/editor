@@ -9,6 +9,8 @@
  * 起始頁選檔後把位元組放唯一 pending token，word.html 載入時依 token 取用並清除。
  */
 
+import * as tplRegistry from './template-registry.js';
+
 const DB_NAME = 'quire-editor-recent';
 const DB_VERSION = 3;
 const LEGACY_STORE = 'files';
@@ -101,6 +103,10 @@ function openDb() {
         const draftStore = db.createObjectStore(DRAFT_STORE, { keyPath: 'id' });
         draftStore.createIndex('app', 'app');
         draftStore.createIndex('updatedAt', 'updatedAt');
+      } else {
+        const draftStore = upgradeTx.objectStore(DRAFT_STORE);
+        if (!draftStore.indexNames.contains('app')) draftStore.createIndex('app', 'app');
+        if (!draftStore.indexNames.contains('updatedAt')) draftStore.createIndex('updatedAt', 'updatedAt');
       }
 
       // v1 -> v2 相容遷移：把舊 files store 拆分至 meta 與 blobs
@@ -481,18 +487,35 @@ function estimateJsonBytes(obj) {
   }
 }
 
+function broadcastStorageChange(reason) {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel('quire-storage');
+    ch.postMessage({ reason, at: Date.now() });
+    ch.close();
+  } catch {
+    // ignore unsupported BroadcastChannel environments
+  }
+}
+
 export async function saveTemplate(tpl) {
   if (!tpl || typeof tpl.id !== 'string' || !tpl.id.trim()) {
     throw new Error('無效的模板資料（缺少 id）');
   }
+  const normalized = typeof tplRegistry.normalizeTemplateSchema === 'function'
+    ? tplRegistry.normalizeTemplateSchema(tpl, { rejectBuiltInIdCollision: Boolean(tpl.custom) })
+    : tpl;
+  if (typeof tplRegistry.isBuiltInTemplateId === 'function' && tplRegistry.isBuiltInTemplateId(normalized.id)) {
+    throw new Error(`模板 id「${normalized.id}」與內建模板衝突，拒絕覆蓋內建模板`);
+  }
   const now = Date.now();
   const record = {
-    ...tpl,
-    id: tpl.id.trim(),
-    app: String(tpl.app || 'docs').toLowerCase(),
+    ...normalized,
+    id: normalized.id.trim(),
+    app: String(normalized.app || 'docs').toLowerCase(),
     installedAt: tpl.installedAt || now,
     updatedAt: now,
-    size: estimateJsonBytes(tpl),
+    size: estimateJsonBytes(normalized),
   };
   const db = await openDb();
   try {
@@ -503,6 +526,7 @@ export async function saveTemplate(tpl) {
       t.onerror = () => reject(t.error || new Error('模板寫入 IndexedDB 失敗'));
       t.onabort = () => reject(t.error || new Error('模板寫入交易中止'));
     });
+    broadcastStorageChange('template-saved');
     return record;
   } finally {
     db.close();
@@ -554,6 +578,7 @@ export async function removeInstalledTemplate(id) {
       t.onerror = () => reject(t.error || new Error('移除模板失敗'));
       t.onabort = () => reject(t.error || new Error('移除模板交易中止'));
     });
+    broadcastStorageChange('template-removed');
   } finally {
     db.close();
   }
@@ -569,6 +594,7 @@ export async function clearTemplates() {
       t.onerror = () => reject(t.error || new Error('清空模板失敗'));
       t.onabort = () => reject(t.error || new Error('清空模板交易中止'));
     });
+    broadcastStorageChange('templates-cleared');
   } finally {
     db.close();
   }
@@ -619,27 +645,36 @@ export async function getStorageSummary() {
   const db = await openDb();
   try {
     return await new Promise((resolve, reject) => {
-      const t = db.transaction([META_STORE, TEMPLATE_STORE, DRAFT_STORE], 'readonly');
+      const t = db.transaction([META_STORE, BLOB_STORE, TEMPLATE_STORE, DRAFT_STORE], 'readonly');
       const metaReq = t.objectStore(META_STORE).getAll();
+      const blobReq = t.objectStore(BLOB_STORE).getAll();
       const tplReq = t.objectStore(TEMPLATE_STORE).getAll();
       const draftReq = t.objectStore(DRAFT_STORE).getAll();
       t.oncomplete = () => {
         const files = (metaReq.result || []).filter(
           (r) => r && r.id && r.id !== PENDING_KEY && !String(r.id).startsWith(PENDING_PREFIX)
         );
+        const pendingBlobs = (blobReq.result || []).filter(
+          (r) => r && r.id && (r.id === PENDING_KEY || String(r.id).startsWith(PENDING_PREFIX))
+        );
         const templates = tplReq.result || [];
         const drafts = draftReq.result || [];
         const fileBytes = files.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : 0), 0);
+        const pendingBytes = pendingBlobs.reduce((s, r) => {
+          const b = r && r.bytes;
+          return s + (b && typeof b.byteLength === 'number' ? b.byteLength : 0);
+        }, 0);
         const templateBytes = templates.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : estimateJsonBytes(r)), 0);
         const draftBytes = drafts.reduce((s, r) => s + (typeof r.size === 'number' ? r.size : estimateJsonBytes(r)), 0);
         resolve({
           fileCount: files.length,
           fileBytes,
+          pendingBytes,
           templateCount: templates.length,
           templateBytes,
           draftCount: drafts.length,
           draftBytes,
-          totalBytes: fileBytes + templateBytes + draftBytes,
+          totalBytes: fileBytes + pendingBytes + templateBytes + draftBytes,
         });
       };
       t.onerror = () => reject(t.error || new Error('讀取儲存摘要失敗'));
@@ -666,6 +701,10 @@ export async function clearAllData() {
   } finally {
     db.close();
   }
+
+  let localStorageCleared = true;
+  let localStorageRemovedCount = 0;
+  let localStorageError = null;
   try {
     if (typeof localStorage !== 'undefined') {
       const keys = [];
@@ -673,9 +712,21 @@ export async function clearAllData() {
         const k = localStorage.key(i);
         if (k && /^quire/i.test(k)) keys.push(k);
       }
-      keys.forEach((k) => localStorage.removeItem(k));
+      for (const k of keys) {
+        localStorage.removeItem(k);
+        localStorageRemovedCount += 1;
+      }
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    localStorageCleared = false;
+    localStorageError = err && err.message ? err.message : String(err);
   }
+
+  broadcastStorageChange('cleared');
+  return {
+    idbCleared: true,
+    localStorageCleared,
+    localStorageRemovedCount,
+    localStorageError,
+  };
 }

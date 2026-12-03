@@ -1,7 +1,8 @@
 /**
  * <quire-rail> — Quire Microsoft 365 共用左側應用側邊欄（手機自動轉底部導覽列）
  *
- * 採 Light DOM 模式以直接沿用 css/m365-shell.css，確保全站 5 頁結構與官方 Quire Q Logo 100% 同步。
+ * 採 Light DOM 模式沿用 css/m365-shell.css，並注入單次範圍限定基礎樣式（quire-rail.m365-rail），
+ * 確保全站 5 頁結構與官方 Quire Q Logo 100% 同步，且外部獨立引入不破版、不污染宿主樣式。
  *
  * 屬性：
  * - active: 'home' | 'docs' | 'sheets' | 'slides' | 'templates'
@@ -11,6 +12,19 @@
 import * as logoMod from './quire-logo.js';
 
 const createQuireLogoSvg = logoMod.createQuireLogoSvg;
+const FALLBACK_STYLE_ID = 'quire-rail-fallback-style';
+
+function ensureRailFallbackStyles() {
+  if (typeof document === 'undefined' || !document.head) return;
+  if (document.getElementById(FALLBACK_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = FALLBACK_STYLE_ID;
+  style.textContent = [
+    'quire-rail.m365-rail { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; }',
+    'quire-rail[hidden] { display: none; }',
+  ].join('\n');
+  document.head.prepend(style);
+}
 
 const RAIL_ITEMS = [
   { id: 'home', className: 'app-home', label: '首頁', hubTab: 'all', hrefHub: './index.html', hrefApp: './index.html', title: 'Quire 首頁（文件庫）' },
@@ -35,17 +49,19 @@ export class QuireRailElement extends (typeof HTMLElement !== 'undefined' ? HTML
   }
 
   connectedCallback() {
+    ensureRailFallbackStyles();
     this.classList.add('m365-rail');
     if (!this.hasAttribute('role')) this.setAttribute('role', 'navigation');
     if (!this.hasAttribute('aria-label')) this.setAttribute('aria-label', 'Quire 應用程式切換');
     this.render();
   }
 
-  attributeChangedCallback() {
-    if (this.isConnected) this.render();
+  attributeChangedCallback(name, oldVal, newVal) {
+    if (this.isConnected && oldVal !== newVal) this.render();
   }
 
   render() {
+    if (typeof document === 'undefined') return;
     const active = String(this.getAttribute('active') || 'home').toLowerCase();
     const mode = String(this.getAttribute('mode') || 'app').toLowerCase();
     const basePath = this.getAttribute('base-path') || './';
@@ -83,7 +99,8 @@ export class QuireRailElement extends (typeof HTMLElement !== 'undefined' ? HTML
       }
 
       if (typeof createQuireLogoSvg === 'function') {
-        a.appendChild(createQuireLogoSvg(item.id));
+        const svg = createQuireLogoSvg(item.id);
+        if (svg) a.appendChild(svg);
       }
       const span = document.createElement('span');
       span.textContent = item.label;

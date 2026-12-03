@@ -56,11 +56,17 @@ function getMergedTemplates() {
     ? registry.getCatalogTemplates()
     : [];
   const map = new Map();
+  const builtInIds = new Set();
   for (const tpl of catalog) {
-    map.set(tpl.id, { ...tpl, installed: installedMap.has(tpl.id) });
+    if (tpl.builtIn) {
+      builtInIds.add(tpl.id);
+      map.set(tpl.id, { ...tpl, installed: false });
+    } else {
+      map.set(tpl.id, { ...tpl, installed: installedMap.has(tpl.id) });
+    }
   }
   for (const [id, inst] of installedMap.entries()) {
-    if (!map.has(id)) {
+    if (!map.has(id) && !builtInIds.has(id)) {
       map.set(id, { ...inst, installed: true, builtIn: false });
     }
   }
@@ -74,29 +80,23 @@ function openWithTemplate(tpl) {
 }
 
 function exportTemplateJson(tpl) {
-  const clean = {
-    schemaVersion: tpl.schemaVersion || 1,
-    id: tpl.id,
-    app: tpl.app,
-    name: tpl.name,
-    category: tpl.category,
-    description: tpl.description,
-    author: tpl.author,
-    version: tpl.version,
-    tags: tpl.tags || [],
-    preview: tpl.preview || {},
-    payload: tpl.payload || {},
-  };
-  const blob = new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${tpl.id}.quire-template.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`已匯出模板 JSON：${tpl.name}`);
+  try {
+    const clean = typeof registry.serializeTemplateForExport === 'function'
+      ? registry.serializeTemplateForExport(tpl)
+      : registry.validateTemplate(tpl);
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${clean.id}.quire-template.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`已匯出模板 JSON：${clean.name}`);
+  } catch (err) {
+    showToast(`匯出失敗：${err?.message || '模板資料格式驗證未通過'}`);
+  }
 }
 
 function renderGrid() {
@@ -290,13 +290,25 @@ function bindEvents() {
     const file = importInput.files && importInput.files[0];
     importInput.value = '';
     if (!file) return;
+    const maxBytes = registry.MAX_TEMPLATE_JSON_BYTES || 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      showToast(`匯入失敗：檔案大小超過上限（${Math.round(maxBytes / (1024 * 1024))} MB）`);
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (!list.length) {
+        showToast('匯入失敗：JSON 陣列為空');
+        return;
+      }
       let count = 0;
       for (const raw of list) {
-        const checked = registry.validateTemplate({ ...raw, builtIn: false, custom: true });
+        const checked = registry.validateTemplate(
+          { ...raw, builtIn: false, custom: true },
+          { rejectBuiltInIdCollision: true, maxBytes }
+        );
         await store.saveTemplate(checked);
         count++;
       }
@@ -309,10 +321,24 @@ function bindEvents() {
     }
   });
 
-  document.getElementById('tm-storage-bar')?.addEventListener('quire-storage-cleared', async () => {
+  const storageBar = document.getElementById('tm-storage-bar');
+  storageBar?.addEventListener('quire-storage-cleared', async (ev) => {
     await loadInstalled();
+    await refreshStorageSummary();
     renderGrid();
-    showToast('已清空所有本機 IndexedDB 資料（檔案、模板與草稿）');
+    const detail = ev.detail || {};
+    if (detail.localStorageCleared === false) {
+      showToast(`已清空 IndexedDB（檔案、模板與草稿），但 localStorage 清理失敗：${detail.localStorageError || '存取受限'}`);
+    } else {
+      const lsNote = typeof detail.localStorageRemovedCount === 'number' && detail.localStorageRemovedCount > 0
+        ? `，並清除 ${detail.localStorageRemovedCount} 筆 localStorage 鍵`
+        : '（localStorage 亦已清理完成）';
+      showToast(`已清空所有本機 IndexedDB 資料（檔案、模板與草稿）${lsNote}`);
+    }
+  });
+  storageBar?.addEventListener('quire-storage-clear-failed', (ev) => {
+    const msg = ev.detail && ev.detail.error ? ev.detail.error : '無法存取本機儲存空間';
+    showToast(`清空失敗：${msg}`);
   });
 }
 

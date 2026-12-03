@@ -1057,6 +1057,10 @@ function initMobileSlidesChrome() {
   if (typeof process !== 'undefined' && process.env && process.env.V10_BUGGY === '1') return;
 
   const chevronSvg = (up) => {
+    if (typeof quireComponents.createQuireIconSvg === 'function') {
+      const icon = quireComponents.createQuireIconSvg(up ? 'quire-ico-chevron-up' : 'quire-ico-chevron-down', { width: 12, height: 12 });
+      if (icon) return icon;
+    }
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('width', '12');
     svg.setAttribute('height', '12');
@@ -1070,6 +1074,31 @@ function initMobileSlidesChrome() {
     path.setAttribute('stroke-linecap', 'round');
     path.setAttribute('stroke-linejoin', 'round');
     svg.appendChild(path);
+    return svg;
+  };
+  const buildFormatEditIcon = () => {
+    if (typeof quireComponents.createQuireIconSvg === 'function') {
+      const icon = quireComponents.createQuireIconSvg('quire-ico-format-edit', { width: 17, height: 17 });
+      if (icon) return icon;
+    }
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '17');
+    svg.setAttribute('height', '17');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p1.setAttribute('d', 'M3.5 18.5 8 6h1.6l4.5 12.5M5.2 14.2h7.2');
+    p1.setAttribute('stroke', 'currentColor');
+    p1.setAttribute('stroke-width', '1.8');
+    p1.setAttribute('stroke-linecap', 'round');
+    p1.setAttribute('stroke-linejoin', 'round');
+    const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p2.setAttribute('d', 'M14.8 17.5 19.8 12.5l1.7 1.7-5 5-2.3.6.6-2.3Z');
+    p2.setAttribute('stroke', 'currentColor');
+    p2.setAttribute('stroke-width', '1.6');
+    p2.setAttribute('stroke-linejoin', 'round');
+    svg.append(p1, p2);
     return svg;
   };
   const updateDrawerBtn = (open) => {
@@ -1095,7 +1124,8 @@ function initMobileSlidesChrome() {
   topDrawerBtn.id = 'qp-mobile-drawer-top';
   topDrawerBtn.className = 'qp-mobile-top-btn';
   topDrawerBtn.setAttribute('aria-label', '展開或收合簡報編輯工具列');
-  topDrawerBtn.textContent = 'A✎';
+  topDrawerBtn.title = '展開或收合簡報編輯工具列';
+  topDrawerBtn.appendChild(buildFormatEditIcon());
   topDrawerBtn.addEventListener('click', () => toggleDrawer());
   if (qatRight) qatRight.prepend(topDrawerBtn);
 

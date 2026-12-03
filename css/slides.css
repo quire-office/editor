@@ -1,5 +1,12 @@
 /* Quire Slides (P1) — Microsoft 365 亮色簡報工作區樣式 */
 
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
 .qp-root {
   display: flex;
   flex-direction: column;
@@ -17,10 +24,12 @@
   gap: 8px;
   height: 44px;
   padding: 0 12px;
+  box-sizing: border-box;
+  width: 100%;
   background: #ffffff;
-  border-bottom: 1px solid #e1dfdd;
+  border-bottom: 1px solid #ececec;
   flex-shrink: 0;
-  overflow-x: auto;
+  overflow: hidden;
 }
 
 .qp-qat-left, .qp-qat-right {
@@ -51,6 +60,10 @@
   font-size: 12.5px;
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .qp-btn:hover { background: #f3f2f1; }
@@ -342,61 +355,6 @@
   font-size: 13px;
 }
 
-@media (max-width: 768px) {
-  .qp-workspace { flex-direction: column-reverse; }
-  .qp-thumbs {
-    width: 100%;
-    height: 92px;
-    flex-direction: row;
-    border-right: none;
-    border-top: 1px solid #e1dfdd;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .qp-thumb { width: 120px; flex-shrink: 0; }
-  .qp-notes { display: none; }
-}
-
-/* M1：列印／瀏覽器另存 PDF 樣式——隱藏工具列與側欄，僅印投影片舞台 */
-@media print {
-  .m365-rail,
-  .qp-qat,
-  .qp-toolbar,
-  .qp-lossy-banner,
-  .qp-thumbs,
-  .qp-notes,
-  .qp-status,
-  .qp-toast,
-  .qp-present-overlay,
-  #qp-saveas-dialog {
-    display: none !important;
-  }
-  html,
-  body,
-  .m365-shell,
-  .m365-main,
-  .qp-root,
-  .qp-workspace,
-  .qp-stage-wrap,
-  .qp-stage-area {
-    display: block !important;
-    width: auto !important;
-    height: auto !important;
-    min-height: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-    background: #ffffff !important;
-  }
-  .qp-canvas {
-    width: 100% !important;
-    max-width: none !important;
-    box-shadow: none !important;
-    border: none !important;
-    margin: 0 auto !important;
-  }
-}
-
 /* === Slides 右鍵選單＋迷你格式工具列 === */
 .qp-ctx-wrap {
   position: fixed;
@@ -456,175 +414,6 @@
 .qp-ctx-item:disabled { color: #a19f9d; cursor: default; }
 .qp-ctx-sep { height: 1px; background: #edebe9; margin: 4px 6px; }
 
-/* === 手機版 Office 行動操作模式（Slides Bottom Filmstrip + Thumb Bar + Slide-Up Edit Drawer） === */
-.qp-mobile-bar,
-.qp-mobile-top-btn {
-  display: none;
-}
-
-@media (max-width: 768px) {
-  html, body, .m365-shell {
-    height: 100dvh;
-    max-height: 100dvh;
-    overflow: hidden;
-  }
-  .m365-main {
-    height: 100%;
-    box-sizing: border-box;
-  }
-  .qp-root {
-    position: relative;
-    height: 100%;
-    min-height: 0;
-  }
-  .qp-qat {
-    height: 46px;
-    min-height: 46px;
-    padding: 0 8px;
-    gap: 4px;
-    overflow: hidden;
-  }
-  .qp-qat-left {
-    flex: 1;
-    min-width: 0;
-    gap: 4px;
-    overflow: hidden;
-  }
-  .qp-brand span,
-  .qp-qat [data-cmd="file.new"],
-  .qp-qat [data-cmd="file.open"],
-  .qp-qat [data-cmd="file.saveAs"],
-  .qp-filename {
-    display: none !important;
-  }
-  .qp-qat-right {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-  }
-  .qp-qat .qp-btn,
-  .qp-qat button {
-    padding: 4px 7px;
-    font-size: 11.5px;
-    white-space: nowrap;
-  }
-  .qp-canvas {
-    width: 100%;
-    max-width: 100%;
-  }
-  .qp-filename {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .qp-mobile-top-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 32px;
-    min-width: 32px;
-    padding: 0 8px;
-    border: 1px solid #d1d1d1;
-    border-radius: 8px;
-    background: #ffffff;
-    color: #242424;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .qp-mobile-top-btn.is-active {
-    background: #fdf2ee;
-    color: #b7472a;
-    border-color: #e6a897;
-  }
-
-  /* 預設收合桌面工具列，讓 16:9 投影片舞台與橫向縮圖列最大化 */
-  .qp-toolbar {
-    display: none;
-  }
-  .qp-root.is-mobile-drawer-open .qp-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px);
-    z-index: 2500;
-    background: #ffffff;
-    border-top: 1px solid #d1d1d1;
-    border-radius: 16px 16px 0 0;
-    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.16);
-    padding: 12px 10px;
-    max-height: 44vh;
-    overflow-y: auto;
-  }
-
-  .qp-stage-area {
-    padding: 10px 8px;
-  }
-  .qp-thumbs {
-    height: 82px;
-    padding: 6px 8px;
-    gap: 8px;
-    background: #f5f5f5;
-  }
-  .qp-thumb {
-    width: 108px;
-    flex-shrink: 0;
-  }
-
-  /* 底部拇指快捷工具列（PowerPoint Mobile 模式） */
-  .qp-mobile-bar {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    height: 46px;
-    min-height: 46px;
-    padding: 0 8px;
-    background: #ffffff;
-    border-top: 1px solid #e1dfdd;
-    overflow-x: auto;
-    scrollbar-width: none;
-    z-index: 2600;
-    flex-shrink: 0;
-  }
-  .qp-mobile-bar::-webkit-scrollbar { display: none; }
-  .qp-mbar-btn {
-    flex-shrink: 0;
-    height: 34px;
-    min-width: 28px;
-    padding: 0 6px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    color: #242424;
-    font-size: 12px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .qp-mbar-btn:active,
-  .qp-mbar-btn.is-active {
-    background: #fdf2ee;
-    color: #b7472a;
-    border-color: #e6a897;
-  }
-  .qp-mbar-spacer { flex: 1; min-width: 4px; }
-  .qp-mbar-drawer {
-    background: #f3f2f1;
-    color: #b7472a;
-    border-color: #d1d1d1;
-  }
-}
-
 /* === 手機觸控：編輯區手勢契約（承襲 fddd5d5，探針 M7 的判據）=== */
 /* 元件可拖曳 → 給 touch-action: none，讓手指拖元件時不被瀏覽器當成平移/縮放；
    但 .editing 走 contentEditable 原生游標與選字，必須放行 user-select，否則手機
@@ -645,11 +434,6 @@
 }
 
 /* === 現代 M365 Slides 多分頁圓角浮動功能區 (Desktop Ribbon) === */
-.qp-qat {
-  background: #ffffff;
-  border-bottom: 1px solid #ececec;
-  justify-content: space-between;
-}
 .qp-qat-center {
   flex: 1;
   display: flex;
@@ -670,18 +454,6 @@
 }
 .qp-qat-ico:hover { background: #f3f2f1; border-color: #e1dfdd; }
 .qp-qat-ico svg { width: 17px; height: 17px; }
-
-html, body {
-  margin: 0;
-  padding: 0;
-  overflow-x: hidden;
-  max-width: 100vw;
-}
-.qp-qat {
-  box-sizing: border-box;
-  width: 100%;
-  overflow: hidden;
-}
 .qp-qat-left .qp-btn {
   border-color: transparent;
   background: transparent;
@@ -890,44 +662,6 @@ html, body {
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
 }
 
-/* 確保行動版收合多頁籤 Ribbon 並於抽屜展開時完整顯示 */
-@media (max-width: 768px) {
-  .qp-qat .qp-qat-ico,
-  .qp-qat .qp-qat-center {
-    display: none;
-  }
-  .qp-toolbar.qp-ribbon {
-    display: none;
-  }
-  .qp-root.is-mobile-drawer-open .qp-toolbar.qp-ribbon {
-    display: flex;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    gap: 6px;
-    padding: 10px 10px 12px;
-    background: #f5f5f5;
-  }
-  .qp-root.is-mobile-drawer-open .qp-tabs {
-    overflow-x: auto;
-    flex-shrink: 0;
-    scrollbar-width: none;
-  }
-  .qp-root.is-mobile-drawer-open .qp-tabs::-webkit-scrollbar {
-    display: none;
-  }
-  .qp-root.is-mobile-drawer-open .qp-panels {
-    overflow-x: auto;
-    min-height: 76px;
-  }
-}
-
-@media print {
-  .qp-qat,
-  .qp-ribbon {
-    display: none !important;
-  }
-}
-
 /* === 簡報設計頁籤：動態模板庫（內建＋IndexedDB 已下載） === */
 .qp-tpl-gallery {
   display: flex;
@@ -967,4 +701,247 @@ html, body {
   border-radius: 4px;
   background: rgba(16, 124, 65, 0.9);
   color: #ffffff;
+}
+
+/* === 手機版 Office 行動操作模式：桌面預設隱藏守門 === */
+.qp-mobile-bar,
+.qp-mobile-top-btn {
+  display: none;
+}
+
+/* M1：列印／瀏覽器另存 PDF 樣式——隱藏工具列與側欄，僅印投影片舞台 */
+@media print {
+  .m365-rail,
+  .qp-qat,
+  .qp-toolbar,
+  .qp-ribbon,
+  .qp-lossy-banner,
+  .qp-thumbs,
+  .qp-notes,
+  .qp-status,
+  .qp-toast,
+  .qp-present-overlay,
+  #qp-saveas-dialog {
+    display: none !important;
+  }
+  html,
+  body,
+  .m365-shell,
+  .m365-main,
+  .qp-root,
+  .qp-workspace,
+  .qp-stage-wrap,
+  .qp-stage-area {
+    display: block !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .qp-canvas {
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 auto !important;
+  }
+}
+
+/* === 手機版響應式規則（統一收束至檔尾，確保行動規則永遠覆蓋桌面） === */
+@media (max-width: 768px) {
+  html, body, .m365-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .m365-main {
+    height: 100%;
+    box-sizing: border-box;
+  }
+  .qp-root {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+  }
+  .qp-qat {
+    height: 46px;
+    min-height: 46px;
+    padding: 0 8px;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .qp-qat-left {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .qp-qat .qp-qat-ico,
+  .qp-qat .qp-qat-center {
+    display: none;
+  }
+  .qp-brand span,
+  .qp-qat [data-cmd="file.new"],
+  .qp-qat [data-cmd="file.open"],
+  .qp-qat [data-cmd="file.saveAs"],
+  .qp-filename {
+    display: none !important;
+  }
+  .qp-qat-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .qp-qat .qp-btn,
+  .qp-qat button {
+    padding: 4px 7px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .qp-canvas {
+    width: 100%;
+    max-width: 100%;
+  }
+  .qp-filename {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qp-mobile-top-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    min-width: 32px;
+    padding: 0 8px;
+    border: 1px solid #d1d1d1;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #242424;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .qp-mobile-top-btn.is-active {
+    background: #fdf2ee;
+    color: #b7472a;
+    border-color: #e6a897;
+  }
+
+  /* 預設收合桌面多頁籤 Ribbon，讓 16:9 投影片舞台與橫向縮圖列最大化 */
+  .qp-toolbar,
+  .qp-toolbar.qp-ribbon {
+    display: none;
+  }
+  .qp-root.is-mobile-drawer-open .qp-toolbar,
+  .qp-root.is-mobile-drawer-open .qp-toolbar.qp-ribbon {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 6px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px);
+    z-index: 2500;
+    background: #f5f5f5;
+    border-top: 1px solid #d1d1d1;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.16);
+    padding: 10px 10px 12px;
+    max-height: 44vh;
+    overflow-y: auto;
+  }
+  .qp-root.is-mobile-drawer-open .qp-tabs {
+    overflow-x: auto;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+  .qp-root.is-mobile-drawer-open .qp-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .qp-root.is-mobile-drawer-open .qp-panels {
+    overflow-x: auto;
+    min-height: 76px;
+  }
+
+  .qp-workspace {
+    flex-direction: column-reverse;
+  }
+  .qp-stage-area {
+    padding: 10px 8px;
+  }
+  .qp-thumbs {
+    width: 100%;
+    height: 82px;
+    flex-direction: row;
+    border-right: none;
+    border-top: 1px solid #e1dfdd;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 8px;
+    gap: 8px;
+    background: #f5f5f5;
+  }
+  .qp-thumb {
+    width: 108px;
+    flex-shrink: 0;
+  }
+  .qp-notes {
+    display: none;
+  }
+
+  /* 底部拇指快捷工具列（PowerPoint Mobile 模式） */
+  .qp-mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 46px;
+    min-height: 46px;
+    padding: 0 8px;
+    background: #ffffff;
+    border-top: 1px solid #e1dfdd;
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 2600;
+    flex-shrink: 0;
+  }
+  .qp-mobile-bar::-webkit-scrollbar { display: none; }
+  .qp-mbar-btn {
+    flex-shrink: 0;
+    height: 34px;
+    min-width: 28px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: #242424;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .qp-mbar-btn:active,
+  .qp-mbar-btn.is-active {
+    background: #fdf2ee;
+    color: #b7472a;
+    border-color: #e6a897;
+  }
+  .qp-mbar-spacer { flex: 1; min-width: 4px; }
+  .qp-mbar-drawer {
+    background: #f3f2f1;
+    color: #b7472a;
+    border-color: #d1d1d1;
+  }
 }
