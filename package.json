@@ -13,6 +13,7 @@
     "selfcheck": "node scripts/wordui_u1_selfcheck.mjs && node scripts/u2_selfcheck.mjs && node scripts/u3_selfcheck.mjs && node scripts/u4_selfcheck.mjs && node scripts/u4b_selfcheck.mjs && node scripts/u4d_selfcheck.mjs && node scripts/u4e_selfcheck.mjs",
     "drift": "node scripts/live-drift-check.mjs",
     "cache-skew": "node scripts/cache-skew-check.mjs",
+    "check:deploy-manifest": "node scripts/check-deploy-manifest.mjs",
     "selfcheck:sheet": "node scripts/qsheet_s1_selfcheck.mjs",
     "selfcheck:slides": "node scripts/qslides_p1_selfcheck.mjs",
     "selfcheck:mf": "node scripts/mf_selfcheck.mjs",

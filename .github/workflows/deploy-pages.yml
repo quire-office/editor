@@ -36,6 +36,8 @@ jobs:
           # 混合快取下會連結期 SyntaxError → 骨架在、按鈕全死且 F5 救不回來。
           # 先跑它：違規屬結構性缺陷，不必等到後面才紅。
           node scripts/cache-skew-check.mjs
+          # 部署清單機械鎖（v12 hotfix）：確保全站 git 追蹤執行時檔皆在 cp 與完整性閘門清單內
+          node scripts/check-deploy-manifest.mjs
           ENGINE_VER=$(node -p "JSON.parse(require('fs').readFileSync('engine.assets.json','utf8')).version")
           git clone --depth 1 --branch "v${ENGINE_VER}" https://github.com/quire-office/quire.git /tmp/quire-engine
           export QUIRE_ENGINE_REPO=/tmp/quire-engine
