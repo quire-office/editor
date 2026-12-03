@@ -337,7 +337,7 @@ try {
       && rec.payload.fileName === exported.payload.fileName;
     summary.roundtrip = { inInstalled, rec: rec ? { id: rec.id, name: rec.name, category: rec.category, tags: rec.tags } : null, fieldsOk };
     if (!inInstalled) fail('T4d 匯入自己匯出的 JSON 後回到 IndexedDB', '「已下載」區看不到 probe-custom-rt 卡片');
-    else if (!fieldsOk) fail('T4d 匯入自己匯出的 JSON 後回到 IndexedDB', `欄位未逐一对回：rec=${JSON.stringify(rec && { id: rec.id, name: rec.name, category: rec.category, author: rec.author })}`);
+    else if (!fieldsOk) fail('T4d 匯入自己匯出的 JSON 後回到 IndexedDB', `欄位未逐一對回：rec=${JSON.stringify(rec && { id: rec.id, name: rec.name, category: rec.category, author: rec.author })}`);
     else pass('T4d 匯入自己匯出的 JSON 後回到 IndexedDB', '「已下載」區卡片重現，id/name/category/description/author/version/tags/preview/payload 逐欄位對回');
   }
 
