@@ -5,6 +5,7 @@
 
 import * as slidesCoreMod from './qslides-core.js';
 import * as slidesPptxMod from './qslides-pptx.js';
+import * as pptxWasmMod from './pptx-wasm-adapter.js';
 import * as recentStore from './recent-store.js';
 // t_00bdaf2b 開機載入面減重：開機只同步承載「畫面一定看得到」的共用殼（側欄 rail
 // ＋Q Logo 圖示）。模板註冊表／模板圖庫／嵌入協定橋改經 js/deferred-loader.js 延後
@@ -826,7 +827,9 @@ async function openPptxFile(bytes, name) {
     return false;
   }
   try {
-    const doc = await importPptxBytes(u8, v.norm);
+    // 路線二（按需 Wasm 分塊）：先試 vendor/pkg-pptx/ 的 Rust 分塊，未部署時 adapter
+    // 回傳 null → `||` 落回既有 JS 解析器（降級可用、分塊待部署）。
+    const doc = (await pptxWasmMod.tryImportPptxViaWasm?.(u8, v.norm)) || (await importPptxBytes(u8, v.norm));
     core.loadPresentation(doc);
     if (doc.lossyImport) {
       const summary = formatUnsupportedItems(doc.unsupported).join('；');
@@ -1630,7 +1633,8 @@ function initSlidesEmbedBridge() {
   return deferred.loadDeferredModule('embed-bridge').then((bridgeMod) => {
     const slidesBridge = bridgeMod.initEmbedGuestBridge?.('slides', {
       loadFile: async (bytes, fileName) => {
-        const deck = await slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx');
+        // 同 openPptxFile：嵌入協定開檔也先試分塊，null 則落回既有 JS 解析器。
+        const deck = (await pptxWasmMod.tryImportPptxViaWasm?.(bytes, fileName || 'deck.pptx')) || (await slidesPptxMod.importPptxBytes(bytes, fileName || 'deck.pptx'));
         core.loadPresentation(deck);
       },
       loadTemplate: async (templateId) => {

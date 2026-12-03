@@ -13,6 +13,7 @@
 import * as sheetCoreMod from './qsheet-core.js';
 import * as formulaMod from './qsheet-formula.js';
 import * as xlsxMod from './qsheet-xlsx.js';
+import * as xlsxWasmMod from './xlsx-wasm-adapter.js';
 import * as recentStore from './recent-store.js';
 // t_00bdaf2b 開機載入面減重：開機只同步承載「畫面一定看得到」的共用殼（側欄 rail
 // ＋Q Logo 圖示）。模板註冊表／模板圖庫／嵌入協定橋改經 js/deferred-loader.js 延後
@@ -895,11 +896,16 @@ async function openFileBytes(bytes, name) {
     const cleanName = typeof normalizeSheetFileName === 'function'
       ? normalizeSheetFileName(name)
       : String(name || '').trim();
-    const wb = typeof importSheetFileBytes === 'function'
+    // 路線二（按需 Wasm 分塊）：.xlsx 先試 vendor/pkg-xlsx/ 的 Rust 分塊，未部署時
+    // adapter 回傳 null → `||` 落回既有 JS 解析器（降級可用、分塊待部署）。
+    const wasmWb = cleanName.toLowerCase().endsWith('.xlsx')
+      ? await xlsxWasmMod.tryImportXlsxViaWasm?.(bytes, cleanName, createEmptySheet)
+      : null;
+    const wb = wasmWb || (typeof importSheetFileBytes === 'function'
       ? await importSheetFileBytes(bytes, cleanName)
       : (cleanName.toLowerCase().endsWith('.csv')
           ? importCsvText(new TextDecoder('utf-8').decode(bytes), cleanName.replace(/\.csv$/i, '') || '工作表1')
-          : await importXlsxBytes(bytes));
+          : await importXlsxBytes(bytes)));
     // S9-01：把匯入端記帳的降級狀態帶進 core（權威閘門據此降唯讀）。
     const labels = xlsxMod.XLSX_UNSUPPORTED_LABELS || {};
     const unsupported = (wb.unsupported || []).map((u) => ({ ...u, label: labels[u.kind] || u.kind }));
