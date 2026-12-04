@@ -19,7 +19,7 @@ tree="$SCRATCH/tree"
 mkdir -p "$tree"
 git archive HEAD | tar -x -C "$tree"
 # vendor/pkg（.gitignore，不在 archive 內）：word.html 的引擎 ES module 圖需要它，
-# 缺了会让 word.html 控制台爆 404、探針因錯紅（環境缺件型紅，不是斷言紅）。
+# 缺了會讓 word.html 控制台爆 404、探針因錯紅（環境缺件型紅，不是斷言紅）。
 if [ -d vendor/pkg ]; then
   mkdir -p "$tree/vendor/pkg"
   cp vendor/pkg/* "$tree/vendor/pkg/"

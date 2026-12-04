@@ -53,7 +53,7 @@
      滾動容器（index.html 的 shell 是 div），sticky 的 scrollport 變成永不捲動的
      外殼本身——文件一捲，整條側欄跟著捲走（實錄 railTop=-400）。templates 的 shell
      是 body，overflow 傳播到 viewport 才倖免。顯式放行 overflow-y，滾動主權還給
-     文件；clip＋visible 是合法組合（clip 非滾動值，visible 不會被強制成 auto）。 */
+     文件；clip＋visible 是合法組合（clip 非滾動值，visible 不會被強制轉為 auto）。 */
   overflow-y: visible;
 }
 

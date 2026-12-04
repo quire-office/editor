@@ -345,11 +345,11 @@ try {
 
   // 桌面真捲動 400px：文件可捲就捲文件（scroll-page 變體的釘住語意所在），否則找
   // 內部真捲得動的容器（word/sheet 滾動在 workspace 內，捲多少算多少、railTop 仍須 0）。
-  // 兩者都捲不動時（index 內容可能不足一屏）：只有在「文件層真的有滾動語意」——html／
-  // body／外殼都不裁剪縱向溢出（= scroll-page 變體）——才把文件撐高 500px 再捲。無此
-  // 地板釘住語意對該頁等於沒考；撐高後 static 臂必然露頂、sticky 臂必然仍釘 0。
-  // 外殼 overflow:hidden 的頁（word/sheet/slides）不能強撐：那种頁文件層沒有滾動語意，
-  // 程式化捲動是把整個外殼推上去，會讓 sticky 側假紅（不是修復壞了，是考題問錯）。
+  // 兩者都捲不動時（index 內容可能不足一屏）：只有宣告文件滾動的頁（.m365-scroll-page）
+  // 才把外殼撐高 500px 再捲。無此地板釘住語意對該頁等於沒考；撐高後 static 臂必然露頂、
+  // sticky 臂必然仍釘 0。外殼 overflow:hidden 的頁（word/sheet/slides）不能強撐：
+  // 那種頁文件層沒有滾動語意，程式化捲動是把整個外殼推上去，會讓 sticky 側假紅
+  // （考題問錯，不是修復壞了）。
   const SCROLL_AND_MEASURE = `(() => {
     const rail = document.querySelector('quire-rail');
     if (!rail) return { exists: false };
