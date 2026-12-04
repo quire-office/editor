@@ -358,6 +358,9 @@ function renderGrid() {
         if (sty.italic) td.style.fontStyle = 'italic';
         if (sty.underline) td.style.textDecoration = 'underline';
         if (sty.fontSize) td.style.fontSize = `${sty.fontSize}px`;
+        // 字體家族：DOM 表格渲染層直接套用 font-family；實際字形仍由作業系統已安裝
+        // 字型決定，本殼未內嵌字型檔（見 docs/reports/SHEET_DD_LEDGER.md 的誠實邊界）。
+        if (sty.fontFamily) td.style.fontFamily = sty.fontFamily;
         if (sty.color) td.style.color = sty.color;
         if (sty.bg) td.style.backgroundColor = sty.bg;
         if (sty.align) td.style.textAlign = sty.align;
@@ -424,6 +427,10 @@ function renderChrome() {
   setPressed('btn-italic', sty.italic);
   setPressed('btn-underline', sty.underline);
   document.getElementById('sel-fontsize').value = String(sty.fontSize || 11);
+  // 回填字體家族：未設定時落回首項「預設（不覆寫）」（value=""），與其他下拉的
+  // 「以錨定儲存格狀態為準」慣例一致。
+  const fontFamilySel = document.getElementById('sel-fontfamily');
+  if (fontFamilySel) fontFamilySel.value = sty.fontFamily || '';
   document.getElementById('sel-numfmt').value = sty.numFmt || 'general';
   setPressed('btn-gridlines', s.showGridlines);
   setPressed('btn-freeze', s.freezeTopRow);
@@ -1206,6 +1213,7 @@ document.getElementById('qsheet-app').addEventListener('click', (e) => {
 });
 
 document.getElementById('sel-fontsize').addEventListener('change', (e) => core.onCommand('format.fontSize', e.target.value));
+document.getElementById('sel-fontfamily').addEventListener('change', (e) => core.onCommand('format.fontFamily', e.target.value));
 document.getElementById('sel-numfmt').addEventListener('change', (e) => core.onCommand('format.numFmt', e.target.value));
 document.getElementById('sel-zoom').addEventListener('change', (e) => core.onCommand('view.zoom', e.target.value));
 document.getElementById('inp-color').addEventListener('change', (e) => core.onCommand('format.color', e.target.value));

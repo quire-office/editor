@@ -80,7 +80,16 @@
         <div class="qs-group">
           <div class="qs-group-body qs-col">
             <div class="qs-row">
-              <span class="qs-font-pill" title="字型">新細明體 / 系統</span>
+              <select class="qs-select qs-select-font" id="sel-fontfamily" aria-label="字體" title="字體家族（寫入儲存格樣式；實際字形依系統已安裝字型而定）">
+                <option value="" selected>預設（不覆寫）</option>
+                <option value="Microsoft JhengHei">微軟正黑體</option>
+                <option value="PMingLiU">新細明體</option>
+                <option value="DFKai-SB">標楷體</option>
+                <option value="Noto Sans TC">思源黑體</option>
+                <option value="Arial">Arial</option>
+                <option value="Calibri">Calibri</option>
+                <option value="Times New Roman">Times New Roman</option>
+              </select>
               <select class="qs-select" id="sel-fontsize" aria-label="字體大小">
                 <option value="10">10</option>
                 <option value="11" selected>11</option>

@@ -736,7 +736,13 @@ export class QSheetCore {
       for (let c = c1; c <= c2; c++) {
         const k = cellKey(r, c);
         const prev = sheet.cells.get(k) || { raw: '', style: {} };
-        sheet.cells.set(k, { raw: prev.raw, style: { ...(prev.style || {}), ...patch } });
+        const nextStyle = { ...(prev.style || {}), ...patch };
+        // patch 值為 null 代表「移除此樣式欄」（字體家族的「不覆寫」走這條）；
+        // 其他既有指令不會傳 null，故不影響原有合併語意。
+        for (const key of Object.keys(patch)) {
+          if (patch[key] === null) delete nextStyle[key];
+        }
+        sheet.cells.set(k, { raw: prev.raw, style: nextStyle });
       }
     }
     this.notify('style');
@@ -1184,7 +1190,7 @@ export class QSheetCore {
     const MUTATING_CMDS = new Set([
       'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste', 'edit.clear', 'edit.clearAll',
       'format.bold', 'format.italic', 'format.underline', 'format.align', 'format.color',
-      'format.bg', 'format.numFmt', 'format.fontSize', 'format.merge',
+      'format.bg', 'format.numFmt', 'format.fontSize', 'format.fontFamily', 'format.merge',
       'sheet.insertRow', 'sheet.deleteRow', 'sheet.insertCol', 'sheet.deleteCol',
       'sheet.addSheet', 'formula.autosum', 'data.sortAsc', 'data.sortDesc',
       'design.themeColor',
@@ -1212,6 +1218,13 @@ export class QSheetCore {
       case 'format.bg': this.applyStyleToSelection({ bg: payload }); break;
       case 'format.numFmt': this.applyStyleToSelection({ numFmt: payload }); break;
       case 'format.fontSize': this.applyStyleToSelection({ fontSize: Number(payload) || 11 }); break;
+      // 字體家族：空字串代表「不覆寫」，以 null 通知 applyStyleToSelection 移除該欄；
+      // 非空字串原樣寫入 cell.style.fontFamily（由 qsheet-xlsx 與 DOM 渲染層消費）。
+      case 'format.fontFamily': {
+        const family = typeof payload === 'string' ? payload.trim() : '';
+        this.applyStyleToSelection({ fontFamily: family || null });
+        break;
+      }
       case 'format.merge': this.toggleMergeSelection(); break;
       case 'sheet.insertRow': this.insertRowAt(); break;
       case 'sheet.deleteRow': this.deleteRowAt(); break;

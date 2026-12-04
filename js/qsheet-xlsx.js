@@ -350,7 +350,7 @@ function rgbToHex(rgb) {
 
 /**
  * 解析 styles.xml → cellXfs 索引對應的樣式表。
- * 回傳 { xfs: [{bold,italic,underline,color,bg,align,fontSize,numFmt,isDate} | null, ...] }。
+ * 回傳 { xfs: [{bold,italic,underline,color,bg,align,fontSize,fontFamily,numFmt,isDate} | null, ...] }。
  * 只收我們輸出端也認得的詞彙（theme/indexed 色、邊框、保護等如實不收，
  * 由匯入記帳（lossyImport）如實告知，絕不假裝支援）。
  */
@@ -389,12 +389,17 @@ function parseStylesXml(xml) {
     const colorRgb = /<color\b[^>]*rgb\s*=\s*"([0-9a-fA-F]{8})"/.exec(f);
     if (/<color\b[^>]*theme\s*=/.test(f)) themeColorUsed = true;
     const sz = /<sz\b[^>]*val\s*=\s*"([\d.]+)"/.exec(f);
+    // 字體家族：OOXML 以 <font><name val="..."/> 宣告。過去解析器只收粗斜底／色／級，
+    // 開檔即丟字型名稱；此處補讀，讓 .xlsx 往返不再靜默降級。
+    const nameTag = /<name\b([^>]*?)\/?>/.exec(f);
+    const fontFamily = nameTag ? getAttr(nameTag[1], 'val') : null;
     fonts.push({
       bold: /<b\b(?![^>]*val\s*=\s*"0")/.test(f) && !/<b val="none"/.test(f),
       italic: /<i\b(?![^>]*val\s*=\s*"0")/.test(f) && !/<i val="none"/.test(f),
       underline: /<u\b(?![^>]*val\s*=\s*"none")/.test(f),
       color: colorRgb ? rgbToHex(colorRgb[1]) : null,
       fontSize: sz ? Number(sz[1]) : null,
+      fontFamily: fontFamily || null,
     });
   }
 
@@ -447,6 +452,7 @@ function parseStylesXml(xml) {
     if (font?.underline) style.underline = true;
     if (font?.color) style.color = font.color;
     if (font?.fontSize && font.fontSize !== 11) style.fontSize = font.fontSize;
+    if (font?.fontFamily) style.fontFamily = font.fontFamily;
     if (bg) style.bg = bg;
     if (align) style.align = align;
     if (numFmt) style.numFmt = numFmt;
@@ -675,7 +681,7 @@ export function exportXlsxBytes(core) {
   };
 
   // 建立樣式表（0=預設，依實際使用組合動態配置 xf）
-  const fonts = [{ bold: false, italic: false, underline: false, color: null, size: 11 }];
+  const fonts = [{ bold: false, italic: false, underline: false, color: null, size: 11, fontFamily: null }];
   const fills = [{ bg: null }, { bg: 'gray125' }];
   const xfs = [{ fontId: 0, fillId: 0, align: null, numFmtId: 0 }];
   const xfKeyMap = new Map([['0|0||0', 0]]);
@@ -685,12 +691,13 @@ export function exportXlsxBytes(core) {
   const getStyleIdx = (st) => {
     if (!st) return 0;
     let fontId = 0;
-    if (st.bold || st.italic || st.underline || st.color || (st.fontSize && st.fontSize !== 11)) {
+    if (st.bold || st.italic || st.underline || st.color || st.fontFamily || (st.fontSize && st.fontSize !== 11)) {
       fontId = fonts.length;
       fonts.push({
         bold: !!st.bold, italic: !!st.italic, underline: !!st.underline,
         color: st.color ? st.color.replace('#', '').toUpperCase() : null,
         size: st.fontSize || 11,
+        fontFamily: st.fontFamily || null,
       });
     }
     let fillId = 0;
@@ -784,7 +791,7 @@ export function exportXlsxBytes(core) {
   wbRelsXml.push(`<Relationship Id="rId${sstRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`);
 
   const fontsXml = fonts.map((f) =>
-    `<font>${f.bold ? '<b/>' : ''}${f.italic ? '<i/>' : ''}${f.underline ? '<u/>' : ''}<sz val="${f.size}"/>${f.color ? `<color rgb="FF${f.color}"/>` : ''}<name val="Calibri"/></font>`
+    `<font>${f.bold ? '<b/>' : ''}${f.italic ? '<i/>' : ''}${f.underline ? '<u/>' : ''}<sz val="${f.size}"/>${f.color ? `<color rgb="FF${f.color}"/>` : ''}<name val="${xmlEscape(f.fontFamily || 'Calibri')}"/></font>`
   ).join('');
   const fillsXml = fills.map((fl) => {
     if (!fl.bg) return '<fill><patternFill patternType="none"/></fill>';
