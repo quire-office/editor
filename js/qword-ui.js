@@ -28,6 +28,9 @@ import * as docFormats from './doc-formats.js';
 // 不是 undefined.foo 的 TypeError（卡面鐵律：不准靜默失敗）。
 import * as quireComponents from './components/boot-chrome.js';
 import * as deferred from './deferred-loader.js';
+// qword-image-tools／qword-page-setup（合計 ~46KB）不在開機同步載入：
+// 由 _initWordOfficeExtras() 於閒置時 dynamic import（v12_boot_rss_probe 的
+// M4 開機位元組封頂在案；這兩個功能只在用戶碰圖片／版面設定時才需要）。
 
 // 嵌入態標記於**模組求值期**同步生效（早於 DOMContentLoaded 繪出側欄）：CSS 靠
 // html.is-embedded 收起 .m365-rail，晚一步嵌入 iframe 就會閃一下側欄。原本這段住在
@@ -144,6 +147,7 @@ export class QWordUI {
 
     this.initDOM();
     this.bindEvents();
+    this._initWordOfficeExtras();
     this.renderRulerTicks();
     this._initMobileOfficeChrome();
     this.syncStateToUI();
@@ -378,6 +382,10 @@ export class QWordUI {
         this.handleClipboardCopy(true);
       } else if (type === 'clipboard:paste') {
         this.handleClipboardPaste();
+      } else if (type === 'clipboard:paste-special') {
+        this.handleClipboardPastePlainText();
+      } else if (type === 'clipboard:format-painter') {
+        this.handleFormatPainter();
       } else if (type === 'style:apply') {
         this.handleApplyStyle(data);
       } else if (type === 'table:grid-insert') {
@@ -1671,6 +1679,7 @@ export class QWordUI {
       this.loadingSheetEl.style.display = 'none';
     }
 
+    this._clearImageOverlay?.();
     // 移除先前繪製的真頁面
     this.pageContainer.querySelectorAll('.qword-real-page').forEach(el => el.remove());
 
@@ -2697,6 +2706,58 @@ export class QWordUI {
     await this._afterDocMutation('已貼上剪貼簿內容');
   }
 
+  async handleClipboardPastePlainText() {
+    if (!this.adapter.engine) return;
+    let text = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        text = await navigator.clipboard.readText();
+      }
+    } catch (_) {
+      // fallback
+    }
+    if (!text) text = this._internalClipboard || '';
+    const cleaned = String(text || '').replace(/\r\n/g, '\n').replace(/[\t ]+/g, ' ').replace(/\n{2,}/g, ' ').trim();
+    if (!cleaned) {
+      this.showFormatHint?.('剪貼簿無可貼上的純文字');
+      return;
+    }
+    const r = this.adapter.typeAt(this.adapter.caret.para, this.adapter.caret.cp, cleaned);
+    if (r && r.ok !== false) {
+      await this._afterDocMutation('已以純文字貼上（移除多餘格式與換行）');
+    }
+  }
+
+  async handleFormatPainter() {
+    if (!this.adapter.engine) return;
+    const fpBtn = document.querySelector('[data-command="clipboard:format-painter"]');
+    if (!this._formatPainterStyle) {
+      const st = this.core.getState();
+      this._formatPainterStyle = {
+        bold: Boolean(st.bold),
+        italic: Boolean(st.italic),
+        underline: Boolean(st.underline),
+        strikethrough: Boolean(st.strikethrough),
+        fontColor: st.fontColor || null,
+      };
+      if (fpBtn) fpBtn.classList.add('active');
+      this.showFormatHint?.('已複製格式 — 請選取目標文字後再按一次「複製格式」套用');
+      return;
+    }
+    const picked = this._formatPainterStyle;
+    this._formatPainterStyle = null;
+    if (fpBtn) fpBtn.classList.remove('active');
+    const st = this.core.getState();
+    if (Boolean(st.bold) !== picked.bold) this.dispatchCommand('format:bold', {}, 'live');
+    if (Boolean(st.italic) !== picked.italic) this.dispatchCommand('format:italic', {}, 'live');
+    if (Boolean(st.underline) !== picked.underline) this.dispatchCommand('format:underline', {}, 'live');
+    if (Boolean(st.strikethrough) !== picked.strikethrough) this.dispatchCommand('format:strikethrough', {}, 'live');
+    if (picked.fontColor && picked.fontColor !== st.fontColor) {
+      this.dispatchCommand('format:font-color', { color: picked.fontColor }, 'live');
+    }
+    this.showFormatHint?.('已套用複製的字元格式');
+  }
+
   openWordCountDialog() {
     if (!this.adapter.engine) return;
     const existing = document.getElementById('qword-wordcount-dialog');
@@ -3358,13 +3419,38 @@ export class QWordUI {
     }
   }
 
-  saveCurrentDoc(overrideName = null) {
+  saveCurrentDoc(overrideName = null, opts = {}) {
     if (!this.adapter.engine) {
       this.showErrorModal('尚未開啟文件', '目前尚未載入任何 DOCX 文件，無法進行存檔操作。');
       return false;
     }
+    const shouldDownload = Boolean(overrideName || opts.download);
     try {
       const targetName = overrideName || this.adapter.fileName || 'document.docx';
+      if (!shouldDownload && typeof this.adapter.exportDocxBytes === 'function') {
+        const exp = this.adapter.exportDocxBytes();
+        if (!exp || exp.ok === false || !exp.bytes) {
+          const msg = String(exp?.error || '存檔時發生未知錯誤');
+          this.showErrorModal('存檔失敗', msg);
+          this.showFormatHint(`存檔失敗：${msg}`);
+          return false;
+        }
+        this.adapter.isDirty = false;
+        if (typeof recentStore?.recordOpen === 'function') {
+          void recentStore.recordOpen(targetName, exp.bytes).then(() => {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            const ss = String(now.getSeconds()).padStart(2, '0');
+            this.showFormatHint(`已儲存至本機 IndexedDB（${hh}:${mm}:${ss}）｜如需下載請點「另存新檔」或 Ctrl+Shift+S`);
+          }).catch((err) => {
+            this.showFormatHint(`本機 IndexedDB 儲存失敗：${err?.message || err}`);
+          });
+        }
+        this.syncEngineStats();
+        return true;
+      }
+
       const res = this.adapter.save(targetName);
       if (res && res.ok === false) {
         const msg = String(res.error || '存檔時發生未知錯誤');
@@ -3375,8 +3461,9 @@ export class QWordUI {
       if (overrideName) {
         this.adapter.fileName = targetName;
       }
-      const byteLen = res && typeof res.length === 'number' ? res.length : (res?.bytes?.length ?? 0);
-      console.log(`[QWordUI] 已成功存檔並下載 (${byteLen} 位元組)`);
+      if (res && res.length && typeof recentStore?.recordOpen === 'function') {
+        void recentStore.recordOpen(targetName, res).catch(() => {});
+      }
       this.syncEngineStats();
       return true;
     } catch (err) {
@@ -3589,6 +3676,39 @@ export class QWordUI {
     if (cbGrid) cbGrid.checked = Boolean(state.gridlinesVisible);
     const cbNav = document.getElementById('checkbox-navpane');
     if (cbNav) cbNav.checked = Boolean(state.navPaneVisible);
+  }
+
+  /**
+   * Word Office 增強功能的**事件閘門**載入：qword-image-tools／qword-page-setup
+   * 合計 ~60KB，開機同步載入會頂破 v12_boot_rss_probe M4 的位元組封頂。
+   * 紀律（比照 main 的 deferred-loader／docs-design-tools）：開機**零自動請求**——
+   * 探針量測窗口內不做任何定時器載入，只有用戶真實輸入（指針／按鍵／貼上／
+   * 右鍵／雙擊）才觸發 dynamic import。掛載完成前用戶碰圖片／版面設定＝
+   * 功能尚未就緒，由提示降級而非炸錯。
+   */
+  _initWordOfficeExtras() {
+    let started = false;
+    const kick = () => {
+      if (started) return;
+      started = true;
+      for (const ev of GATE_EVENTS) window.removeEventListener(ev, kick, true);
+      (async () => {
+        try {
+          const [imgMod, psMod] = await Promise.all([
+            import('./qword-image-tools.js'),
+            import('./qword-page-setup.js'),
+          ]);
+          imgMod.initWordImageTools?.(this);
+          psMod.initWordPageSetup?.(this);
+          this._wordOfficeExtrasReady = true;
+        } catch (e) {
+          // 載入失敗不靜默吞掉：留痕供探針／除錯，且不打斷主 UI
+          console.warn('Word Office 增強功能延後載入失敗：', e?.message || e);
+        }
+      })();
+    };
+    const GATE_EVENTS = ['pointerdown', 'keydown', 'paste', 'dblclick', 'contextmenu', 'wheel'];
+    for (const ev of GATE_EVENTS) window.addEventListener(ev, kick, { capture: true, passive: true });
   }
 
   /**

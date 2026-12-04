@@ -1353,6 +1353,24 @@ export class EngineAdapter {
   /**
    * 存檔並觸發瀏覽器下載
    */
+  exportDocxBytes() {
+    if (!this.engine) throw new Error('尚未開啟文件，無法存檔');
+    if (this.isReadOnly) return this._readOnlyError();
+    try {
+      if (typeof this.engine.save_docx_checked_json === 'function') {
+        const check = safeEngineJson(this.engine.save_docx_checked_json(), 'save_docx_checked_json');
+        if (check && check.ok === false) {
+          return { ok: false, error: check.error || '存檔前檢核失敗' };
+        }
+      }
+      const bytes = this.engine.save_docx_bytes();
+      return { ok: true, bytes };
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      return { ok: false, error: msg };
+    }
+  }
+
   save(fileName = this.fileName || 'document.docx') {
     if (!this.engine) throw new Error('尚未開啟文件，無法存檔');
     if (this.isReadOnly) return this._readOnlyError();
@@ -2586,5 +2604,77 @@ export class EngineAdapter {
    */
   setStyle(styleId) {
     return this.setParagraphStyle(null, { style_id: styleId });
+  }
+
+  resizeOrMoveImage({
+    hostPara = 0,
+    drawingIndex = 0,
+    newWidthPt = null,
+    newHeightPt = null,
+    newPosH = null,
+    newPosV = null,
+    newWrapMode = null,
+  } = {}) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法調整圖片');
+    if (this.isReadOnly) return this._readOnlyError();
+    const mutation = {
+      ResizeOrMoveImage: {
+        target: 'Body',
+        host_para: Math.max(0, Math.floor(Number(hostPara) || 0)),
+        drawing_index: Math.max(0, Math.floor(Number(drawingIndex) || 0)),
+        new_width_pt: typeof newWidthPt === 'number' && Number.isFinite(newWidthPt) ? Math.max(12, newWidthPt) : null,
+        new_height_pt: typeof newHeightPt === 'number' && Number.isFinite(newHeightPt) ? Math.max(12, newHeightPt) : null,
+        new_pos_h: newPosH || null,
+        new_pos_v: newPosV || null,
+        new_wrap_mode: newWrapMode || null,
+      },
+    };
+    const res = safeEngineJson(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'resizeOrMoveImage');
+    if (res && res.ok !== false) {
+      this.isDirty = true;
+      this._notify('mutate', { type: 'ResizeOrMoveImage', result: res });
+    }
+    return res;
+  }
+
+  deleteImage({ hostPara = 0, drawingIndex = 0, gcUnreferencedMedia = false } = {}) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法刪除圖片');
+    if (this.isReadOnly) return this._readOnlyError();
+    const mutation = {
+      DeleteImage: {
+        target: 'Body',
+        host_para: Math.max(0, Math.floor(Number(hostPara) || 0)),
+        drawing_index: Math.max(0, Math.floor(Number(drawingIndex) || 0)),
+        gc_unreferenced_media: Boolean(gcUnreferencedMedia),
+      },
+    };
+    const res = safeEngineJson(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'deleteImage');
+    if (res && res.ok !== false) {
+      this.isDirty = true;
+      this._notify('mutate', { type: 'DeleteImage', result: res });
+    }
+    return res;
+  }
+
+  /**
+   * M6.3 設定頁首頁尾奇偶頁不同／首頁不同開關。
+   */
+  configureHeaderFooter({ titlePg = null, evenAndOddHeaders = null } = {}, sectionId = 0) {
+    if (!this.engine) throw new Error('尚未開啟文件，無法套用頁首頁尾設定');
+    if (this.isReadOnly) return this._readOnlyError();
+    const mutation = {
+      ConfigureHeaderFooterSlot: {
+        section_id: Math.max(0, Math.floor(Number(sectionId) || 0)),
+        title_pg: titlePg,
+        even_and_odd_headers: evenAndOddHeaders,
+        slot_bind: null,
+      },
+    };
+    const res = safeEngineJson(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'configureHeaderFooter');
+    if (res && res.ok !== false) {
+      this.isDirty = true;
+      this._notify('mutate', { type: 'ConfigureHeaderFooterSlot', result: res });
+    }
+    return res;
   }
 }
