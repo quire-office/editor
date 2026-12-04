@@ -378,21 +378,23 @@ try {
       else scroller = null;
     }
     if (!scroller) {
-      const clips = (el) => {
-        const v = getComputedStyle(el).overflowY;
-        return v === 'hidden' || v === 'clip' || v === 'auto' || v === 'scroll';
-      };
+      // 「文件撐高」地板只留給宣告文件滾動的頁（.m365-scroll-page：外殼 height:auto）。
+      // word／sheet／slides 的外殼是固定滿高＋overflow:hidden，文件層沒有滾動語意——
+      // 在那些頁程式化捲文件等於把整個外殼推上去，會讓 sticky 側假紅（考題問錯，不是
+      // 修復壞了）。地板加在 shell 元素本身：sticky 的容納塊就是它，只撐
+      // documentElement 而不撐容納塊時，sticky 會因「容器比元素矮」合法地不釘（實測踩過）。
       const shell = document.querySelector('.m365-shell');
-      if (clips(document.documentElement) || clips(document.body) || (shell && clips(shell))) {
-        return { exists: true, scrolled: false, reason: 'doc-clipped', railTop: Math.round(rail.getBoundingClientRect().top) };
+      const docScrollable = shell && shell.classList.contains('m365-scroll-page');
+      if (!docScrollable) {
+        return { exists: true, scrolled: false, reason: 'doc-no-scroll-semantics', railTop: Math.round(rail.getBoundingClientRect().top) };
       }
-      const prev = de.style.minHeight;
-      de.style.minHeight = 'calc(100vh + 500px)';
+      const prev = shell.style.minHeight;
+      shell.style.minHeight = 'calc(100vh + 500px)';
       void de.offsetHeight;
       let out;
       if (de.scrollHeight - de.clientHeight >= 420) { out = measure(de); out.kind = 'forced'; }
       else out = { exists: true, scrolled: false, reason: 'no-scrollable', railTop: Math.round(rail.getBoundingClientRect().top) };
-      de.style.minHeight = prev;
+      shell.style.minHeight = prev;
       return out;
     }
     const out = measure(scroller);

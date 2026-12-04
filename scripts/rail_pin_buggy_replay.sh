@@ -60,8 +60,12 @@ git archive HEAD | tar -x -C "$tree"
 cp -f vendor/pkg/* "$tree/vendor/pkg/" 2>/dev/null
 
 # 臂②：手機段的 dvh→vh、列高的 env(safe-area-inset-bottom) 抽掉（各檔只動手機會動的段）
+# m365-shell.css 的手機高度錨定落在基底規則（手機段以 fixed＋calc 覆蓋），故該檔另外
+# 把基底 .m365-shell／.m365-rail 的 100dvh 也改回 100vh——否則臂②對殼檔的 dvh 半邊
+# 沒有鑑別力（實測：臂②首輪殼檔「0 處 100dvh→100vh」）。
 python3 - "$tree/css/m365-shell.css" "$tree/css/style.css" "$tree/css/sheet.css" "$tree/css/slides.css" <<'PYEOF'
 import sys
+
 
 def mut(path, lo, hi):
     s = open(path, encoding='utf-8').read()
@@ -101,6 +105,14 @@ for p in sys.argv[1:]:
     # 由後往前改，避免前面的替換位移後面區間
     for lo, hi in sorted(merged, reverse=True):
         mut(p, lo, hi)
+    if p.endswith('m365-shell.css'):
+        # 殼檔手機態的 html/body/.m365-shell 高度錨定落在基底 .m365-shell 規則
+        # （手機段只改 flex-direction 不重設高度），故殘餘 dvh 一併回退為 vh。
+        s = open(p, encoding='utf-8').read()
+        n = s.count('100dvh')
+        s = s.replace('100dvh', '100vh')
+        open(p, 'w', encoding='utf-8').write(s)
+        print(f'[replay] 臂② {p}：基底/外殼殘餘 {n} 處 100dvh→100vh（手機態外殼高度錨定所在）')
 PYEOF
 run_arm mobile
 
