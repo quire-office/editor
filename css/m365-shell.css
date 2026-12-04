@@ -26,12 +26,15 @@
   --m365-font: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
 }
 
-/* 外層工作區容器：桌面左側側邊欄 + 右側主工作區 */
+/* 外層工作區容器：桌面左側側邊欄 + 右側主工作區
+   高度錨定採 dvh（動態視埠高）並保留 vh 退回線：真機瀏覽器網址列／工具列收合時
+   vh（大型視埠）會比可視高大，導致滿高容器與底部列被網址列蓋住。 */
 .m365-shell {
   display: flex;
   flex-direction: row;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--m365-bg);
   font-family: var(--m365-font);
@@ -43,11 +46,20 @@
   max-width: 100vw;
   height: auto;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: clip;
 }
 
-/* 左側垂直應用切換欄 (App Rail) */
+/* 左側垂直應用切換欄 (App Rail)
+   桌面（≥769px）五頁一致釘住左側滿高：先前只有 .m365-scroll-page 變體（index／templates）
+   拿到 sticky，word／sheet／slides 三頁的 computed position 是 static——即用戶實測回報的
+   「側邊欄沒有 fixed」。釘住語意於此改由基底規則統一給予，不再分頁面變體；
+   ≤768px 由檔尾手機段覆蓋回底部固定列（hotfix 已上線行為，零退化）。 */
 .m365-rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
   width: var(--m365-rail-w);
   min-width: var(--m365-rail-w);
   background: var(--m365-surface);
@@ -60,12 +72,6 @@
   z-index: 90;
   flex-shrink: 0;
   user-select: none;
-}
-
-.m365-shell.m365-scroll-page .m365-rail {
-  position: sticky;
-  top: 0;
-  height: 100vh;
 }
 
 .m365-rail-divider {
@@ -180,8 +186,7 @@
     flex-direction: column;
   }
 
-  .m365-rail,
-  .m365-shell.m365-scroll-page .m365-rail {
+  .m365-rail {
     position: fixed;
     left: 0;
     right: 0;
@@ -189,7 +194,9 @@
     top: auto;
     width: 100%;
     min-width: 100%;
-    height: var(--m365-mobile-bar-h);
+    /* 列高＝內容高 + 底部安全區：安全區（瀏海／手勢列）加在列高上而非吃進內容高，
+       否則 34px 安全區會把 46px 項目壓成 14px（box-sizing: border-box 全域生效）。 */
+    height: calc(var(--m365-mobile-bar-h) + env(safe-area-inset-bottom, 0px));
     flex-direction: row;
     justify-content: space-around;
     padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
@@ -223,7 +230,8 @@
   .m365-main {
     width: 100%;
     max-width: 100vw;
-    padding-bottom: calc(var(--m365-mobile-bar-h) + 8px);
+    /* 預留高度同樣要含安全區，否則列加高後內容被列蓋住最後一屏。 */
+    padding-bottom: calc(var(--m365-mobile-bar-h) + 8px + env(safe-area-inset-bottom, 0px));
   }
 }
 

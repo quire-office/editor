@@ -683,7 +683,7 @@ td.qs-cell.active-cell {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px);
+    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px + env(safe-area-inset-bottom, 0px));
     z-index: 2500;
     background: #ffffff;
     border-top: 1px solid #d1d1d1;
@@ -863,4 +863,18 @@ td.qs-cell.active-cell {
   border-radius: 4px;
   background: rgba(16, 124, 65, 0.92);
   color: #ffffff;
+}
+
+/* === 手機態高度錨定（統一收束至檔尾，確保行動規則永遠覆蓋桌面；比照 slides.css 手機段寫法）
+   100vh 在真機瀏覽器網址列／工具列收合時比可視高大，會把滿高外殼與底部導覽列頂到可視區外，
+   故 html/body/.m365-shell 一律改錨 100dvh（保留 vh 退回線給不支援 dvh 的舊瀏覽器）。 */
+@media (max-width: 768px) {
+  html,
+  body,
+  .m365-shell {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
 }

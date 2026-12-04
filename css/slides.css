@@ -862,7 +862,7 @@ html, body {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px);
+    bottom: calc(var(--m365-mobile-bar-h, 58px) + 46px + env(safe-area-inset-bottom, 0px));
     z-index: 2500;
     background: #f5f5f5;
     border-top: 1px solid #d1d1d1;
