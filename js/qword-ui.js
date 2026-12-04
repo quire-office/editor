@@ -3679,41 +3679,36 @@ export class QWordUI {
   }
 
   /**
-   * Word Office 增強功能的延後掛載：qword-image-tools／qword-page-setup
-   * 合計 ~46KB，開機同步載入會頂破 v12_boot_rss_probe M4 的位元組封頂。
-   * 策略：先等引擎渲染就緒（ruler ticks 出現＝wasm 圖完成），再以
-   * requestIdleCallback（無則 setTimeout 退化）dynamic import 掛載。
-   * 掛載完成前用戶碰圖片／版面設定＝功能尚未就緒，由提示降級而非炸錯。
+   * Word Office 增強功能的**事件閘門**載入：qword-image-tools／qword-page-setup
+   * 合計 ~60KB，開機同步載入會頂破 v12_boot_rss_probe M4 的位元組封頂。
+   * 紀律（比照 main 的 deferred-loader／docs-design-tools）：開機**零自動請求**——
+   * 探針量測窗口內不做任何定時器載入，只有用戶真實輸入（指針／按鍵／貼上／
+   * 右鍵／雙擊）才觸發 dynamic import。掛載完成前用戶碰圖片／版面設定＝
+   * 功能尚未就緒，由提示降級而非炸錯。
    */
   _initWordOfficeExtras() {
-    const load = async () => {
-      try {
-        const [imgMod, psMod] = await Promise.all([
-          import('./qword-image-tools.js'),
-          import('./qword-page-setup.js'),
-        ]);
-        imgMod.initWordImageTools?.(this);
-        psMod.initWordPageSetup?.(this);
-        this._wordOfficeExtrasReady = true;
-      } catch (e) {
-        // 載入失敗不靜默吞掉：留痕供探針／除錯，且不打斷主 UI
-        console.warn('Word Office 增強功能延後載入失敗：', e?.message || e);
-      }
+    let started = false;
+    const kick = () => {
+      if (started) return;
+      started = true;
+      for (const ev of GATE_EVENTS) window.removeEventListener(ev, kick, true);
+      (async () => {
+        try {
+          const [imgMod, psMod] = await Promise.all([
+            import('./qword-image-tools.js'),
+            import('./qword-page-setup.js'),
+          ]);
+          imgMod.initWordImageTools?.(this);
+          psMod.initWordPageSetup?.(this);
+          this._wordOfficeExtrasReady = true;
+        } catch (e) {
+          // 載入失敗不靜默吞掉：留痕供探針／除錯，且不打斷主 UI
+          console.warn('Word Office 增強功能延後載入失敗：', e?.message || e);
+        }
+      })();
     };
-    const whenIdle = () => {
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => { void load(); }, { timeout: 3000 });
-      else setTimeout(() => { void load(); }, 1200);
-    };
-    // 等尺標刻度出現（＝引擎首繪完成）再閒置載入；逾時 8s 無條件載入（引擎慢
-    // 或空白頁無 ruler 情境也不能讓功能永遠不掛）。
-    let waited = 0;
-    const tick = () => {
-      const ready = document.querySelectorAll('.qword-ruler-tick.major').length > 0;
-      if (ready || waited >= 8000) { whenIdle(); return; }
-      waited += 200;
-      setTimeout(tick, 200);
-    };
-    tick();
+    const GATE_EVENTS = ['pointerdown', 'keydown', 'paste', 'dblclick', 'contextmenu', 'wheel'];
+    for (const ev of GATE_EVENTS) window.addEventListener(ev, kick, { capture: true, passive: true });
   }
 
   /**

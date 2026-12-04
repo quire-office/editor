@@ -2657,26 +2657,6 @@ export class EngineAdapter {
   }
 
   /**
-   * M6.1 設定節屬性（邊界／紙張尺寸／方向／頁首頁尾距／欄數／節起點）。
-   */
-  setSectionProperties(patch = {}, sectionId = 0) {
-    if (!this.engine) throw new Error('尚未開啟文件，無法套用版面設定');
-    if (this.isReadOnly) return this._readOnlyError();
-    const mutation = {
-      SetSectionProperties: {
-        section_id: Math.max(0, Math.floor(Number(sectionId) || 0)),
-        patch,
-      },
-    };
-    const res = safeEngineJson(this.engine.apply_mutation_json(JSON.stringify(mutation)), 'setSectionProperties');
-    if (res && res.ok !== false) {
-      this.isDirty = true;
-      this._notify('mutate', { type: 'SetSectionProperties', result: res });
-    }
-    return res;
-  }
-
-  /**
    * M6.3 設定頁首頁尾奇偶頁不同／首頁不同開關。
    */
   configureHeaderFooter({ titlePg = null, evenAndOddHeaders = null } = {}, sectionId = 0) {
