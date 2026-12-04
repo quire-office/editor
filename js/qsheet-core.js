@@ -31,10 +31,29 @@ export function createEmptySheet(name = '工作表1') {
   };
 }
 
+function cloneCell(v) {
+  const out = { raw: v.raw, style: { ...(v.style || {}) } };
+  if (v.validation && v.validation.type === 'list' && Array.isArray(v.validation.options) && v.validation.options.length > 0) {
+    out.validation = { type: 'list', options: [...v.validation.options] };
+  }
+  if (typeof v.note === 'string' && v.note.length > 0) {
+    out.note = v.note;
+  }
+  return out;
+}
+
+function hasCellMeta(c) {
+  if (!c) return false;
+  if (c.style && Object.keys(c.style).length > 0) return true;
+  if (c.validation && c.validation.type === 'list' && Array.isArray(c.validation.options) && c.validation.options.length > 0) return true;
+  if (typeof c.note === 'string' && c.note.length > 0) return true;
+  return false;
+}
+
 function cloneSheet(s) {
   const cells = new Map();
   for (const [k, v] of s.cells.entries()) {
-    cells.set(k, { raw: v.raw, style: { ...(v.style || {}) } });
+    cells.set(k, cloneCell(v));
   }
   return {
     name: s.name,
@@ -695,10 +714,12 @@ export class QSheetCore {
     const nextRaw = raw == null ? '' : String(raw);
     if ((prev?.raw ?? '') === nextRaw) return;
     this._pushUndo();
-    if (nextRaw === '' && (!prev || !prev.style || Object.keys(prev.style).length === 0)) {
+    if (nextRaw === '' && !hasCellMeta(prev)) {
       sheet.cells.delete(key);
     } else {
-      sheet.cells.set(key, { raw: nextRaw, style: { ...(prev?.style || {}) } });
+      const next = prev ? cloneCell(prev) : { raw: '', style: {} };
+      next.raw = nextRaw;
+      sheet.cells.set(key, next);
     }
     this.recalc();
     this.notify('edit');
@@ -717,8 +738,12 @@ export class QSheetCore {
         } else {
           const prev = sheet.cells.get(k);
           if (prev) {
-            if (!prev.style || Object.keys(prev.style).length === 0) sheet.cells.delete(k);
-            else sheet.cells.set(k, { raw: '', style: prev.style });
+            if (!hasCellMeta(prev)) sheet.cells.delete(k);
+            else {
+              const next = cloneCell(prev);
+              next.raw = '';
+              sheet.cells.set(k, next);
+            }
           }
         }
       }
@@ -780,7 +805,20 @@ export class QSheetCore {
       const row = [];
       for (let c = c1; c <= c2; c++) {
         const cell = this.getCell(this.activeSheetIndex, r, c);
-        row.push(cell ? { raw: cell.raw, style: { ...(cell.style || {}) } } : { raw: '', style: {} });
+        const ev = this.getEvaluatedValue(this.activeSheetIndex, r, c);
+        let evalRaw = '';
+        if (ev && ev.kind === 'number') evalRaw = String(ev.value);
+        else if (ev && ev.kind === 'bool') evalRaw = ev.value ? 'TRUE' : 'FALSE';
+        else if (ev && (ev.kind === 'string' || ev.kind === 'error')) evalRaw = String(ev.value ?? '');
+        row.push(cell
+          ? {
+            raw: cell.raw,
+            evalRaw,
+            style: { ...(cell.style || {}) },
+            validation: cell.validation ? { type: cell.validation.type, options: [...(cell.validation.options || [])] } : null,
+            note: cell.note || '',
+          }
+          : { raw: '', evalRaw: '', style: {}, validation: null, note: '' });
       }
       data.push(row);
     }
@@ -822,6 +860,106 @@ export class QSheetCore {
     this.setSelection(anchorR, anchorC, anchorR + this.clipboard.rows - 1, anchorC + this.clipboard.cols - 1, anchorR, anchorC);
     this.recalc();
     this.notify('paste');
+    return true;
+  }
+
+  pasteSpecial(mode = 'values') {
+    if (!this.canEdit()) return false;
+    if (!this.clipboard) return false;
+    const { anchorR, anchorC } = this.state.selection;
+    this._pushUndo();
+    const sheet = this.activeSheet;
+    const dr = anchorR - this.clipboard.originR;
+    const dc = anchorC - this.clipboard.originC;
+    const outRows = mode === 'transpose' ? this.clipboard.cols : this.clipboard.rows;
+    const outCols = mode === 'transpose' ? this.clipboard.rows : this.clipboard.cols;
+
+    for (let i = 0; i < outRows; i++) {
+      for (let j = 0; j < outCols; j++) {
+        const src = mode === 'transpose' ? this.clipboard.data[j][i] : this.clipboard.data[i][j];
+        const k = cellKey(anchorR + i, anchorC + j);
+        const prev = sheet.cells.get(k);
+        const next = prev ? cloneCell(prev) : { raw: '', style: {} };
+
+        if (mode === 'values') {
+          next.raw = src.evalRaw ?? (src.raw.startsWith('=') ? '' : src.raw);
+        } else if (mode === 'formats') {
+          next.style = { ...(src.style || {}) };
+        } else if (mode === 'formulas') {
+          let raw = src.raw;
+          if (raw.startsWith('=')) raw = '=' + shiftFormulaRefs(raw.slice(1), dr, dc);
+          next.raw = raw;
+        } else if (mode === 'validation') {
+          if (src.validation && src.validation.options?.length) {
+            next.validation = { type: 'list', options: [...src.validation.options] };
+          } else {
+            delete next.validation;
+          }
+        } else if (mode === 'transpose') {
+          let raw = src.raw;
+          if (raw.startsWith('=')) raw = '=' + shiftFormulaRefs(raw.slice(1), dr, dc);
+          next.raw = raw;
+          next.style = { ...(src.style || {}) };
+          if (src.validation && src.validation.options?.length) {
+            next.validation = { type: 'list', options: [...src.validation.options] };
+          }
+        }
+
+        if (next.raw === '' && !hasCellMeta(next)) sheet.cells.delete(k);
+        else sheet.cells.set(k, next);
+      }
+    }
+    this.setSelection(anchorR, anchorC, anchorR + outRows - 1, anchorC + outCols - 1, anchorR, anchorC);
+    this.recalc();
+    this.notify('paste');
+    return true;
+  }
+
+  setCellValidation(r1, c1, r2, c2, options) {
+    if (!this.canEdit()) return false;
+    const sheet = this.activeSheet;
+    if (!sheet) return false;
+    const cleanOpts = Array.isArray(options)
+      ? options.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+    this._pushUndo();
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const k = cellKey(r, c);
+        const prev = sheet.cells.get(k);
+        const next = prev ? cloneCell(prev) : { raw: '', style: {} };
+        if (cleanOpts.length > 0) {
+          next.validation = { type: 'list', options: [...cleanOpts] };
+          sheet.cells.set(k, next);
+        } else {
+          delete next.validation;
+          if (next.raw === '' && !hasCellMeta(next)) sheet.cells.delete(k);
+          else sheet.cells.set(k, next);
+        }
+      }
+    }
+    this.notify('edit');
+    return true;
+  }
+
+  setCellNote(r, c, note) {
+    if (!this.canEdit()) return false;
+    const sheet = this.activeSheet;
+    if (!sheet) return false;
+    const clean = String(note ?? '').trim();
+    this._pushUndo();
+    const k = cellKey(r, c);
+    const prev = sheet.cells.get(k);
+    const next = prev ? cloneCell(prev) : { raw: '', style: {} };
+    if (clean) {
+      next.note = clean;
+      sheet.cells.set(k, next);
+    } else {
+      delete next.note;
+      if (next.raw === '' && !hasCellMeta(next)) sheet.cells.delete(k);
+      else sheet.cells.set(k, next);
+    }
+    this.notify('edit');
     return true;
   }
 
@@ -1188,7 +1326,9 @@ export class QSheetCore {
     // S9-01 紅線：降級態僅放行視圖類指令（分頁/縮放/格線/凍結），任何會改資料的
     // 指令一律標 handled=false 誠實不處理——降級檔存下去就是蓋原檔。
     const MUTATING_CMDS = new Set([
-      'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste', 'edit.clear', 'edit.clearAll',
+      'edit.undo', 'edit.redo', 'edit.cut', 'edit.paste',
+      'edit.pasteValues', 'edit.pasteFormats', 'edit.pasteFormulas', 'edit.pasteValidation', 'edit.pasteTranspose',
+      'edit.clear', 'edit.clearAll', 'data.validation', 'cell.note',
       'format.bold', 'format.italic', 'format.underline', 'format.align', 'format.color',
       'format.bg', 'format.numFmt', 'format.fontSize', 'format.fontFamily', 'format.merge',
       'sheet.insertRow', 'sheet.deleteRow', 'sheet.insertCol', 'sheet.deleteCol',
@@ -1208,6 +1348,23 @@ export class QSheetCore {
       case 'edit.copy': this.copySelection(false); break;
       case 'edit.cut': this.copySelection(true); break;
       case 'edit.paste': this.pasteAtSelection(); break;
+      case 'edit.pasteValues': this.pasteSpecial('values'); break;
+      case 'edit.pasteFormats': this.pasteSpecial('formats'); break;
+      case 'edit.pasteFormulas': this.pasteSpecial('formulas'); break;
+      case 'edit.pasteValidation': this.pasteSpecial('validation'); break;
+      case 'edit.pasteTranspose': this.pasteSpecial('transpose'); break;
+      case 'data.validation':
+        if (payload && Array.isArray(payload.options)) {
+          const { r1, c1, r2, c2 } = this.state.selection;
+          this.setCellValidation(r1, c1, r2, c2, payload.options);
+        }
+        break;
+      case 'cell.note':
+        if (payload && typeof payload.note === 'string') {
+          const { anchorR, anchorC } = this.state.selection;
+          this.setCellNote(payload.r ?? anchorR, payload.c ?? anchorC, payload.note);
+        }
+        break;
       case 'edit.clear': this.clearSelection(false); break;
       case 'edit.clearAll': this.clearSelection(true); break;
       case 'format.bold': this.toggleStyleFlag('bold'); break;

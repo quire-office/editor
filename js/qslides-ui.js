@@ -884,10 +884,13 @@ function handleCommand(cmdId, payload = null, req = 'live') {
       return core.onCommand(cmdId, { redirectedToSaveAs: true }, req);
     }
     const outName = cleanName(core.getState().fileName || '未命名簡報').replace(/\.pptx$/i, '') + '.pptx';
-    downloadBlob(exportPptxBytes(core), outName, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    const bytes = exportPptxBytes(core);
     core.state.dirty = false;
-    syncStatusBar();
-    showToast(`已匯出 ${outName}`);
+    if (typeof recentStore?.recordOpen === 'function') {
+      void recentStore.recordOpen(outName, bytes).catch(() => {});
+    }
+    syncStatusBar(); // v14 merge 裁決：取 ours syncStatusBar 因 hotfix #3.1 避免存檔重建全量縮圖與畫布
+    showToast(`已儲存「${outName}」至本機 IndexedDB（下載請點「另存新檔」）`); // v14 merge 裁決：取 theirs 提示因 v14 Ctrl+S 改存本機而非下載
   } else if (cmdId === 'file.saveAs') {
     openSaveAsDialog();
   } else if (cmdId === 'slide.add') {
@@ -1522,7 +1525,7 @@ function initMobileSlidesChrome() {
     { icon: 'qp-ico-ellipse', label: '圓形', aria: '插入圓形', run: () => handleCommand('insert.ellipse', null, 'live') },
     { icon: 'qp-ico-picture', label: '圖片', aria: '插入圖片', run: () => handleCommand('insert.image', null, 'live') },
     { icon: 'qp-ico-new-slide', label: '新頁', aria: '新增投影片', run: () => handleCommand('slide.add', null, 'live') },
-    { icon: 'qp-ico-delete', label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') },
+    { icon: 'qp-ico-delete', label: '刪除', aria: '刪除選取物件', run: () => handleCommand('element.delete', null, 'live') }, // v14 merge 裁決：取 ours qp-ico-delete 因 t_24c67e53 已拆分刪除物件與刪除投影片圖示
   ]) {
     const b = document.createElement('button');
     b.type = 'button';

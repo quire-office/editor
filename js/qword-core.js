@@ -727,6 +727,14 @@ export class QWordCore {
       handled = true;
       req = 'live';
       this._notify('clipboard:paste', payload);
+    } else if (cmdId === 'clipboard:paste-special') {
+      handled = true;
+      req = 'live';
+      this._notify('clipboard:paste-special', payload);
+    } else if (cmdId === 'clipboard:format-painter') {
+      handled = true;
+      req = 'live';
+      this._notify('clipboard:format-painter', payload);
     } else if (cmdId === 'style:normal') {
       handled = true;
       req = 'live';

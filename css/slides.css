@@ -928,6 +928,9 @@ html, body {
   }
   .qp-mobile-bar::-webkit-scrollbar { display: none; }
   .qp-thumb-stage {
+    /* v14 merge 裁決：取 ours 0.0833（hotfix #3.2 修正後的手機初始縮放，
+       經 hf_slides_thumb_probe 驗證）；v14 打包基準 d82147e 早於該修正，
+       其 0.098 為舊值，非新意圖。 */
     transform: scale(0.0833);
   }
   .qp-mbar-btn {

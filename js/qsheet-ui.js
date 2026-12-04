@@ -22,6 +22,7 @@ import * as recentStore from './recent-store.js';
 import * as quireComponents from './components/boot-chrome.js';
 import * as deferred from './deferred-loader.js';
 import * as uiDialogMod from './ui-dialog.js';
+import * as iconsMod from './office-icons.js';
 const { QSheetCore, createEmptySheet, createSampleWorkbook } = sheetCoreMod;
 const { colToLetters, parseCellRef, shiftFormulaRefs } = formulaMod;
 const { exportCsvText, exportHtmlTableText, exportJsonText, exportOdsBytes, exportTsvText, exportXlsxBytes, importCsvText, importSheetFileBytes, importXlsxBytes, normalizeSheetFileName, SHEET_IMPORT_EXT_RE } = xlsxMod;
@@ -364,6 +365,30 @@ function renderGrid() {
         if (sty.color) td.style.color = sty.color;
         if (sty.bg) td.style.backgroundColor = sty.bg;
         if (sty.align) td.style.textAlign = sty.align;
+      }
+
+      if (cell?.note) {
+        td.classList.add('has-note');
+        td.title = td.title ? `${td.title}\n備註：${cell.note}` : `備註：${cell.note}`;
+      }
+
+      if (cell?.validation && cell.validation.type === 'list' && Array.isArray(cell.validation.options) && cell.validation.options.length > 0) {
+        td.classList.add('has-validation');
+        const dvBtn = document.createElement('button');
+        dvBtn.type = 'button';
+        dvBtn.className = 'qs-dv-arrow';
+        dvBtn.textContent = '▾';
+        dvBtn.title = '開啟下拉清單';
+        dvBtn.setAttribute('aria-label', '開啟下拉清單');
+        dvBtn.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+        dvBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          commitEdit();
+          core.setSelection(r, c, r, c, r, c);
+          openValidationDropdown(td, r, c, cell.validation);
+        });
+        td.appendChild(dvBtn);
       }
 
       const inSel = r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2;
@@ -798,7 +823,13 @@ gridWrap.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'u') { e.preventDefault(); core.onCommand('format.underline'); return; }
   if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); core.onCommand('edit.copy'); showToast('已複製選區'); return; }
   if (mod && e.key.toLowerCase() === 'x') { e.preventDefault(); core.onCommand('edit.cut'); showToast('已剪下選區'); return; }
-  if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); core.onCommand('edit.paste'); return; }
+  if (mod && e.key.toLowerCase() === 'v') {
+    e.preventDefault();
+    if (e.shiftKey) { core.onCommand('edit.pasteValues'); showToast('已僅貼上值'); }
+    else if (e.altKey) { core.onCommand('edit.pasteFormats'); showToast('已僅貼上格式'); }
+    else { core.onCommand('edit.paste'); }
+    return;
+  }
   if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openFindBar(); return; }
   if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); core.setSelection(1, 1, core.state.visibleRows, core.state.visibleCols, 1, 1); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); handleCommand(e.shiftKey ? 'file.saveAs' : 'file.saveXlsx'); return; }
@@ -1133,11 +1164,16 @@ function handleCommand(cmdId, payload, requirement = 'live') {
     const bytes = exportXlsxBytes(core);
     const base = (core.state.fileName || '未命名試算表').replace(SHEET_EXT_RE, '');
     const outName = `${base || '未命名試算表'}.xlsx`;
-    downloadBlob(bytes, outName, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     core.state.dirty = false;
-    persistRecentWorkbook();
+    if (typeof recordOpen === 'function') {
+      void recordOpen(outName, bytes).catch(() => {});
+    } else {
+      persistRecentWorkbook();
+    }
     renderChrome();
-    showToast(`已匯出 ${outName}`);
+    const saveBadge = document.getElementById('qs-save-state');
+    if (saveBadge) saveBadge.textContent = '已存於本機 IndexedDB';
+    showToast(`已儲存「${outName}」至本機 IndexedDB（下載請點「另存新檔」）`);
     return core.onCommand(cmdId, outName, requirement);
   }
   if (cmdId === 'file.saveAs') {
@@ -1182,6 +1218,21 @@ function handleCommand(cmdId, payload, requirement = 'live') {
   if (cmdId === 'formula.insert') {
     const { anchorR, anchorC } = core.state.selection;
     startEdit(anchorR, anchorC, payload);
+    return core.onCommand(cmdId, payload, requirement);
+  }
+  if (cmdId === 'data.validation') {
+    if (payload && Array.isArray(payload.options)) {
+      return core.onCommand(cmdId, payload, requirement);
+    }
+    void openValidationDialog();
+    return core.onCommand(cmdId, payload, requirement);
+  }
+  if (cmdId === 'cell.note') {
+    if (payload && typeof payload.note === 'string') {
+      return core.onCommand(cmdId, payload, requirement);
+    }
+    const { anchorR, anchorC } = core.state.selection;
+    void openNoteDialog(anchorR, anchorC);
     return core.onCommand(cmdId, payload, requirement);
   }
   if (cmdId === 'data.find') { openFindBar(); return core.onCommand(cmdId, payload, requirement); }
@@ -1606,7 +1657,7 @@ function _abortAllFloats() {
 
 function closeFloatingMenus() {
   _abortAllFloats();
-  document.querySelectorAll('.qs-float-menu, .qs-fx-picker, #qs-ctx-wrap').forEach((el) => el.remove());
+  document.querySelectorAll('.qs-float-menu, .qs-float-submenu, .qs-dv-menu, .qs-fx-picker, #qs-ctx-wrap').forEach((el) => el.remove());
 }
 
 autoFillBtnEl.addEventListener('click', (e) => {
@@ -1843,6 +1894,113 @@ function openFunctionPicker() {
   document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });
 }
 
+// ---------------------------------------------------------------- 資料驗證（下拉清單）與儲存格備註（MS Excel 風格）
+function openValidationDropdown(td, r, c, validation) {
+  closeFloatingMenus();
+  const menu = document.createElement('div');
+  menu.className = 'qs-dv-menu';
+  menu.setAttribute('role', 'listbox');
+  const currentRaw = core.getCellRaw(core.activeSheetIndex, r, c);
+
+  for (const opt of validation.options) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'qs-dv-item' + (currentRaw === opt ? ' is-selected' : '');
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(currentRaw === opt));
+    const chk = document.createElement('span');
+    chk.className = 'qs-dv-check';
+    chk.textContent = currentRaw === opt ? '✓' : '';
+    const txt = document.createElement('span');
+    txt.textContent = opt;
+    item.append(chk, txt);
+    item.addEventListener('click', () => {
+      closeFloatingMenus();
+      core.setCellRaw(r, c, opt);
+      gridWrap.focus();
+    });
+    menu.appendChild(item);
+  }
+
+  const sep = document.createElement('div');
+  sep.className = 'qs-float-sep';
+  menu.appendChild(sep);
+
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'qs-dv-item qs-dv-edit';
+  editBtn.textContent = '編輯資料驗證規則...';
+  editBtn.addEventListener('click', () => {
+    closeFloatingMenus();
+    void openValidationDialog();
+  });
+  menu.appendChild(editBtn);
+
+  document.body.appendChild(menu);
+  const tr = td.getBoundingClientRect();
+  const mr = menu.getBoundingClientRect();
+  menu.style.minWidth = `${Math.max(150, tr.width)}px`;
+  menu.style.left = `${Math.min(tr.left, Math.max(8, window.innerWidth - Math.max(mr.width, tr.width) - 10))}px`;
+  const spaceBelow = window.innerHeight - tr.bottom;
+  const top = spaceBelow >= mr.height + 12 ? tr.bottom + 2 : Math.max(8, tr.top - mr.height - 2);
+  menu.style.top = `${top}px`;
+
+  const ac = _makeFloatScope();
+  const off = (ev) => { if (!menu.contains(ev.target)) closeFloatingMenus(); };
+  const esc = (ev) => { if (ev.key === 'Escape') closeFloatingMenus(); };
+  document.addEventListener('pointerdown', off, { capture: true, signal: ac.signal });
+  document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });
+}
+
+async function openValidationDialog() {
+  if (!core.canEdit()) {
+    showToast('此檔案為唯讀降級模式，禁止修改資料驗證');
+    return;
+  }
+  const sel = core.state.selection;
+  const cell = core.getCell(core.activeSheetIndex, sel.anchorR, sel.anchorC);
+  const existing = cell?.validation?.options?.join(', ') || '已完成, 進行中, 待處理';
+  if (typeof promptText !== 'function') {
+    showToast('對話框元件未載入，無法開啟資料驗證設定');
+    return;
+  }
+  const res = await promptText({
+    title: '資料驗證（下拉式清單）',
+    label: '請輸入下拉清單項目，以逗號分隔（清空則移除此選區的資料驗證）：',
+    initialValue: existing,
+    placeholder: '例如：已完成, 進行中, 待處理',
+    confirmText: '套用規則',
+    cancelText: '取消',
+  });
+  if (res === null) return;
+  const opts = String(res).split(/[,，\r\n]/).map((s) => s.trim()).filter(Boolean);
+  core.setCellValidation(sel.r1, sel.c1, sel.r2, sel.c2, opts);
+  showToast(opts.length ? `已套用下拉清單驗證（${opts.length} 個選項）` : '已移除選區的資料驗證');
+}
+
+async function openNoteDialog(r, c) {
+  if (!core.canEdit()) {
+    showToast('此檔案為唯讀降級模式，禁止編輯備註');
+    return;
+  }
+  const cell = core.getCell(core.activeSheetIndex, r, c);
+  if (typeof promptText !== 'function') {
+    showToast('對話框元件未載入，無法編輯備註');
+    return;
+  }
+  const res = await promptText({
+    title: cell?.note ? '編輯儲存格備註' : '插入儲存格備註',
+    label: `儲存格 ${colToLetters(c)}${r} 備註內容（清空則刪除備註）：`,
+    initialValue: cell?.note || '',
+    placeholder: '輸入備註文字...',
+    confirmText: '儲存備註',
+    cancelText: '取消',
+  });
+  if (res === null) return;
+  core.setCellNote(r, c, res);
+  showToast(String(res).trim() ? '已儲存儲存格備註' : '已刪除儲存格備註');
+}
+
 // ---------------------------------------------------------------- Sheets 右鍵選單＋迷你工具列
 gridWrap.addEventListener('contextmenu', (e) => {
   const td = e.target && e.target.closest ? e.target.closest('td.qs-cell') : null;
@@ -1863,71 +2021,276 @@ gridWrap.addEventListener('contextmenu', (e) => {
   wrap.id = 'qs-ctx-wrap';
   wrap.style.cssText = 'position:fixed;z-index:3200;display:flex;flex-direction:column;';
 
+  // MS Excel 雙列浮動迷你格式列（對齊 M365 Excel）
   const mini = document.createElement('div');
-  mini.className = 'qs-ctx-mini';
-  const miniBtns = [
-    { label: 'B', style: 'font-weight:700;', title: '粗體 (Ctrl+B)', run: () => handleCommand('format.bold') },
-    { label: 'I', style: 'font-style:italic;', title: '斜體 (Ctrl+I)', run: () => handleCommand('format.italic') },
-    { label: 'U', style: 'text-decoration:underline;', title: '底線 (Ctrl+U)', run: () => handleCommand('format.underline') },
-    { label: '紅字', style: 'color:#c4314b;font-weight:600;', title: '套用紅色字體', run: () => handleCommand('format.color', '#c4314b') },
-    { label: '黃底', style: 'background:#fff4b8;', title: '套用黃色填滿', run: () => handleCommand('format.bg', '#fff4b8') },
-    { label: '置中', title: '水平置中', run: () => handleCommand('format.align', 'center') },
-    { label: '%', title: '百分比格式', run: () => handleCommand('format.numFmt', 'percent') },
-  ];
-  for (const mb of miniBtns) {
+  mini.className = 'qs-ctx-mini qs-ctx-mini-excel';
+
+  const row1 = document.createElement('div');
+  row1.className = 'qs-mini-row';
+  const fontSel = document.createElement('select');
+  fontSel.className = 'qs-mini-select qs-mini-font';
+  fontSel.setAttribute('aria-label', '字型');
+  for (const fn of ['新細明體', '微軟正黑體', 'Calibri', 'Arial']) {
+    const o = document.createElement('option');
+    o.value = fn; o.textContent = fn;
+    fontSel.appendChild(o);
+  }
+  const sizeSel = document.createElement('select');
+  sizeSel.className = 'qs-mini-select qs-mini-size';
+  sizeSel.setAttribute('aria-label', '字級');
+  const curSize = Number(core.getCell(core.activeSheetIndex, r, c)?.style?.fontSize) || 12;
+  for (const sz of [10, 11, 12, 14, 16, 18, 20, 24]) {
+    const o = document.createElement('option');
+    o.value = String(sz); o.textContent = String(sz);
+    if (sz === curSize) o.selected = true;
+    sizeSel.appendChild(o);
+  }
+  sizeSel.addEventListener('change', () => { handleCommand('format.fontSize', Number(sizeSel.value)); });
+
+  const mkMiniBtn = ({ label, icon, style, title, run }) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = mb.label;
-    b.title = mb.title;
-    if (mb.style) b.style.cssText = mb.style;
-    b.addEventListener('click', () => { closeFloatingMenus(); mb.run(); });
-    mini.appendChild(b);
-  }
+    b.className = 'qs-mini-btn';
+    b.title = title;
+    if (icon && typeof iconsMod.createOfficeIcon === 'function') {
+      b.appendChild(iconsMod.createOfficeIcon(icon, 15));
+    } else {
+      b.textContent = label;
+    }
+    if (style) b.style.cssText = style;
+    b.addEventListener('click', () => { closeFloatingMenus(); run(); });
+    return b;
+  };
 
+  row1.append(
+    fontSel,
+    sizeSel,
+    mkMiniBtn({ label: 'A⁺', style: 'font-weight:600;font-size:12px;', title: '放大字型', run: () => handleCommand('format.fontSize', Math.min(24, curSize + 2)) }),
+    mkMiniBtn({ label: 'A⁻', style: 'font-size:11px;', title: '縮小字型', run: () => handleCommand('format.fontSize', Math.max(10, curSize - 2)) }),
+    mkMiniBtn({ label: '$', style: 'font-weight:600;', title: '貨幣格式', run: () => handleCommand('format.numFmt', 'currency') }),
+    mkMiniBtn({ label: '%', style: 'font-weight:600;', title: '百分比格式', run: () => handleCommand('format.numFmt', 'percent') }),
+    mkMiniBtn({ label: ',', style: 'font-weight:700;', title: '千分位格式', run: () => handleCommand('format.numFmt', 'int') }),
+    mkMiniBtn({ icon: 'mergeCells', title: '跨欄置中／合併儲存格', run: () => handleCommand('format.merge') }),
+  );
+
+  const row2 = document.createElement('div');
+  row2.className = 'qs-mini-row';
+  row2.append(
+    mkMiniBtn({ label: 'B', style: 'font-weight:700;', title: '粗體 (Ctrl+B)', run: () => handleCommand('format.bold') }),
+    mkMiniBtn({ label: 'I', style: 'font-style:italic;font-family:Georgia,serif;', title: '斜體 (Ctrl+I)', run: () => handleCommand('format.italic') }),
+    mkMiniBtn({ label: 'U', style: 'text-decoration:underline;', title: '底線 (Ctrl+U)', run: () => handleCommand('format.underline') }),
+    mkMiniBtn({ label: '≡', title: '水平置中', run: () => handleCommand('format.align', 'center') }),
+    mkMiniBtn({ icon: 'fillBucket', title: '填滿色彩（黃色）', run: () => handleCommand('format.bg', '#fff4b8') }),
+    mkMiniBtn({ icon: 'fontColor', title: '字型色彩（紅色）', run: () => handleCommand('format.color', '#c4314b') }),
+    mkMiniBtn({ icon: 'pasteFormat', title: '僅貼上格式', run: () => { handleCommand('edit.pasteFormats'); showToast('已僅貼上格式'); } }),
+  );
+  mini.append(row1, row2);
+
+  // MS Excel 右鍵功能表（含搜尋框、Fluent SVG 圖示槽、貼上選項圖示列、選擇性貼上／排序子選單）
   const menu = document.createElement('div');
-  menu.className = 'qs-float-menu';
+  menu.className = 'qs-float-menu qs-excel-menu';
   menu.style.position = 'static';
   menu.setAttribute('role', 'menu');
+
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'qs-ctx-search-wrap';
+  const searchInp = document.createElement('input');
+  searchInp.type = 'text';
+  searchInp.className = 'qs-ctx-search';
+  searchInp.placeholder = '搜尋此功能表';
+  searchInp.setAttribute('aria-label', '搜尋此功能表');
+  searchWrap.appendChild(searchInp);
+  menu.appendChild(searchWrap);
+
+  const listWrap = document.createElement('div');
+  listWrap.className = 'qs-ctx-list';
+  menu.appendChild(listWrap);
+
+  const cellObj = core.getCell(core.activeSheetIndex, r, c);
   const items = [
-    { label: '剪下', sc: 'Ctrl+X', run: () => handleCommand('edit.cut') },
-    { label: '複製', sc: 'Ctrl+C', run: () => handleCommand('edit.copy') },
-    { label: '貼上', sc: 'Ctrl+V', run: () => handleCommand('edit.paste') },
+    { icon: 'cut', label: '剪下(T)', sc: 'Ctrl+X', run: () => handleCommand('edit.cut') },
+    { icon: 'copy', label: '複製(C)', sc: 'Ctrl+C', run: () => handleCommand('edit.copy') },
+    {
+      pasteStrip: true,
+      icon: 'paste',
+      label: '貼上選項:',
+      actions: [
+        { icon: 'paste', title: '貼上 (Ctrl+V)', run: () => handleCommand('edit.paste') },
+        { icon: 'pasteValues', title: '僅貼上值 (Ctrl+Shift+V)', run: () => { handleCommand('edit.pasteValues'); showToast('已僅貼上值'); } },
+        { icon: 'pasteFormulas', title: '僅貼上公式', run: () => { handleCommand('edit.pasteFormulas'); showToast('已僅貼上公式'); } },
+        { icon: 'pasteTranspose', title: '貼上轉置資料', run: () => { handleCommand('edit.pasteTranspose'); showToast('已貼上轉置資料'); } },
+        { icon: 'pasteFormat', title: '僅貼上格式 (Ctrl+Alt+V)', run: () => { handleCommand('edit.pasteFormats'); showToast('已僅貼上格式'); } },
+      ],
+    },
+    {
+      icon: '',
+      label: '選擇性貼上(S)...',
+      submenu: [
+        { icon: 'pasteValues', label: '僅貼上值', sc: 'Ctrl+Shift+V', run: () => { handleCommand('edit.pasteValues'); showToast('已僅貼上值'); } },
+        { icon: 'pasteFormat', label: '僅貼上格式', sc: 'Ctrl+Alt+V', run: () => { handleCommand('edit.pasteFormats'); showToast('已僅貼上格式'); } },
+        { icon: 'pasteFormulas', label: '僅貼上公式', run: () => { handleCommand('edit.pasteFormulas'); showToast('已僅貼上公式'); } },
+        { icon: 'validation', label: '僅貼上資料驗證', run: () => { handleCommand('edit.pasteValidation'); showToast('已僅貼上資料驗證'); } },
+        { sep: true },
+        { icon: 'pasteTranspose', label: '貼上轉置資料', run: () => { handleCommand('edit.pasteTranspose'); showToast('已貼上轉置資料'); } },
+      ],
+    },
     { sep: true },
-    { label: '清除內容', sc: 'Delete', run: () => handleCommand('edit.clear') },
-    { label: '向下自動加總', run: () => handleCommand('formula.autosum') },
+    { icon: 'insertRow', label: '向上插入 1 列(I)', run: () => handleCommand('sheet.insertRow') },
+    { icon: 'insertCol', label: '向左插入 1 欄', run: () => handleCommand('sheet.insertCol') },
+    { icon: 'delete', label: '刪除列(D)', run: () => handleCommand('sheet.deleteRow') },
+    { icon: 'delete', label: '刪除欄', run: () => handleCommand('sheet.deleteCol') },
+    { icon: 'clear', label: '清除內容(N)', sc: 'Delete', run: () => handleCommand('edit.clear') },
     { sep: true },
-    { label: '插入列', run: () => handleCommand('sheet.insertRow') },
-    { label: '插入欄', run: () => handleCommand('sheet.insertCol') },
-    { label: '刪除列', run: () => handleCommand('sheet.deleteRow') },
-    { label: '刪除欄', run: () => handleCommand('sheet.deleteCol') },
+    {
+      icon: 'sortAsc',
+      label: '排序(O)',
+      submenu: [
+        { icon: 'sortAsc', label: '從最小到最大排序 (A→Z)', run: () => handleCommand('data.sortAsc') },
+        { icon: 'sortAsc', label: '從最大到最小排序 (Z→A)', run: () => handleCommand('data.sortDesc') },
+      ],
+    },
+    { icon: 'note', label: cellObj?.note ? '編輯註解／備註(M)...' : '插入註解／備註(M)...', run: () => void openNoteDialog(r, c) },
+    { icon: 'validation', label: '從下拉式清單挑選／資料驗證(K)...', run: () => void openValidationDialog() },
+    { icon: 'sum', label: '向下自動加總', run: () => handleCommand('formula.autosum') },
     { sep: true },
-    { label: '尋找與取代', sc: 'Ctrl+F', run: () => handleCommand('data.find') },
+    { icon: 'search', label: '尋找與取代', sc: 'Ctrl+F', run: () => handleCommand('data.find') },
   ];
-  for (const it of items) {
-    if (it.sep) {
-      const sep = document.createElement('div');
-      sep.className = 'qs-float-sep';
-      menu.appendChild(sep);
-      continue;
+
+  let activeSubmenu = null;
+  const closeSubmenu = () => {
+    if (activeSubmenu) { activeSubmenu.remove(); activeSubmenu = null; }
+  };
+
+  const renderMenuList = (kw = '') => {
+    closeSubmenu();
+    listWrap.textContent = '';
+    const q = kw.trim().toLowerCase();
+    for (const it of items) {
+      if (it.sep) {
+        if (!q) {
+          const sep = document.createElement('div');
+          sep.className = 'qs-float-sep';
+          listWrap.appendChild(sep);
+        }
+        continue;
+      }
+      if (it.pasteStrip) {
+        if (q && !it.label.toLowerCase().includes(q) && !'貼上'.includes(q)) continue;
+        const hdr = document.createElement('div');
+        hdr.className = 'qs-paste-hdr';
+        const ico = document.createElement('span');
+        ico.className = 'qs-menu-ico';
+        if (typeof iconsMod.createOfficeIcon === 'function') ico.appendChild(iconsMod.createOfficeIcon(it.icon, 16));
+        const txt = document.createElement('span');
+        txt.textContent = it.label;
+        hdr.append(ico, txt);
+        listWrap.appendChild(hdr);
+
+        const strip = document.createElement('div');
+        strip.className = 'qs-paste-strip';
+        for (const act of it.actions) {
+          const pb = document.createElement('button');
+          pb.type = 'button';
+          pb.className = 'qs-paste-ico-btn';
+          pb.title = act.title;
+          pb.setAttribute('aria-label', act.title);
+          if (typeof iconsMod.createOfficeIcon === 'function') pb.appendChild(iconsMod.createOfficeIcon(act.icon, 18));
+          pb.addEventListener('click', () => { closeFloatingMenus(); act.run(); });
+          strip.appendChild(pb);
+        }
+        listWrap.appendChild(strip);
+        continue;
+      }
+      if (q && !it.label.toLowerCase().includes(q)) continue;
+
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = it.submenu ? 'qs-float-item qs-float-has-sub' : 'qs-float-item';
+      b.setAttribute('role', 'menuitem');
+
+      const leftGroup = document.createElement('span');
+      leftGroup.className = 'qs-menu-left';
+      const ico = document.createElement('span');
+      ico.className = 'qs-menu-ico';
+      if (it.icon && typeof iconsMod.createOfficeIcon === 'function') {
+        ico.appendChild(iconsMod.createOfficeIcon(it.icon, 16));
+      }
+      const labelEl = document.createElement('span');
+      labelEl.textContent = it.label;
+      leftGroup.append(ico, labelEl);
+      b.appendChild(leftGroup);
+
+      if (it.submenu) {
+        b.setAttribute('aria-haspopup', 'menu');
+        const arrowEl = document.createElement('span');
+        arrowEl.className = 'qs-float-sub-arrow';
+        arrowEl.textContent = '▸';
+        b.appendChild(arrowEl);
+        const openSub = () => {
+          closeSubmenu();
+          const sub = document.createElement('div');
+          sub.className = 'qs-float-menu qs-float-submenu';
+          sub.setAttribute('role', 'menu');
+          for (const si of it.submenu) {
+            if (si.sep) {
+              const ssep = document.createElement('div');
+              ssep.className = 'qs-float-sep';
+              sub.appendChild(ssep);
+              continue;
+            }
+            const sb = document.createElement('button');
+            sb.type = 'button';
+            sb.className = 'qs-float-item';
+            sb.setAttribute('role', 'menuitem');
+            const slg = document.createElement('span');
+            slg.className = 'qs-menu-left';
+            const sico = document.createElement('span');
+            sico.className = 'qs-menu-ico';
+            if (si.icon && typeof iconsMod.createOfficeIcon === 'function') {
+              sico.appendChild(iconsMod.createOfficeIcon(si.icon, 16));
+            }
+            const sl = document.createElement('span');
+            sl.textContent = si.label;
+            slg.append(sico, sl);
+            sb.appendChild(slg);
+            if (si.sc) {
+              const ssc = document.createElement('span');
+              ssc.style.cssText = 'font-size:11px;color:#797775;';
+              ssc.textContent = si.sc;
+              sb.appendChild(ssc);
+            }
+            sb.addEventListener('click', () => { closeFloatingMenus(); si.run(); });
+            sub.appendChild(sb);
+          }
+          document.body.appendChild(sub);
+          const br = b.getBoundingClientRect();
+          const sr = sub.getBoundingClientRect();
+          const left = (br.right + sr.width + 8 <= window.innerWidth)
+            ? br.right - 2
+            : Math.max(8, br.left - sr.width + 2);
+          const top = Math.min(br.top, Math.max(8, window.innerHeight - sr.height - 10));
+          sub.style.left = `${left}px`;
+          sub.style.top = `${top}px`;
+          activeSubmenu = sub;
+        };
+        b.addEventListener('mouseenter', openSub);
+        b.addEventListener('click', (ev) => { ev.stopPropagation(); openSub(); });
+      } else {
+        if (it.sc) {
+          const scEl = document.createElement('span');
+          scEl.style.cssText = 'font-size:11px;color:#797775;';
+          scEl.textContent = it.sc;
+          b.appendChild(scEl);
+        }
+        b.addEventListener('mouseenter', closeSubmenu);
+        b.addEventListener('click', () => { closeFloatingMenus(); it.run(); });
+      }
+      listWrap.appendChild(b);
     }
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'qs-float-item';
-    b.setAttribute('role', 'menuitem');
-    // M5（PM 親驗實錄）：標籤與快捷鍵是模組內**靜態常數**（非用戶資料），
-    // 但仍不該走 innerHTML——字串模板是 XSS 的常駐入口，改回結構化建節點。
-    const labelEl = document.createElement('span');
-    labelEl.textContent = it.label;
-    b.appendChild(labelEl);
-    if (it.sc) {
-      const scEl = document.createElement('span');
-      scEl.style.cssText = 'font-size:11px;color:#797775;';
-      scEl.textContent = it.sc;
-      b.appendChild(scEl);
-    }
-    b.addEventListener('click', () => { closeFloatingMenus(); it.run(); });
-    menu.appendChild(b);
-  }
+  };
+
+  renderMenuList('');
+  searchInp.addEventListener('input', () => renderMenuList(searchInp.value));
 
   wrap.append(mini, menu);
   document.body.appendChild(wrap);
@@ -1938,7 +2301,7 @@ gridWrap.addEventListener('contextmenu', (e) => {
   // M1：立即註冊＋統一 abort（原本 setTimeout 延遲註冊、off/esc 各自只移除自己
   // → 點選單項走 closeFloatingMenus() 時，兩條 document 監聽永久洩漏）。
   const ac = _makeFloatScope();
-  const off = (ev) => { if (!wrap.contains(ev.target)) closeFloatingMenus(); };
+  const off = (ev) => { if (!wrap.contains(ev.target) && !(activeSubmenu && activeSubmenu.contains(ev.target))) closeFloatingMenus(); };
   const esc = (ev) => { if (ev.key === 'Escape') closeFloatingMenus(); };
   document.addEventListener('pointerdown', off, { capture: true, signal: ac.signal });
   document.addEventListener('keydown', esc, { capture: true, signal: ac.signal });

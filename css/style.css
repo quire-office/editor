@@ -1348,6 +1348,457 @@ body, html {
   color: #616161;
 }
 
+
+/* === Quire Docs MS Word 風格圖片 8 控點框、版面配置選項、圖片右鍵選單與版面設定對話框 === */
+.qword-img-overlay {
+  position: absolute;
+  border: 1.5px solid #595959;
+  box-sizing: border-box;
+  z-index: 45;
+  cursor: move;
+  background: transparent;
+  user-select: none;
+}
+.qword-img-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #ffffff;
+  border: 1.5px solid #595959;
+  border-radius: 50%;
+  box-sizing: border-box;
+  z-index: 46;
+}
+.qword-img-handle:hover {
+  border-color: #185abd;
+  background: #eff6ff;
+}
+.qword-img-handle.is-nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.qword-img-handle.is-n  { top: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.qword-img-handle.is-ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.qword-img-handle.is-e  { top: 50%; right: -5px; transform: translateY(-50%); cursor: ew-resize; }
+.qword-img-handle.is-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+.qword-img-handle.is-s  { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.qword-img-handle.is-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.qword-img-handle.is-w  { top: 50%; left: -5px; transform: translateY(-50%); cursor: ew-resize; }
+
+.qword-img-rot-stem {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 46;
+}
+.qword-img-rot-stem::after {
+  content: '';
+  width: 1px;
+  height: 10px;
+  background: #595959;
+}
+.qword-img-rot-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  border-radius: 50%;
+}
+.qword-img-rot-btn:hover { background: rgba(24, 90, 189, 0.12); }
+
+.qword-img-layout-btn {
+  position: absolute;
+  top: 0;
+  right: -36px;
+  width: 30px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid #b4b4b4;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 47;
+}
+.qword-img-layout-btn:hover,
+.qword-img-layout-btn.is-open {
+  background: #e5effa;
+  border-color: #185abd;
+}
+
+.qword-img-layout-pop {
+  position: fixed;
+  z-index: 3400;
+  width: 214px;
+  background: #ffffff;
+  border: 1px solid #767676;
+  border-radius: 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 10px 12px 12px;
+  font-size: 12.5px;
+  color: #242424;
+}
+.qword-ilp-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.qword-ilp-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #185abd;
+}
+.qword-ilp-close {
+  border: none;
+  background: transparent;
+  color: #605e5c;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.qword-ilp-close:hover { background: #f3f2f1; color: #242424; }
+.qword-ilp-sec {
+  background: #ebebeb;
+  color: #444444;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 8px;
+  margin: 6px 0 6px;
+}
+.qword-ilp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.qword-ilp-tile {
+  height: 40px;
+  border: 1px solid transparent;
+  background: #ffffff;
+  border-radius: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.qword-ilp-tile:hover {
+  background: #eef4fb;
+  border-color: #93c5fd;
+}
+.qword-ilp-tile.is-active {
+  background: #d9e6f7;
+  border-color: #185abd;
+}
+.qword-ilp-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 8px;
+  padding-top: 6px;
+  border-top: 1px solid #ececec;
+}
+.qword-ilp-radio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #444444;
+  cursor: pointer;
+}
+.qword-ilp-foot {
+  text-align: right;
+  margin-top: 6px;
+}
+.qword-ilp-more {
+  border: none;
+  background: transparent;
+  color: #185abd;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* MS Word 圖片右鍵選單（含搜尋框與 SVG 圖示槽） */
+.qword-img-ctx {
+  position: fixed;
+  z-index: 3450;
+  width: 248px;
+  background: #ffffff;
+  border: 1px solid #c8c6c4;
+  border-radius: 6px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18);
+  padding: 6px 0;
+  font-size: 12.5px;
+  color: #242424;
+}
+.qword-ctx-search-wrap {
+  padding: 2px 8px 6px;
+}
+.qword-ctx-search {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #242424;
+  outline: none;
+}
+.qword-ctx-search:focus { border-color: #185abd; }
+.qword-ctx-sep {
+  height: 1px;
+  background: #e8e8e8;
+  margin: 4px 0;
+}
+.qword-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: #242424;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.qword-ctx-item:hover { background: #f0f0f0; }
+.qword-ctx-item.is-danger { color: #b91c1c; }
+.qword-ctx-ico {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* === MS Word 「版面設定」4 分頁對話框 === */
+.qps-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+  z-index: 3600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.qps-dialog {
+  width: 472px;
+  max-width: 94vw;
+  background: #f9f9f9;
+  border: 1px solid #c8c6c4;
+  border-radius: 8px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+  color: #242424;
+  font-size: 12.5px;
+  overflow: hidden;
+}
+.qps-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 8px;
+  background: #f9f9f9;
+}
+.qps-title { font-size: 13.5px; font-weight: 500; color: #242424; }
+.qps-close {
+  border: none;
+  background: transparent;
+  color: #444444;
+  font-size: 14px;
+  width: 28px;
+  height: 24px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.qps-close:hover { background: #e8e8e8; }
+.qps-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 16px;
+  border-bottom: 1px solid #d9d9d9;
+}
+.qps-tab {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: #444444;
+  font-size: 12.5px;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+.qps-tab.is-active {
+  background: #ffffff;
+  border-color: #d9d9d9;
+  color: #185abd;
+  font-weight: 600;
+}
+.qps-body {
+  background: #ffffff;
+  padding: 14px 18px 10px;
+  min-height: 360px;
+}
+.qps-panel { display: none; }
+.qps-panel.is-active { display: block; }
+.qps-section { margin-bottom: 12px; }
+.qps-sec-title {
+  font-size: 12px;
+  color: #444444;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qps-sec-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e5e5e5;
+}
+.qps-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+}
+.qps-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.qps-label { color: #242424; font-size: 12.5px; white-space: nowrap; }
+.qps-num-wrap {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #c8c6c4;
+  border-radius: 3px;
+  background: #ffffff;
+  padding-right: 6px;
+}
+.qps-num-wrap:focus-within { border-color: #185abd; }
+.qps-input {
+  width: 68px;
+  height: 24px;
+  border: none;
+  padding: 0 6px;
+  font-size: 12.5px;
+  outline: none;
+  background: transparent;
+}
+.qps-unit { font-size: 11.5px; color: #605e5c; }
+.qps-select {
+  min-width: 116px;
+  height: 26px;
+  border: 1px solid #c8c6c4;
+  border-radius: 3px;
+  padding: 0 6px;
+  background: #ffffff;
+  font-size: 12.5px;
+}
+.qps-ori-row { display: flex; gap: 14px; }
+.qps-ori-card {
+  width: 76px;
+  padding: 8px 6px 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.qps-ori-card.is-active {
+  border: 2px solid #185abd;
+  background: #eff6ff;
+}
+.qps-ori-lbl { font-size: 12px; color: #242424; }
+.qps-preview-holder {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 4px;
+}
+.qps-preview-page {
+  background: #ffffff;
+  border: 1px solid #444444;
+  box-shadow: 2px 2px 0 #c8c6c4;
+  box-sizing: border-box;
+  transition: width 0.15s, height 0.15s, padding 0.15s;
+}
+.qps-preview-lines {
+  width: 100%;
+  height: 100%;
+  column-gap: 6px;
+}
+.qps-preview-line {
+  height: 2px;
+  background: #605e5c;
+  margin-bottom: 3px;
+  border-radius: 1px;
+}
+.qps-listbox {
+  border: 1px solid #c8c6c4;
+  border-radius: 3px;
+  height: 76px;
+  background: #ffffff;
+  margin-top: 4px;
+  overflow-y: auto;
+}
+.qps-list-item { padding: 4px 8px; font-size: 12px; }
+.qps-list-item.is-selected { background: #0078d4; color: #ffffff; }
+.qps-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.qps-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  background: #f3f3f3;
+  border-top: 1px solid #e5e5e5;
+}
+.qps-footer-right { display: flex; gap: 8px; }
+.qps-btn {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid #c8c6c4;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #242424;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.qps-btn:hover { background: #f3f2f1; }
+.qps-btn.is-primary {
+  border-color: #185abd;
+  background: #ffffff;
+  color: #185abd;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #185abd;
+}
+.qps-btn.is-primary:hover { background: #eff6ff; }
+
 @media (max-width: 768px) {
   .qword-qat {
     height: 42px;
