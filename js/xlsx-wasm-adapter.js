@@ -36,7 +36,10 @@
  *   徑可能仍可覆寫）。這正是分塊上線前必須由 PM 裁決的風險項，不准在此默默放行。
  */
 
-import { XLSX_UNSUPPORTED_LABELS } from './qsheet-xlsx.js';
+// cache-skew 紅線（scripts/cache-skew-check.mjs）：同站 JS 一律命名空間匯入＋
+// 解構，混合快取下缺符號只降級不整頁死（11-30 生產事故實錄，詳見 js/home.js 頭註）。
+import * as xlsxMod from './qsheet-xlsx.js';
+const XLSX_UNSUPPORTED_LABELS = xlsxMod.XLSX_UNSUPPORTED_LABELS || {};
 
 const CHUNK_JS_URL = '../vendor/pkg-xlsx/quire_web_xlsx.js';
 let _chunkPromise = null;
@@ -217,6 +220,13 @@ function styleFromEngine(st) {
  * @returns {Promise<object|null>} 分塊未安裝時回傳 `null`；已安裝則回傳 QSheetCore 活頁簿結構。
  */
 export async function tryImportXlsxViaWasm(bytes, fileName = 'workbook.xlsx', createEmptySheetFn = null) {
+  // 混合快取守門：舊版 qsheet-xlsx.js 若無黑名單常數，本檔的 S9-01 紅線會變成
+  // 「hardKinds 恆空 → 不拒開」＝比降級更壞（開空白檔再存檔蓋掉原檔）。
+  // 此時誠實回 null 走 JS 路徑（該路徑自帶同一條紅線），不用殘缺黑名單硬跑。
+  if (!Object.keys(XLSX_UNSUPPORTED_LABELS).length) {
+    console.warn('[xlsx-wasm] 缺 XLSX_UNSUPPORTED_LABELS（混合快取殘留），分塊路徑降級回 JS 解析');
+    return null;
+  }
   const mod = await loadXlsxWasmChunk();
   if (!mod) return null;
 

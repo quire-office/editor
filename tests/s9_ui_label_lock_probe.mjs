@@ -679,6 +679,7 @@ const SNAP_FN = `(() => {
       findStatus: txt('qs-find-status') || '',
       picker: !!document.querySelector('.qs-fx-picker'),
       saveAs: !!document.getElementById('qs-saveas-dialog'),
+      dialogOpen: !!document.querySelector('.qs-dialog-overlay'),
       editorOpen: (document.getElementById('qs-cell-editor') || { classList: { contains: () => false } }).classList.contains('open'),
       editorVal: txt('qs-cell-editor') || '',
       fxVal: txt('qs-formula-input') || '',
@@ -789,6 +790,7 @@ const LIVE_CASES = [
   { cmd: 'data.sortAsc', key: 'data.sortAsc data', panel: 'tab-data', setup: 'unsortedCol', why: '資料分頁的同名鈕→core.sortSelection(true) 真搬位' },
   { cmd: 'data.sortDesc', key: 'data.sortDesc#0', panel: 'tab-data', setup: 'sortedCol', why: 'core.sortSelection(false)→整列反向搬位（cells 指紋改變）' },
   { cmd: 'data.find', key: 'data.find#1', panel: 'tab-data', setup: 'none', why: '資料分頁的尋找鈕→ui openFindBar→#qs-find-bar 取得 .open' },
+  { cmd: 'data.validation', key: 'data.validation#0', panel: 'tab-data', setup: 'type', why: 'v14 升 live：ui openValidationDialog→promptText 對話框（.qs-dialog-overlay 出現）＋core.onCommand 記 data.validation（commandLog 指紋改變）' },
   { cmd: 'view.gridlines', key: 'view.gridlines#0', panel: 'tab-view', setup: 'none', why: 'core 翻 state.showGridlines→gridTable.no-gridlines＋鈕 active 態改變' },
   { cmd: 'view.freezeTopRow', key: 'view.freezeTopRow#0', panel: 'tab-view', setup: 'none', why: 'core 翻 state.freezeTopRow→gridTable.freeze-top＋鈕 active 態改變' },
   { cmd: 'file.new', key: 'file.new#0', panel: 'tab-view', setup: 'type', why: 'ui loadWorkbook(空簿)→cells 由 1 格歸零＋toast「已建立空白試算表」' },
@@ -1037,7 +1039,7 @@ async function runBrowserArm() {
 
     // ---- 座位覆蓋率：LIVE_CASES 必須對齊 sheet.html 每一顆掛 live 的鈕 ----
     const htmlKeys = buildLiveCases(fs.readFileSync(HTML_PATH, 'utf8'));
-    const pendingCmds = new Set(['insert.chart', 'insert.pivot', 'data.filter', 'data.validation']);
+    const pendingCmds = new Set(['insert.chart', 'insert.pivot', 'data.filter']);
     const liveHtmlKeys = htmlKeys.filter((k) => !pendingCmds.has(k.cmd));
     const covered = new Set(LIVE_CASES.map((c) => c.key));
     const uncovered = liveHtmlKeys.filter((k) => !covered.has(k.key));
@@ -1076,7 +1078,7 @@ async function runBrowserArm() {
           diffs.length
             ? `差異：${diffs.slice(0, 4).join('；')}｜判據：${cse.why}`
             : `真滑鼠點擊後 DOM／模型／日誌／下載／選取器／toast 六類全零變化＝高報（掛 live 卻無反應）｜判據：${cse.why}`);
-        await cdp.eval(`(() => { document.querySelectorAll('.qs-fx-picker').forEach((n)=>n.remove()); const d=document.getElementById('qs-saveas-dialog'); if(d) d.remove(); const b=document.getElementById('qs-find-bar'); if(b && b.classList.contains('open')) b.classList.remove('open'); const ed=document.getElementById('qs-cell-editor'); if(ed && ed.classList.contains('open')) ed.classList.remove('open'); return true; })()`);
+        await cdp.eval(`(() => { document.querySelectorAll('.qs-fx-picker').forEach((n)=>n.remove()); document.querySelectorAll('.qs-dialog-overlay').forEach((n)=>n.remove()); document.querySelectorAll('[inert]').forEach((n)=>n.removeAttribute('inert')); const d=document.getElementById('qs-saveas-dialog'); if(d) d.remove(); const b=document.getElementById('qs-find-bar'); if(b && b.classList.contains('open')) b.classList.remove('open'); const ed=document.getElementById('qs-cell-editor'); if(ed && ed.classList.contains('open')) ed.classList.remove('open'); return true; })()`);
         await sleep(60);
       } catch (err) {
         acheck(name, false, `量測擲錯：${err.message}`);
@@ -1087,8 +1089,7 @@ async function runBrowserArm() {
     for (const [cmd, sel, panel] of [
       ['insert.chart', 'button[data-cmd="insert.chart"]', 'tab-insert'],
       ['insert.pivot', 'button[data-cmd="insert.pivot"]', 'tab-insert'],
-      ['data.filter', 'button[data-cmd="data.filter"]', 'tab-data'],
-      ['data.validation', 'button[data-cmd="data.validation"]', 'tab-data']]) {
+      ['data.filter', 'button[data-cmd="data.filter"]', 'tab-data']]) {
       const name = `B2 掛 pending 的鈕真點下去必須零副作用：${cmd}`;
       try {
         await reseed();
